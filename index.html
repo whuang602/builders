@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Anchorworks — Co-op Automated Industry &amp; Frontier Reclamation</title>
+    <meta
+      name="description"
+      content="Build modular automated factories, string 3D power-zipline relays across cliffs, forge squad gear, and reclaim Sector 01 together with friends in real time."
+    />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap"
+      rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
+    />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <main id="app-root">
+      <canvas id="viewport-canvas" aria-label="Anchorworks 3D Sector View"></canvas>
+      <div id="world-labels-layer" aria-hidden="true"></div>
+
+      <!-- Top Telemetry & Co-op Room Bar -->
+      <header id="hud-topbar" class="hud-panel">
+        <div class="brand-cluster">
+          <h1 id="game-title">ANCHORWORKS</h1>
+          <span id="camera-mode-badge" class="mode-tag" title="Press Tab to toggle camera mode">
+            PIONEER CAM
+          </span>
+        </div>
+
+        <section id="depot-strip" aria-label="Shared Depot Inventory"></section>
+
+        <div class="room-cluster">
+          <div id="power-readout" class="power-widget" title="Grid Generation vs Load">
+            <span class="power-label">GRID</span>
+            <strong id="power-numbers">120 / 0 kW</strong>
+            <div class="power-meter"><div id="power-meter-fill"></div></div>
+          </div>
+
+          <button id="btn-toggle-bot" class="hud-btn subtle" title="Summon or dismiss ADA-7 Co-op Companion Bot (B)">
+            + Co-op Bot
+          </button>
+          <button id="btn-copy-room" class="hud-btn accent" title="Copy room invite link to play with friends">
+            Room: <span id="room-code-text">ALPHA</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Left Progression & Active Wave / Contract Tracker -->
+      <aside id="hud-left-rail">
+        <section id="wave-alert-banner" class="hud-panel hidden" aria-live="polite"></section>
+
+        <section id="contract-card" class="hud-panel" aria-label="Current Sector Milestone"></section>
+
+        <section id="coop-roster" class="hud-panel" aria-label="Active Pioneers"></section>
+      </aside>
+
+      <!-- Right Contextual Inspector / Armory / Recipe Database -->
+      <aside id="hud-right-rail">
+        <div class="panel-tabs">
+          <button id="tab-btn-armory" class="tab-btn active">Squad Armory</button>
+          <button id="tab-btn-codex" class="tab-btn">AIC Recipes</button>
+          <button id="tab-btn-controls" class="tab-btn">Controls</button>
+        </div>
+        <section id="side-drawer-body" class="hud-panel"></section>
+        <section id="building-inspector" class="hud-panel hidden" aria-label="Facility Inspector"></section>
+      </aside>
+
+      <!-- Toast / Milestone Feed -->
+      <div id="milestone-toast-stack" aria-live="polite"></div>
+
+      <!-- Bottom-Left Tactical Sector Radar -->
+      <aside id="minimap-panel" class="hud-panel" aria-label="Sector 01 Tactical Radar">
+        <div class="minimap-header">
+          <span>SECTOR 01 RADAR</span>
+          <span class="minimap-hint">Click to View</span>
+        </div>
+        <canvas id="minimap-canvas" width="144" height="144"></canvas>
+      </aside>
+
+      <!-- Bottom Build Dock & Shared Team Blueprints -->
+      <footer id="hud-bottom-dock">
+        <div id="blueprint-bar" class="hud-panel" aria-label="Shared Team Blueprints"></div>
+        <nav id="build-hotbar" class="hud-panel" aria-label="Facility Construction Toolbar"></nav>
+      </footer>
+    </main>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
