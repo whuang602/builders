@@ -218,7 +218,7 @@ export class BuildController {
       return;
     }
     if (entry === 'anchor_core' && hasAnchorCoreDeployedOrQueued(this.net.state)) {
-      this.onToast('Anchor Core (PAC) is already deployed in Sector 01');
+      this.onToast('Command Hub is already deployed in this sector');
       return;
     }
     this.tools.activeTool = entry;
@@ -266,6 +266,21 @@ export class BuildController {
       return;
     }
 
+    // Spacebar: Jump / Ledge-Drop in Pioneer Cam (or return to Pioneer in Map Cam)
+    if (e.code === 'Space' && !this.tools.inventoryOpen) {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (this.tools.cameraMode === 'architect') {
+        this.tools.cameraMode = 'pioneer';
+        this.cameraRig.setMode('pioneer');
+        this.onToast('Engineer Cam — Following your Pioneer');
+      } else {
+        this.net.send({ type: 'jump', playerId: this.net.playerId });
+        sfx.playJump();
+      }
+      return;
+    }
+
     // While Inventory modal is open, number keys [1-8] allow quick-equipping without walking
     const moveCode = this.normalizeMoveKey(e);
     if (moveCode && !this.tools.inventoryOpen) {
@@ -283,8 +298,8 @@ export class BuildController {
       this.cameraRig.setMode(this.tools.cameraMode);
       this.onToast(
         this.tools.cameraMode === 'architect'
-          ? 'Architect View — Pan freely with WASD'
-          : 'Pioneer Cam — Following your Pioneer'
+          ? 'Tactical Map Cam — Pan freely with WASD (H or Space to return)'
+          : 'Engineer Cam — Following your Pioneer'
       );
       return;
     }
@@ -327,8 +342,8 @@ export class BuildController {
       this.net.send({ type: 'toggle_bot', playerId: this.net.playerId });
       this.onToast(
         botActive
-          ? 'ADA-7 Co-op Companion Bot dismissed'
-          : 'ADA-7 Co-op Companion Bot deployed to assist!'
+          ? 'COMP-7 Construction Bot recalled to standby'
+          : 'COMP-7 Construction Bot deployed to assist!'
       );
       return;
     }
@@ -606,7 +621,7 @@ export class BuildController {
         if (this.tools.quickbar[0] === 'anchor_core') {
           this.tools.quickbar[0] = 'merger';
         }
-        this.onToast('Deploying Anchor Core (PAC) — Stand by for orbital calibration!');
+        this.onToast('Deploying Command Hub — Autonomous drop-pod bots incoming!');
       }
       sfx.playPlaceGhost();
       return;

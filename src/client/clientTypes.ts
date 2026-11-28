@@ -1,4 +1,11 @@
-import { ELEVATION_HEIGHT, inBounds, MAP_SIZE, tileIdx } from '../shared/constants.ts';
+import {
+  ELEVATION_HEIGHT,
+  inBounds,
+  MAP_SIZE,
+  STARTER_SPAWN_X,
+  STARTER_SPAWN_Z,
+  tileIdx,
+} from '../shared/constants.ts';
 import type {
   BuildingType,
   Dir,
@@ -62,10 +69,10 @@ export function createInitialToolState(): ClientToolState {
     },
     selectedStashFilter: null,
     selectedBuildingId: null,
-    hoverTileX: 46,
-    hoverTileZ: 66,
-    hoverWorldX: 48.0,
-    hoverWorldZ: 68.0,
+    hoverTileX: STARTER_SPAWN_X - 2,
+    hoverTileZ: STARTER_SPAWN_Z - 6,
+    hoverWorldX: STARTER_SPAWN_X,
+    hoverWorldZ: STARTER_SPAWN_Z - 4,
     hoverValid: true,
     dragBeltPath: [],
     boxSelectStart: null,

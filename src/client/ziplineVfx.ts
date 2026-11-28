@@ -189,6 +189,39 @@ function createFeatheredPingPillarGeometry(): THREE.CylinderGeometry {
   return geo;
 }
 
+function smoothstep01(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function createSoftContactShadowTexture(): THREE.DataTexture {
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  const half = (size - 1) * 0.5;
+  for (let y = 0; y < size; y++) {
+    const ny = (y - half) / half;
+    for (let x = 0; x < size; x++) {
+      const nx = (x - half) / half;
+      const r = Math.hypot(nx, ny);
+      const alpha =
+        r >= 1.0 ? 0 : Math.pow(1 - smoothstep01(0.08, 1.0, r), 1.85);
+      const idx = (y * size + x) * 4;
+      data[idx] = 10;
+      data[idx + 1] = 8;
+      data[idx + 2] = 6;
+      data[idx + 3] = Math.round(Math.max(0, Math.min(1, alpha)) * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 interface VfxSharedAssets {
   charMats: CharacterMaterialSet;
 
@@ -197,6 +230,8 @@ interface VfxSharedAssets {
   octGeo: THREE.OctahedronGeometry;
   ringFlat: THREE.RingGeometry;
   ringThin: THREE.RingGeometry;
+  shadowDiscGeo: THREE.PlaneGeometry;
+  shadowDiscTex: THREE.DataTexture;
   pingPillarGeo: THREE.CylinderGeometry;
   beadGeo: THREE.SphereGeometry;
 
@@ -225,6 +260,10 @@ function createVfxAssets(): VfxSharedAssets {
   const ringThin = new THREE.RingGeometry(0.42, 0.5, 32);
   ringThin.rotateX(-Math.PI * 0.5);
 
+  const shadowDiscGeo = new THREE.PlaneGeometry(1.15, 1.15);
+  shadowDiscGeo.rotateX(-Math.PI * 0.5);
+  const shadowDiscTex = createSoftContactShadowTexture();
+
   return {
     charMats,
     unitBox: new THREE.BoxGeometry(1, 1, 1),
@@ -232,6 +271,8 @@ function createVfxAssets(): VfxSharedAssets {
     octGeo: new THREE.OctahedronGeometry(0.5, 0),
     ringFlat,
     ringThin,
+    shadowDiscGeo,
+    shadowDiscTex,
     pingPillarGeo: createFeatheredPingPillarGeometry(),
     beadGeo: new THREE.SphereGeometry(0.08, 10, 8),
 
@@ -265,15 +306,15 @@ function createVfxAssets(): VfxSharedAssets {
       metalness: 0.66,
     }),
     exoGlowMat: new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 0.95,
-      roughness: 0.25,
+      color: 0xffb347,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 1.15,
+      roughness: 0.22,
     }),
     exoRingMat: new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: 0xf59e0b,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.24,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -285,23 +326,23 @@ function createVfxAssets(): VfxSharedAssets {
       roughness: 0.2,
     }),
     cablePoweredMat: new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.82,
-      roughness: 0.32,
-      metalness: 0.35,
+      color: 0xc87d3b,
+      emissive: 0x3d1e06,
+      emissiveIntensity: 0.16,
+      roughness: 0.36,
+      metalness: 0.82,
     }),
     cableUnpoweredMat: new THREE.MeshStandardMaterial({
-      color: 0x475569,
-      emissive: 0x0f172a,
-      emissiveIntensity: 0.16,
-      roughness: 0.75,
-      metalness: 0.48,
+      color: 0x3b3f46,
+      emissive: 0x0c0e12,
+      emissiveIntensity: 0.06,
+      roughness: 0.78,
+      metalness: 0.55,
     }),
     beadMat: new THREE.MeshBasicMaterial({
-      color: 0xe0f2fe,
+      color: 0xfde68a,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.82,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
@@ -329,6 +370,8 @@ interface PlayerVisual {
   isBot: boolean;
   avatarRoot: THREE.Group;
   bodyRig: THREE.Group;
+  groundShadow: THREE.Mesh;
+  groundShadowMat: THREE.MeshBasicMaterial;
   footRing: THREE.Mesh;
   exoSpeedRing: THREE.Mesh;
 
@@ -568,18 +611,26 @@ export class ZiplineAndCombatVfx {
     state: WorldState,
     localPlayerId: string,
     elapsedSec: number,
-    dt: number
+    dt: number,
+    cameraMode: 'pioneer' | 'architect' = 'pioneer'
   ): WorldLabelItem[] {
     const safeDt = Math.min(0.1, Math.max(0.0005, dt));
     const labels: WorldLabelItem[] = [];
 
     this.updateCablesAndBeads(state, elapsedSec);
-    this.updatePlayersAndDrones(state, localPlayerId, elapsedSec, safeDt, labels);
+    this.updatePlayersAndDrones(
+      state,
+      localPlayerId,
+      elapsedSec,
+      safeDt,
+      labels,
+      cameraMode
+    );
     this.updateGridDrones(state, elapsedSec, safeDt);
     this.updateEnemies(state, elapsedSec, safeDt);
     this.updatePings(state, elapsedSec, labels);
     this.updateActiveSimVfx(safeDt);
-    this.collectLandmarkLabels(state, labels);
+    this.collectLandmarkLabels(state, labels, cameraMode);
 
     return labels;
   }
@@ -594,6 +645,13 @@ export class ZiplineAndCombatVfx {
     if (sig !== this.cableSignature) {
       this.cableSignature = sig;
       this.rebuildCables(state);
+    }
+
+    const anyZiplining = Object.values(state.players).some((p) => Boolean(p.zipline));
+    if (!anyZiplining) {
+      this.pulseBeadMesh.count = 0;
+      this.pulseBeadMesh.instanceMatrix.needsUpdate = true;
+      return;
     }
 
     let beadIdx = 0;
@@ -657,7 +715,7 @@ export class ZiplineAndCombatVfx {
       }
 
       const curve = new THREE.CatmullRomCurve3(pts);
-      const radius = link.powered ? 0.028 : 0.022;
+      const radius = link.powered ? 0.035 : 0.024;
       const tubeGeo = new THREE.TubeGeometry(curve, 20, radius, 6, false);
       this.cableGeometries.push(tubeGeo);
 
@@ -665,6 +723,7 @@ export class ZiplineAndCombatVfx {
         ? this.assets.cablePoweredMat
         : this.assets.cableUnpoweredMat;
       const mesh = new THREE.Mesh(tubeGeo, mat);
+      mesh.castShadow = true;
       this.cablesLayer.add(mesh);
 
       if (link.powered) {
@@ -804,8 +863,33 @@ export class ZiplineAndCombatVfx {
     const droneRig = createPersonalDroneRig(squadHex, this.assets.charMats);
     disposables.push(...droneRig.disposables);
 
+    const groundShadowMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: this.assets.shadowDiscTex,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+    });
+    disposables.push(groundShadowMat);
+
+    const groundShadow = new THREE.Mesh(
+      this.assets.shadowDiscGeo,
+      groundShadowMat
+    );
+    groundShadow.position.y = 0.025;
+    groundShadow.renderOrder = 2;
+
     if (p.isBot) {
       const adaRig = createAdaAutomatonRig(p, this.assets.charMats);
+      adaRig.bodyRig.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          child.castShadow = true;
+        }
+      });
+      adaRig.avatarRoot.add(groundShadow);
+      if (adaRig.footRing.material instanceof THREE.Material) {
+        adaRig.footRing.material.opacity = 0.16;
+      }
       disposables.push(...adaRig.disposables);
       return {
         id: p.id,
@@ -813,6 +897,8 @@ export class ZiplineAndCombatVfx {
         isBot: true,
         avatarRoot: adaRig.avatarRoot,
         bodyRig: adaRig.bodyRig,
+        groundShadow,
+        groundShadowMat,
         footRing: adaRig.footRing,
         exoSpeedRing: adaRig.exoSpeedRing,
         adaRig,
@@ -849,18 +935,28 @@ export class ZiplineAndCombatVfx {
     }
 
     const pioneerRig = createPioneerRig(p, this.assets.charMats);
+    pioneerRig.bodyRig.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        child.castShadow = true;
+      }
+    });
+    for (const jet of pioneerRig.bootSoleJets) {
+      jet.castShadow = false;
+    }
     disposables.push(...pioneerRig.disposables);
 
-    const squadColor = new THREE.Color(squadHex);
     const footRingMat = new THREE.MeshBasicMaterial({
-      color: squadColor,
+      color: new THREE.Color('#d99530'),
       transparent: true,
-      opacity: 0.58,
+      opacity: 0.15,
+      depthWrite: false,
       side: THREE.DoubleSide,
     });
     disposables.push(footRingMat);
 
     const avatarRoot = new THREE.Group();
+    avatarRoot.add(groundShadow);
+
     const footRing = new THREE.Mesh(this.assets.ringFlat, footRingMat);
     footRing.position.y = 0.03;
     avatarRoot.add(footRing);
@@ -881,6 +977,8 @@ export class ZiplineAndCombatVfx {
       isBot: false,
       avatarRoot,
       bodyRig: pioneerRig.bodyRig,
+      groundShadow,
+      groundShadowMat,
       footRing,
       exoSpeedRing,
       pioneerRig,
@@ -921,7 +1019,8 @@ export class ZiplineAndCombatVfx {
     localPlayerId: string,
     elapsedSec: number,
     dt: number,
-    labels: WorldLabelItem[]
+    labels: WorldLabelItem[],
+    cameraMode: 'pioneer' | 'architect' = 'pioneer'
   ): void {
     for (const [id, pVis] of this.playerVisuals.entries()) {
       const p = state.players[id];
@@ -987,15 +1086,10 @@ export class ZiplineAndCombatVfx {
           ? Math.sin((vis.recoilTimer / 0.16) * Math.PI)
           : 0;
 
-      // Apply all 4 Squad Armory visual upgrades (ADA-7 deploys dorsal sky-clamp only while actively ziplining!)
+      // Apply all 4 Squad Armory visual upgrades (COMP-7 deploys dorsal sky-clamp only while actively ziplining!)
       vis.harnessGroup.visible = vis.isBot
         ? Boolean(p.zipline)
         : harnessUnlocked || Boolean(p.zipline);
-      for (const bt of vis.bootThrusters) {
-        bt.material = exoUnlocked
-          ? this.assets.exoGlowMat
-          : this.assets.charMats.charSuitMat;
-      }
       vis.carbineTip.material = carbineUnlocked
         ? this.assets.carbineGlowMat
         : this.assets.trolleyBrassMat;
@@ -1013,6 +1107,7 @@ export class ZiplineAndCombatVfx {
       }
 
       let worldY: number;
+      let isAirborneJump = false;
       const moveMag = Math.hypot(p.moveX, p.moveZ);
       const targetGhost =
         p.droneTargetGhostId !== null
@@ -1071,6 +1166,7 @@ export class ZiplineAndCombatVfx {
 
         vis.avatarRoot.position.set(rx, worldY, rz);
         vis.avatarRoot.rotation.y = vis.smoothYaw;
+        vis.groundShadow.visible = false;
         vis.footRing.visible = false;
         vis.exoSpeedRing.visible = false;
 
@@ -1112,24 +1208,43 @@ export class ZiplineAndCombatVfx {
       } else {
         vis.lastZipKey = '';
         const groundY = terrainHeightAt(state, vis.smoothX, vis.smoothZ);
+        const targetSimY = p.y !== undefined ? Math.max(groundY, p.y) : groundY;
         const prevYaw = vis.smoothYaw;
         if (shouldSnap) {
-          vis.smoothY = groundY;
+          vis.smoothY = targetSimY;
           vis.smoothYaw = p.facing;
           vis.initialized = true;
         } else {
-          vis.smoothY += (groundY - vis.smoothY) * alphaY;
+          const yAlpha =
+            targetSimY > vis.smoothY + 0.03 ? 1 - Math.exp(-28 * dt) : alphaY;
+          vis.smoothY += (targetSimY - vis.smoothY) * yAlpha;
           vis.smoothYaw = dampAngle(vis.smoothYaw, p.facing, alphaYaw);
         }
-        worldY = vis.smoothY;
+        worldY = Math.max(groundY, vis.smoothY);
+        const airHeight = Math.max(0, worldY - groundY);
+        const simAirHeight = Math.max(0, (p.y ?? groundY) - groundY);
+        const poseAirHeight = Math.max(airHeight, simAirHeight);
+        isAirborneJump = poseAirHeight > 0.08;
         const turnRate = (vis.smoothYaw - prevYaw) / Math.max(0.001, dt);
 
         vis.avatarRoot.position.set(vis.smoothX, worldY, vis.smoothZ);
         vis.avatarRoot.rotation.y = vis.smoothYaw;
-        vis.footRing.visible = true;
         vis.ziplineGroup.visible = false;
 
-        if (exoUnlocked) {
+        // Soft ambient-occlusion ground contact shadow spot attenuating smoothly beneath airborne Pioneers
+        vis.groundShadow.visible = true;
+        vis.groundShadow.position.y = 0.025 - airHeight;
+        const airFade = Math.min(1, airHeight / 0.08);
+        const airborneOpacity = 0.36 / (1 + airHeight * 0.65);
+        vis.groundShadowMat.opacity =
+          0.38 * (1 - airFade) + airborneOpacity * airFade;
+        vis.groundShadow.scale.setScalar(1 + airHeight * 0.1);
+
+        vis.footRing.visible = !isAirborneJump;
+        vis.footRing.position.y = 0.03 - airHeight;
+        vis.exoSpeedRing.position.y = 0.045 - airHeight;
+
+        if (exoUnlocked && !isAirborneJump) {
           vis.exoSpeedRing.visible = true;
           const speedPulse =
             moveMag > 0.05
@@ -1153,21 +1268,30 @@ export class ZiplineAndCombatVfx {
             recoilKick
           );
         } else if (vis.pioneerRig) {
-          if (moveMag > 0.05) {
+          if (moveMag > 0.05 && poseAirHeight <= 0.16) {
             vis.walkPhase += dt * (exoUnlocked ? 15.5 : 11.2);
           }
           posePioneerRigGround(
             vis.pioneerRig,
             moveMag,
             turnRate,
-            exoUnlocked,
+            exoUnlocked || isAirborneJump,
             vis.walkPhase,
             elapsedSec,
             dt,
             playerOrder,
-            recoilKick
+            recoilKick,
+            poseAirHeight,
+            p.vy ?? 0
           );
         }
+      }
+
+      for (const bt of vis.bootThrusters) {
+        bt.material =
+          exoUnlocked || isAirborneJump
+            ? this.assets.exoGlowMat
+            : this.assets.charMats.charSuitMat;
       }
 
       // Personal Tilt-Rotor Companion Drone (90-degree phase separation so squad drones never overlap)
@@ -1176,6 +1300,7 @@ export class ZiplineAndCombatVfx {
       const prevDroneZ = vis.dronePos.z;
 
       if (targetGhost) {
+        vis.droneGroup.visible = true;
         const gx = targetGhost.x + targetGhost.w * 0.5;
         const gz = targetGhost.z + targetGhost.h * 0.5;
         const gy = terrainHeightAt(state, targetGhost.x + 0.5, targetGhost.z + 0.5);
@@ -1243,31 +1368,9 @@ export class ZiplineAndCombatVfx {
           0.12 + Math.sin(elapsedSec * 30) * 0.035
         );
       } else {
-        this.scratchGoal.set(
-          vis.smoothX + Math.cos(orbitAngle) * 0.82,
-          worldY + 2.08 + Math.sin(elapsedSec * 3.2 + playerOrder) * 0.09,
-          vis.smoothZ + Math.sin(orbitAngle) * 0.82
-        );
-        if (shouldSnap || vis.dronePos.lengthSq() < 0.01) {
-          vis.dronePos.copy(this.scratchGoal);
-        } else {
-          vis.dronePos.lerp(this.scratchGoal, 1 - Math.exp(-8.5 * dt));
-        }
-        vis.droneGroup.position.copy(vis.dronePos);
-        vis.droneGroup.rotation.y = dampAngle(
-          vis.droneGroup.rotation.y,
-          orbitAngle + Math.PI * 0.5,
-          1 - Math.exp(-10 * dt)
-        );
-        poseTiltRotorDrone(
-          vis.droneRig,
-          vis.dronePos.x - prevDroneX,
-          vis.dronePos.z - prevDroneZ,
-          vis.droneGroup.rotation.y,
-          false,
-          elapsedSec,
-          dt
-        );
+        // Factorio personal construction bot docks cleanly inside backpack when no ghost is active!
+        vis.dronePos.set(vis.smoothX, worldY + 1.15, vis.smoothZ);
+        vis.droneGroup.visible = false;
         vis.weldBeamOuter.visible = false;
         vis.weldBeamInner.visible = false;
         vis.weldSparkMesh.visible = false;
@@ -1295,14 +1398,18 @@ export class ZiplineAndCombatVfx {
         vis.cursorGroup.visible = false;
       }
 
-      labels.push({
-        id: `player-${p.id}`,
-        worldX: vis.smoothX,
-        worldY: worldY + (vis.isBot ? 1.92 : 2.08),
-        worldZ: vis.smoothZ,
-        text: p.name,
-        color: p.color,
-      });
+      // Only render floating world nameplates for remote co-op players or in Tactical Map View
+      // (local player & COMP-7 are already shown in the Squad Roster, keeping close-up machinery clean!)
+      if (cameraMode === 'architect' || (p.id !== localPlayerId && !p.isBot)) {
+        labels.push({
+          id: `player-${p.id}`,
+          worldX: vis.smoothX,
+          worldY: worldY + (vis.isBot ? 1.92 : 2.08),
+          worldZ: vis.smoothZ,
+          text: p.name,
+          color: p.color,
+        });
+      }
     }
   }
 
@@ -1488,43 +1595,16 @@ export class ZiplineAndCombatVfx {
           gd.weldBeamInner.visible = false;
           gd.weldSpark.visible = false;
         }
-      } else if (idleHub) {
-        const hx = idleHub.x + idleHub.w * 0.5;
-        const hz = idleHub.z + idleHub.h * 0.5;
-        const hy = terrainHeightAt(state, idleHub.x + 0.5, idleHub.z + 0.5);
-        const slotIdx = i % 3;
-        const orbitRadius = idleHub.type === 'anchor_core' ? 2.75 : 2.25;
-        const orbitAngle = elapsedSec * 0.68 + (slotIdx / 3) * Math.PI * 2;
-
-        this.scratchGoal.set(
-          hx + Math.cos(orbitAngle) * orbitRadius,
-          hy + 3.8 + Math.sin(elapsedSec * 2.4 + i * 1.3) * 0.12,
-          hz + Math.sin(orbitAngle) * orbitRadius
-        );
-        if (!gd.initialized) {
-          gd.pos.copy(this.scratchGoal);
+      } else {
+        if (idleHub) {
+          gd.pos.set(
+            idleHub.x + idleHub.w * 0.5,
+            terrainHeightAt(state, idleHub.x + 0.5, idleHub.z + 0.5) + 2.4,
+            idleHub.z + idleHub.h * 0.5
+          );
           gd.initialized = true;
-        } else {
-          gd.pos.lerp(this.scratchGoal, 1 - Math.exp(-4.8 * dt));
         }
-
-        gd.group.position.copy(gd.pos);
-        const tangentYaw = Math.atan2(-Math.sin(orbitAngle), Math.cos(orbitAngle));
-        gd.group.rotation.y = dampAngle(
-          gd.group.rotation.y,
-          tangentYaw,
-          1 - Math.exp(-8 * dt)
-        );
-        poseTiltRotorDrone(
-          gd.rig,
-          gd.pos.x - prevX,
-          gd.pos.z - prevZ,
-          gd.group.rotation.y,
-          false,
-          elapsedSec,
-          dt
-        );
-
+        gd.group.visible = false;
         gd.weldBeamOuter.visible = false;
         gd.weldBeamInner.visible = false;
         gd.weldSpark.visible = false;
@@ -1816,9 +1896,20 @@ export class ZiplineAndCombatVfx {
               tz - matchedShooter.smoothZ
             );
             matchedShooter.smoothYaw = onZip ? matchedShooter.smoothYaw : aimYaw;
+            const shooterGroundY = terrainHeightAt(
+              state,
+              matchedShooter.smoothX,
+              matchedShooter.smoothZ
+            );
             const shooterY = onZip
               ? matchedShooter.smoothY
-              : terrainHeightAt(state, matchedShooter.smoothX, matchedShooter.smoothZ);
+              : Math.max(
+                  shooterGroundY,
+                  shooterPlayer?.y ?? matchedShooter.smoothY
+                );
+            const shooterAirHeight = onZip
+              ? 0
+              : Math.max(0, shooterY - shooterGroundY);
             matchedShooter.smoothY = shooterY;
             matchedShooter.avatarRoot.position.set(
               matchedShooter.smoothX,
@@ -1845,12 +1936,14 @@ export class ZiplineAndCombatVfx {
                 matchedShooter.pioneerRig,
                 0,
                 0,
-                state.unlockedGear.exo_boots,
+                state.unlockedGear.exo_boots || shooterAirHeight > 0.08,
                 matchedShooter.walkPhase,
                 0,
                 0.016,
                 1,
-                0.65
+                0.65,
+                shooterAirHeight,
+                shooterPlayer?.vy ?? 0
               );
             }
 
@@ -2032,11 +2125,8 @@ export class ZiplineAndCombatVfx {
       }
 
       default: {
-        maxLife = 0.82;
-        root.position.set(ev.x, y0 + 0.1, ev.z);
-        ringMesh = new THREE.Mesh(this.assets.ringThin, mats.outerMat);
-        root.add(ringMesh);
-        break;
+        this.vfxMatPool.push(mats);
+        return;
       }
     }
 
@@ -2142,41 +2232,44 @@ export class ZiplineAndCombatVfx {
 
   private collectLandmarkLabels(
     state: WorldState,
-    labels: WorldLabelItem[]
+    labels: WorldLabelItem[],
+    cameraMode: 'pioneer' | 'architect' = 'pioneer'
   ): void {
+    const isArchitect = cameraMode === 'architect';
     for (const b of Object.values(state.buildings)) {
       if (b.type === 'anchor_core') {
+        if (!isArchitect) continue;
         const y = terrainHeightAt(state, b.x + 0.5, b.z + 0.5);
         labels.push({
           id: `landmark-core-${b.id}`,
           worldX: b.x + b.w * 0.5,
-          worldY: y + 4.15,
-          worldZ: b.z + b.h * 0.5,
-          text: 'Anchor Core',
-          color: '#38bdf8',
+          worldY: y + 0.6,
+          worldZ: b.z - 0.55,
+          text: 'Command Hub',
+          color: '#f59e0b',
         });
       } else if (b.type === 'outpost_alpha') {
         const y = terrainHeightAt(state, b.x + 0.5, b.z + 0.5);
         labels.push({
           id: `landmark-outpost-${b.id}`,
           worldX: b.x + b.w * 0.5,
-          worldY: y + 3.95,
-          worldZ: b.z + b.h * 0.5,
+          worldY: isArchitect ? y + 0.6 : y + 3.95,
+          worldZ: isArchitect ? b.z - 0.55 : b.z + b.h * 0.5,
           text: state.outpostReclaimed
-            ? 'Outpost Alpha [Online]'
-            : 'Outpost Alpha [Offline]',
-          color: state.outpostReclaimed ? '#38bdf8' : '#f59e0b',
+            ? 'Supply Outpost [Online]'
+            : 'Supply Outpost [Offline]',
+          color: state.outpostReclaimed ? '#34d399' : '#f59e0b',
         });
       } else if (b.type === 'orbital_spire') {
         const y = terrainHeightAt(state, b.x + 0.5, b.z + 0.5);
         labels.push({
           id: `landmark-spire-${b.id}`,
           worldX: b.x + b.w * 0.5,
-          worldY: y + 5.75,
-          worldZ: b.z + b.h * 0.5,
+          worldY: isArchitect ? y + 0.6 : y + 5.75,
+          worldZ: isArchitect ? b.z - 0.55 : b.z + b.h * 0.5,
           text: state.spireCompleted
-            ? 'Orbital Spire [Online]'
-            : 'Orbital Spire',
+            ? 'Rocket Silo [Launched]'
+            : 'Rocket Stabilizer Silo',
           color: state.spireCompleted ? '#34d399' : '#fde047',
         });
       }

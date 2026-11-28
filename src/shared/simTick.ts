@@ -1,6 +1,20 @@
 import { recordDepotDeposit, tickBelts } from './beltSystem.ts';
-import { firePlayerWeaponAt, startPlayerZipline, tickPlayersAndCombat } from './combatSystem.ts';
-import { PLAYER_PALETTE, rotateDir, TICK_DT, tileIdx } from './constants.ts';
+import {
+  firePlayerWeaponAt,
+  simGroundHeightAt,
+  startPlayerZipline,
+  tickPlayersAndCombat,
+  triggerPlayerJump,
+} from './combatSystem.ts';
+import {
+  MAP_SIZE,
+  PLAYER_PALETTE,
+  rotateDir,
+  STARTER_SPAWN_X,
+  STARTER_SPAWN_Z,
+  TICK_DT,
+  tileIdx,
+} from './constants.ts';
 import { canAffordCost, deductCost, tickDrones } from './droneSystem.ts';
 import { tickMachines } from './machineSystem.ts';
 import {
@@ -39,23 +53,27 @@ export function ensurePlayer(
   const color = isBot
     ? '#f59e0b'
     : PLAYER_PALETTE[idx % PLAYER_PALETTE.length];
-  const spawnOffset = (idx % 4) * 1.6 - 2.4;
+  const spawnOffset = (idx % 4) * 1.8 - 2.7;
+  const sx = STARTER_SPAWN_X + spawnOffset;
+  const sz = STARTER_SPAWN_Z;
 
   const p: PlayerEntity = {
     id: playerId,
-    name: name ?? (isBot ? 'ADA-7 [Bot]' : `Pioneer ${idx + 1}`),
+    name: name ?? (isBot ? 'COMP-7 [Bot]' : `Engineer ${idx + 1}`),
     color,
     isBot,
-    x: 48 + spawnOffset,
-    z: 71.5,
+    x: sx,
+    y: simGroundHeightAt(state, sx, sz),
+    vy: 0,
+    z: sz,
     moveX: 0,
     moveZ: 0,
     facing: 0,
     hp: 100,
     maxHp: 100,
     fireCooldown: 0,
-    cursorX: 48,
-    cursorZ: 68,
+    cursorX: STARTER_SPAWN_X - 2,
+    cursorZ: STARTER_SPAWN_Z - 6,
     selectedTool: hasAnchorCoreDeployedOrQueued(state) ? 'belt' : 'anchor_core',
     zipline: null,
     droneTargetGhostId: null,
@@ -146,6 +164,11 @@ export function applyCommand(state: WorldState, cmd: GameCommand): void {
       break;
     }
 
+    case 'jump': {
+      triggerPlayerJump(state, player);
+      break;
+    }
+
     case 'cursor_move': {
       player.cursorX = cmd.x;
       player.cursorZ = cmd.z;
@@ -192,7 +215,7 @@ export function applyCommand(state: WorldState, cmd: GameCommand): void {
     }
 
     case 'demolish': {
-      if (cmd.x < 0 || cmd.z < 0 || cmd.x >= 96 || cmd.z >= 96) break;
+      if (cmd.x < 0 || cmd.z < 0 || cmd.x >= MAP_SIZE || cmd.z >= MAP_SIZE) break;
       const idx = tileIdx(cmd.x, cmd.z);
       const gId = state.ghostGrid[idx];
       if (gId > 0) {
@@ -226,7 +249,7 @@ export function applyCommand(state: WorldState, cmd: GameCommand): void {
     }
 
     case 'harvest_node': {
-      if (cmd.x < 0 || cmd.z < 0 || cmd.x >= 96 || cmd.z >= 96) break;
+      if (cmd.x < 0 || cmd.z < 0 || cmd.x >= MAP_SIZE || cmd.z >= MAP_SIZE) break;
       const d2 = (cmd.x + 0.5 - player.x) ** 2 + (cmd.z + 0.5 - player.z) ** 2;
       if (d2 > 9.5 * 9.5) break;
       const res = state.resources[tileIdx(cmd.x, cmd.z)];
@@ -351,11 +374,12 @@ export function applyCommand(state: WorldState, cmd: GameCommand): void {
     }
 
     case 'toggle_bot': {
-      const botId = 'bot-ada7';
+      const botId = 'bot-comp7';
+      delete state.players['bot-ada7'];
       if (state.players[botId]) {
         delete state.players[botId];
       } else {
-        ensurePlayer(state, botId, 'ADA-7 [Co-op Bot]', true);
+        ensurePlayer(state, botId, 'COMP-7 [Bot]', true);
       }
       break;
     }

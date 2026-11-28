@@ -66,6 +66,26 @@ Never paint every structure in the same dark grey + orange hazard stripe. Assign
 
 ---
 
-## 4. Bundled Atlas Compiler Script
+## 4. 5-Layer Factorio 2.5D Isometric Sprite + 3D Shadow Layering
+
+When aiming for a gritty *Factorio*-style 2.5D aesthetic ("intricate 2D isometric machine art + real 3D shadows & curved 3D logistics"), use a strict **5-pass vertical and render-order architecture** paired with a **near-orthographic telephoto lens** (`FOV = 24°–26°`, `48°` isometric pitch) and a **grazing `25°–28°` NW->SE sun**:
+
+1. **Layer 1 — Ground Integration Patch (`sootSkirt` + Chamfered Pad + Directional 3D Port Cowls)**:
+   - Place a soft radial-feathered grime/soot skirt (`depthWrite: false, polygonOffset`) beneath a recessed dark gunmetal plinth (`w - 0.24`), and attach **true 3D riveted-steel directional input/output port cowls** that rotate with `b.dir` while keeping the 2.5D sprite's NW->SE lighting fixed (`root.rotation.y = 0`).
+2. **Layer 2 — Organic Curved/Banked/Sloped 3D Roller-Belts & Cargo**:
+   - Build continuous Catmull-Rom / cubic spline roller-belt corridors (`resolveBeltShapeSpec`) that bend around `90°` turns, climb ramps smoothly, and carry 3D cargo items (`castShadow = true, receiveShadow = true`) cleanly into Layer 1's 3D port cowls.
+3. **Layer 3 — Non-Stacking `4096×4096` Pixel-Exact 3D Shadow-Caster Proxies (`customDepthMaterial`)**:
+   - **Critical Three.js `WebGLShadowMap` Gotcha**: Setting `depthWrite: false` on an invisible proxy mesh's main material causes `WebGLShadowMap` to copy `depthWrite = false` onto its internal shadow-depth material, producing **zero** shadows!
+   - Instead, pair a color-invisible main material (`transparent: true, opacity: 0, colorWrite: false, depthWrite: false, map: spriteAtlas, alphaTest: 0.42`) with an explicit `mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: spriteAtlas, alphaTest: 0.42, side: THREE.DoubleSide })` tilted perpendicular to the sun vector. Because Three.js shadow maps record minimum depth (`min(z)`), combining a recessed solid core proxy with a sprite-silhouette alpha card casts razor-sharp lattice/chimney/pipe shadows across terrain, belts, and characters with **zero shadow double-darkening**.
+4. **Layer 4 — Halo-Free RGBA Isometric 2.5D Sprite Body + Hybrid 3D Lattice Poles**:
+   - Extract sprites onto transparent RGBA atlases via outer border flood-fill + `1px` edge-color dilation (`alphaTest: 0.42`, `receiveShadow: false`, skyward normal `(0, 1, 0)`) so zero white/grey halos appear and self-shadows never double-darken painted shading.
+   - Pair with a compact grounded 3D roof core for `84°` top-down readability, and keep tall open-truss power poles (`relay_pylon`) as **true 3D tapered dark-steel lattice geometry** so overhead copper catenary cables stay locked to insulator cross-arms at every camera pitch.
+5. **Layer 5 — Soft Multi-Lobe 2D Smoke/Steam Billboards & Micro Status Diodes**:
+   - Never use solid 3D spheres for factory smoke (they read as snowballs). Render camera-facing 2D quads mapped with a multi-lobe FBM alpha-feathered puff texture (`depthWrite: false`) drifting with wind shear and per-instance fade, paired with tiny (`<= 0.035m`) status LEDs.
+
+---
+
+## 5. Bundled Atlas Compiler Script
 
 Run `scripts/compile_pbr_atlas.py` (fetch via `get_skill_resources` when using this skill) to synthesize variance-preserving seamless tiles and compile `albedo`, `bump`, `roughness`, and `emissive` JPEG/PNG atlases with edge-extruded mipmap gutters.
+

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { BuildingType, GearId, ItemId } from '../../shared/types.ts';
-import { ALL_ITEM_IDS, ARMORY_GEAR, BUILDINGS, ITEMS } from '../../shared/registry.ts';
+import { ALL_ITEM_IDS, ARMORY_GEAR, BUILDINGS } from '../../shared/registry.ts';
 import {
+  FACTORIO_ICON_CELLS,
   getTextureLoadState,
   getWorldTextures,
   subscribeTextureLoadProgress,
@@ -36,6 +37,7 @@ export type ThumbnailId =
 type ToolThumbnailId = 'tool:inspect' | 'tool:demolish' | 'tool:copy_bp' | 'tool:inventory';
 
 const ICON_SIZE = 128;
+const FACTORIO_ICON_FILL_RATIO = 0.92;
 const SLOT_FILL_RATIO = 0.78;
 const STUDIO_FOV_DEG = 28;
 
@@ -46,10 +48,23 @@ const TOOL_THUMBNAIL_IDS: readonly ToolThumbnailId[] = [
   'tool:inventory',
 ];
 
+const DARK_ICON_LIFT_IDS: ReadonlySet<ThumbnailId> = new Set<ThumbnailId>([
+  'tool:inspect',
+  'building:belt_bridge',
+  'building:merger',
+  'building:refiner',
+  'building:assembler',
+  'building:anchor_core',
+  'building:thermal_bank',
+  'building:pulse_turret',
+]);
+
 const thumbnailCache = new Map<ThumbnailId, string>();
 let thumbnailsBaked = false;
+let bakedWithFactorioAtlas = false;
 let bakedWithWebGL = false;
 let bakedWithLoadedAtlases = false;
+let bakeRevision = 0;
 let pendingTextureUnsubscribe: (() => void) | null = null;
 
 interface ThumbnailVisualTheme {
@@ -78,67 +93,65 @@ function getAllThumbnailIds(): ThumbnailId[] {
 function getThumbnailTheme(id: ThumbnailId): ThumbnailVisualTheme {
   if (id.startsWith('item:')) {
     const itemId = id.slice(5) as ItemId;
-    const def = ITEMS[itemId];
-    const baseHex = def ? def.color : '#38bdf8';
-    const isCrystal =
-      itemId === 'aether_quartz' || itemId === 'stabilizer_core' || itemId === 'ferrium_ore';
-    return {
-      accentHex: baseHex,
-      secondaryHex: itemId === 'vita_pod' || itemId === 'bio_fiber' ? '#065f46' : '#1e293b',
-      silhouetteKind: isCrystal ? 'crystal' : 'ingot',
-    };
+    switch (itemId) {
+      case 'ferrium_ore':
+        return { accentHex: '#e07c24', secondaryHex: '#7c2d12', silhouetteKind: 'crystal' };
+      case 'ferrium_plate':
+      case 'mech_frame':
+      case 'stabilizer_core':
+      case 'pulse_cartridge':
+        return { accentHex: '#eab308', secondaryHex: '#78350f', silhouetteKind: 'ingot' };
+      case 'aether_quartz':
+      case 'quartz_powder':
+      case 'power_cell':
+        return { accentHex: '#38bdf8', secondaryHex: '#0c4a6e', silhouetteKind: 'crystal' };
+      case 'vita_pod':
+      case 'vita_seed':
+      case 'bio_fiber':
+        return { accentHex: '#34d399', secondaryHex: '#065f46', silhouetteKind: 'ingot' };
+    }
   }
 
   if (id.startsWith('building:')) {
     const bType = id.slice(9) as BuildingType;
     switch (bType) {
       case 'anchor_core':
-      case 'orbital_spire':
-        return { accentHex: '#fbbf24', secondaryHex: '#38bdf8', silhouetteKind: 'obelisk' };
       case 'outpost_alpha':
-      case 'stash_port':
-        return { accentHex: '#38bdf8', secondaryHex: '#fbbf24', silhouetteKind: 'obelisk' };
-      case 'belt':
-      case 'merger':
-      case 'belt_bridge':
-        return { accentHex: '#38bdf8', secondaryHex: '#1e3a5f', silhouetteKind: 'logistics' };
-      case 'splitter':
-        return { accentHex: '#fb7185', secondaryHex: '#38bdf8', silhouetteKind: 'logistics' };
       case 'mining_rig':
       case 'refiner':
-        return { accentHex: '#f59e0b', secondaryHex: '#9c4a2d', silhouetteKind: 'machine' };
       case 'assembler':
-        return { accentHex: '#38bdf8', secondaryHex: '#2563eb', silhouetteKind: 'machine' };
-      case 'relay_pylon':
-        return { accentHex: '#38bdf8', secondaryHex: '#f59e0b', silhouetteKind: 'obelisk' };
       case 'thermal_bank':
-        return { accentHex: '#f59e0b', secondaryHex: '#dc2626', silhouetteKind: 'machine' };
-      case 'planter':
-        return { accentHex: '#34d399', secondaryHex: '#2a6f68', silhouetteKind: 'dome' };
+        return { accentHex: '#f59e0b', secondaryHex: '#92400e', silhouetteKind: 'machine' };
+      case 'orbital_spire':
+      case 'belt':
+      case 'splitter':
+      case 'merger':
+      case 'belt_bridge':
+      case 'stash_port':
       case 'pulse_turret':
-        return { accentHex: '#fb7185', secondaryHex: '#ef4444', silhouetteKind: 'turret' };
+        return { accentHex: '#eab308', secondaryHex: '#713f12', silhouetteKind: 'logistics' };
+      case 'relay_pylon':
+        return { accentHex: '#38bdf8', secondaryHex: '#d97706', silhouetteKind: 'obelisk' };
+      case 'planter':
+        return { accentHex: '#34d399', secondaryHex: '#065f46', silhouetteKind: 'dome' };
     }
   }
 
   switch (id) {
     case 'tool:inspect':
-      return { accentHex: '#38bdf8', secondaryHex: '#e5dfd3', silhouetteKind: 'tool' };
-    case 'tool:demolish':
-      return { accentHex: '#f59e0b', secondaryHex: '#ef4444', silhouetteKind: 'tool' };
     case 'tool:copy_bp':
-      return { accentHex: '#38bdf8', secondaryHex: '#fbbf24', silhouetteKind: 'tool' };
-    case 'tool:inventory':
-      return { accentHex: '#fbbf24', secondaryHex: '#92400e', silhouetteKind: 'gear' };
-    case 'gear:zipline_harness':
-      return { accentHex: '#fbbf24', secondaryHex: '#38bdf8', silhouetteKind: 'gear' };
-    case 'gear:exo_boots':
-      return { accentHex: '#06b6d4', secondaryHex: '#f59e0b', silhouetteKind: 'gear' };
-    case 'gear:build_drone_mk2':
-      return { accentHex: '#38bdf8', secondaryHex: '#e2e8f0', silhouetteKind: 'gear' };
     case 'gear:arc_carbine':
-      return { accentHex: '#38bdf8', secondaryHex: '#fb7185', silhouetteKind: 'tool' };
+      return { accentHex: '#38bdf8', secondaryHex: '#1e3a5f', silhouetteKind: 'tool' };
+    case 'tool:demolish':
+      return { accentHex: '#f97316', secondaryHex: '#dc2626', silhouetteKind: 'tool' };
+    case 'tool:inventory':
+    case 'gear:zipline_harness':
+    case 'gear:build_drone_mk2':
+      return { accentHex: '#eab308', secondaryHex: '#78350f', silhouetteKind: 'gear' };
+    case 'gear:exo_boots':
+      return { accentHex: '#f59e0b', secondaryHex: '#c2410c', silhouetteKind: 'gear' };
     default:
-      return { accentHex: '#38bdf8', secondaryHex: '#1e293b', silhouetteKind: 'machine' };
+      return { accentHex: '#f59e0b', secondaryHex: '#272a30', silhouetteKind: 'machine' };
   }
 }
 
@@ -481,11 +494,11 @@ function createBakeryMaterials(): BakeryMaterials {
     map: facAlbedo,
     bumpMap: facBump,
     bumpScale: 0.024,
-    roughnessMap: facRough,
+    ...(facRough ? { roughnessMap: facRough } : {}),
     roughness: facRough ? 0.86 : 0.48,
     metalness: 0.34,
     emissive: facEmissive ? 0xffffff : 0x000000,
-    emissiveMap: facEmissive,
+    ...(facEmissive ? { emissiveMap: facEmissive } : {}),
     emissiveIntensity: facEmissive ? 1.15 : 0,
   });
 
@@ -494,22 +507,22 @@ function createBakeryMaterials(): BakeryMaterials {
     map: charAlbedo,
     bumpMap: charBump,
     bumpScale: 0.022,
-    roughnessMap: charRough,
+    ...(charRough ? { roughnessMap: charRough } : {}),
     roughness: charRough ? 0.88 : 0.52,
     metalness: 0.24,
     emissive: charEmissive ? 0xffffff : 0x000000,
-    emissiveMap: charEmissive,
+    ...(charEmissive ? { emissiveMap: charEmissive } : {}),
     emissiveIntensity: charEmissive ? 1.12 : 0,
   });
 
   const charVisorMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: charAlbedo,
-    roughnessMap: charRough,
+    ...(charRough ? { roughnessMap: charRough } : {}),
     roughness: 0.2,
     metalness: 0.42,
     emissive: charEmissive ? 0xffffff : 0x0ea5e9,
-    emissiveMap: charEmissive,
+    ...(charEmissive ? { emissiveMap: charEmissive } : {}),
     emissiveIntensity: charEmissive ? 1.35 : 0.45,
   });
 
@@ -518,7 +531,7 @@ function createBakeryMaterials(): BakeryMaterials {
     map: charAlbedo,
     bumpMap: charBump,
     bumpScale: 0.018,
-    roughnessMap: charRough,
+    ...(charRough ? { roughnessMap: charRough } : {}),
     roughness: 0.56,
     metalness: 0.32,
     side: THREE.DoubleSide,
@@ -2454,23 +2467,292 @@ function createMicroGrainCanvas(size: number): HTMLCanvasElement {
   if (!ctx) return c;
   const img = ctx.createImageData(size, size);
   const d = img.data;
-  for (let i = 0; i < size * size; i++) {
-    const n = (((i * 2654435761) >>> 24) & 31) + 112;
-    d[i * 4] = n;
-    d[i * 4 + 1] = n;
-    d[i * 4 + 2] = Math.min(255, n + 8);
-    d[i * 4 + 3] = 22;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = y * size + x;
+      // Subtle diagonal brushed-metal micro-grain + cast-iron speckle
+      const streak = (((x + y) * 19 + ((x - y) & 7) * 11) & 15) - 7;
+      const hash = (((i * 2654435761) >>> 24) & 15) - 7;
+      const lum = Math.max(0, Math.min(255, 134 + streak * 3 + hash * 2));
+      d[i * 4] = lum;
+      d[i * 4 + 1] = Math.max(0, lum - 2);
+      d[i * 4 + 2] = Math.max(0, lum - 5);
+      d[i * 4 + 3] = 17;
+    }
   }
   ctx.putImageData(img, 0, 0);
   return c;
 }
 
 /**
- * Flips WebGL pixels vertically onto a 128x128 2D canvas and frames the 3D portrait
- * with a subtle tactile vignette, division-colored rim accent, and micro-grain bezel
- * while preserving an airy translucent background.
+ * Paints the signature Factorio-style dark-iron slot card interior:
+ * - Lifted gunmetal gradient (`#292f3a` -> `#171a21`)
+ * - Subtle diagonal brushed-metal micro-grain
+ * - Warmer, brighter category-tinted radial backlight so dark oiled-iron silhouettes pop cleanly
+ */
+function paintFactorioSlotCardInterior(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  ar: number,
+  ag: number,
+  ab: number,
+  grainCanvas: HTMLCanvasElement,
+  boostBacklight = false
+): void {
+  // 1. Lifted dark gunmetal gradient (#363e4e -> #161920)
+  const gunmetal = ctx.createLinearGradient(0, 0, 0, size);
+  gunmetal.addColorStop(0.0, boostBacklight ? '#384152' : '#292f3a');
+  gunmetal.addColorStop(0.55, boostBacklight ? '#28303e' : '#1f242d');
+  gunmetal.addColorStop(1.0, '#161920');
+  ctx.fillStyle = gunmetal;
+  ctx.fillRect(0, 0, size, size);
+
+  // 2. Subtle diagonal brushed-metal micro-grain
+  ctx.drawImage(grainCanvas, 0, 0, size, size);
+
+  // 3. Warmer, brighter category radial backlight + gentle corner vignette
+  const glow = ctx.createRadialGradient(
+    size * 0.5,
+    size * 0.48,
+    size * 0.08,
+    size * 0.5,
+    size * 0.5,
+    size * 0.66
+  );
+  glow.addColorStop(0.0, `rgba(${ar}, ${ag}, ${ab}, ${boostBacklight ? 0.54 : 0.36})`);
+  glow.addColorStop(0.52, `rgba(255, 220, 160, ${boostBacklight ? 0.22 : 0.12})`);
+  glow.addColorStop(1.0, 'rgba(8, 10, 14, 0.36)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, size, size);
+}
+
+/**
+ * Paints a softened Factorio-style dark-iron & warm brass edge detail so quickbelt slots
+ * read as a single bold riveted steel socket rather than a box-inside-a-box double frame.
+ */
+function paintFactorioSlotCardFrame(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  ar: number,
+  ag: number,
+  ab: number
+): void {
+  // 1. Softened 1px outer seam (blends seamlessly into recessed #131519 socket well)
+  drawRoundedRectPath(ctx, 0.75, 0.75, size - 1.5, size - 1.5, 9.5);
+  ctx.strokeStyle = 'rgba(8, 10, 13, 0.44)';
+  ctx.lineWidth = 1.0;
+  ctx.stroke();
+
+  // 2. Subtle hairline inner specular sheen
+  drawRoundedRectPath(ctx, 1.8, 1.8, size - 3.6, size - 3.6, 8.8);
+  const bezelGrad = ctx.createLinearGradient(0, 0, size, size);
+  bezelGrad.addColorStop(0.0, 'rgba(245, 208, 142, 0.17)');
+  bezelGrad.addColorStop(0.45, 'rgba(217, 149, 48, 0.09)');
+  bezelGrad.addColorStop(1.0, `rgba(${ar}, ${ag}, ${ab}, 0.22)`);
+  ctx.strokeStyle = bezelGrad;
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+
+  // 3. Subtle machined corner rivets
+  const inset = 7.5;
+  const rivets: ReadonlyArray<readonly [number, number]> = [
+    [inset, inset],
+    [size - inset, inset],
+    [inset, size - inset],
+    [size - inset, size - inset],
+  ];
+  for (const [rx, ry] of rivets) {
+    ctx.beginPath();
+    ctx.arc(rx, ry + 0.5, 1.55, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(5, 6, 8, 0.65)';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(rx, ry, 1.15, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(222, 184, 120, 0.36)';
+    ctx.fill();
+  }
+
+  // 4. Subtle bottom category accent bar tick
+  ctx.beginPath();
+  ctx.moveTo(size * 0.32, size - 2.2);
+  ctx.lineTo(size * 0.68, size - 2.2);
+  ctx.strokeStyle = `rgba(${ar}, ${ag}, ${ab}, 0.52)`;
+  ctx.lineWidth = 1.4;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+}
+
+function getFactorioIconsAtlasImage(): {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+} | null {
+  const worldTex = getWorldTextures();
+  const tex = worldTex.factorioIconsAtlas;
+  if (!tex || !tex.image) return null;
+  const img = tex.image as {
+    width?: number;
+    height?: number;
+    naturalWidth?: number;
+    naturalHeight?: number;
+    complete?: boolean;
+  };
+  if (img.complete === false) return null;
+  const width = img.naturalWidth ?? img.width ?? 0;
+  const height = img.naturalHeight ?? img.height ?? width;
+  if (width < 512 || height < 512) return null;
+  return {
+    source: tex.image as CanvasImageSource,
+    width,
+    height,
+  };
+}
+
+/**
+ * Bakes all 34 Factorio 2D painted inventory, tool, gear & machine icons at 128x128
+ * directly from their 256x256 cells in `factorioIconsAtlas.image` (`1536x1536` 6x6 RGBA PNG).
+ */
+function bakeFromFactorioIconsAtlas(
+  atlasSource: CanvasImageSource,
+  atlasWidth: number,
+  atlasHeight: number
+): boolean {
+  if (typeof document === 'undefined') return false;
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = ICON_SIZE;
+  outCanvas.height = ICON_SIZE;
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) return false;
+
+  const grainCanvas = createMicroGrainCanvas(ICON_SIZE);
+  const cellW = Math.floor(atlasWidth / 6);
+  const cellH = Math.floor(atlasHeight / 6);
+  const drawSize = Math.round(ICON_SIZE * FACTORIO_ICON_FILL_RATIO);
+  const drawOffset = Math.round((ICON_SIZE - drawSize) * 0.5);
+
+  let bakedCount = 0;
+
+  for (const id of getAllThumbnailIds()) {
+    const cell = FACTORIO_ICON_CELLS[id];
+    if (!cell) continue;
+
+    const theme = getThumbnailTheme(id);
+    const [ar, ag, ab] = parseHexRgb(theme.accentHex);
+    const needsDarkLift = DARK_ICON_LIFT_IDS.has(id);
+
+    outCtx.clearRect(0, 0, ICON_SIZE, ICON_SIZE);
+    outCtx.save();
+    drawRoundedRectPath(outCtx, 0.5, 0.5, ICON_SIZE - 1, ICON_SIZE - 1, 9.5);
+    outCtx.clip();
+
+    paintFactorioSlotCardInterior(
+      outCtx,
+      ICON_SIZE,
+      ar,
+      ag,
+      ab,
+      grainCanvas,
+      needsDarkLift
+    );
+
+    // Draw crisp 256x256 studio-painted RGBA icon centered (~92% fill) with tactile contact drop shadow
+    outCtx.imageSmoothingEnabled = true;
+    outCtx.imageSmoothingQuality = 'high';
+    outCtx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+    outCtx.shadowBlur = 5;
+    outCtx.shadowOffsetX = 0;
+    outCtx.shadowOffsetY = 3;
+
+    const isBuildingIcon = id.startsWith('building:');
+    const filterCss = needsDarkLift
+      ? 'brightness(1.38) contrast(1.15) saturate(1.14)'
+      : isBuildingIcon
+        ? 'brightness(1.20) contrast(1.09) saturate(1.06)'
+        : '';
+    if (filterCss && 'filter' in outCtx) {
+      try {
+        outCtx.filter = filterCss;
+      } catch {
+        // Safe no-op if 2D canvas filter is unsupported
+      }
+    }
+
+    outCtx.drawImage(
+      atlasSource,
+      cell.col * cellW,
+      cell.row * cellH,
+      cellW,
+      cellH,
+      drawOffset,
+      drawOffset,
+      drawSize,
+      drawSize
+    );
+
+    if (filterCss && 'filter' in outCtx) {
+      try {
+        outCtx.filter = 'none';
+      } catch {
+        // Safe no-op if 2D canvas filter is unsupported
+      }
+    }
+
+    outCtx.shadowColor = 'transparent';
+    outCtx.shadowBlur = 0;
+    outCtx.shadowOffsetX = 0;
+    outCtx.shadowOffsetY = 0;
+    outCtx.restore();
+
+    paintFactorioSlotCardFrame(outCtx, ICON_SIZE, ar, ag, ab);
+
+    thumbnailCache.set(id, outCanvas.toDataURL('image/png'));
+    bakedCount++;
+  }
+
+  return bakedCount > 0;
+}
+
+/**
+ * Live-updates all mounted `img[data-thumb-id]` (and legacy `img.tex-slot-img`) elements in the DOM.
+ */
+function refreshMountedThumbnailImages(previousUrls?: ReadonlyMap<string, ThumbnailId>): void {
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
+    return;
+  }
+
+  const taggedImgs = document.querySelectorAll<HTMLImageElement>('img[data-thumb-id]');
+  for (const img of taggedImgs) {
+    const id = img.getAttribute('data-thumb-id') as ThumbnailId | null;
+    if (!id) continue;
+    const updated = thumbnailCache.get(id);
+    if (updated && img.getAttribute('src') !== updated) {
+      img.src = updated;
+    }
+  }
+
+  if (previousUrls && previousUrls.size > 0) {
+    const legacyImgs = document.querySelectorAll<HTMLImageElement>('img.tex-slot-img:not([data-thumb-id])');
+    for (const img of legacyImgs) {
+      const curSrc = img.getAttribute('src');
+      if (!curSrc) continue;
+      const matchedId = previousUrls.get(curSrc);
+      if (matchedId) {
+        const updated = thumbnailCache.get(matchedId);
+        if (updated && updated !== curSrc) {
+          img.src = updated;
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Flips WebGL pixels vertically onto a 128x128 2D canvas and frames the 3D fallback portrait
+ * inside the Factorio dark-iron & warm brass slot card.
  */
 function compositeWebGLPixelsToDataUrl(
+  id: ThumbnailId,
   pixelBuf: Uint8Array,
   size: number,
   theme: ThumbnailVisualTheme,
@@ -2512,66 +2794,51 @@ function compositeWebGLPixelsToDataUrl(
   modelCtx.putImageData(modelImgData, 0, 0);
 
   const [ar, ag, ab] = parseHexRgb(theme.accentHex);
+  const needsDarkLift = DARK_ICON_LIFT_IDS.has(id);
 
   outCtx.clearRect(0, 0, size, size);
   outCtx.save();
-  drawRoundedRectPath(outCtx, 2, 2, size - 4, size - 4, 15);
+  drawRoundedRectPath(outCtx, 0.5, 0.5, size - 1, size - 1, 9.5);
   outCtx.clip();
 
-  // Subtle translucent tactile radial vignette + division corner glow (transparent center!)
-  const rad = outCtx.createRadialGradient(
-    size * 0.5,
-    size * 0.48,
-    size * 0.14,
-    size * 0.5,
-    size * 0.5,
-    size * 0.68
-  );
-  rad.addColorStop(0.0, `rgba(${ar}, ${ag}, ${ab}, 0.06)`);
-  rad.addColorStop(0.62, 'rgba(15, 23, 42, 0.16)');
-  rad.addColorStop(1.0, 'rgba(2, 6, 23, 0.48)');
-  outCtx.fillStyle = rad;
-  outCtx.fillRect(0, 0, size, size);
+  paintFactorioSlotCardInterior(outCtx, size, ar, ag, ab, grainCanvas, needsDarkLift);
 
-  // Micro-grain surface texture
-  outCtx.drawImage(grainCanvas, 0, 0, size, size);
-
-  // Composite 3D model with crisp physical contact drop-shadow so dark & light silhouettes pop
-  outCtx.shadowColor = 'rgba(2, 6, 23, 0.78)';
-  outCtx.shadowBlur = 5.5;
+  outCtx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+  outCtx.shadowBlur = 5;
   outCtx.shadowOffsetX = 0;
-  outCtx.shadowOffsetY = 2.5;
+  outCtx.shadowOffsetY = 3;
+
+  if (needsDarkLift && 'filter' in outCtx) {
+    try {
+      outCtx.filter = 'brightness(1.26) contrast(1.12) saturate(1.10)';
+    } catch {
+      // Safe no-op if 2D canvas filter is unsupported
+    }
+  }
+
   outCtx.drawImage(modelCanvas, 0, 0);
+
+  if (needsDarkLift && 'filter' in outCtx) {
+    try {
+      outCtx.filter = 'none';
+    } catch {
+      // Safe no-op if 2D canvas filter is unsupported
+    }
+  }
+
   outCtx.shadowColor = 'transparent';
   outCtx.shadowBlur = 0;
   outCtx.shadowOffsetY = 0;
 
   outCtx.restore();
 
-  // Crisp metallic micro-bezel + division-colored rim accent
-  drawRoundedRectPath(outCtx, 2.5, 2.5, size - 5, size - 5, 14.5);
-  const bezelGrad = outCtx.createLinearGradient(0, 0, size, size);
-  bezelGrad.addColorStop(0.0, 'rgba(248, 250, 252, 0.34)');
-  bezelGrad.addColorStop(0.45, 'rgba(100, 116, 139, 0.18)');
-  bezelGrad.addColorStop(1.0, `rgba(${ar}, ${ag}, ${ab}, 0.62)`);
-  outCtx.strokeStyle = bezelGrad;
-  outCtx.lineWidth = 1.6;
-  outCtx.stroke();
-
-  // Bottom division accent bar tick
-  outCtx.beginPath();
-  outCtx.moveTo(size * 0.28, size - 3.2);
-  outCtx.lineTo(size * 0.72, size - 3.2);
-  outCtx.strokeStyle = `rgba(${ar}, ${ag}, ${ab}, 0.85)`;
-  outCtx.lineWidth = 2.2;
-  outCtx.lineCap = 'round';
-  outCtx.stroke();
+  paintFactorioSlotCardFrame(outCtx, size, ar, ag, ab);
 
   return outCanvas.toDataURL('image/png');
 }
 
 /**
- * Full 3D PBR Isometric Studio Bakery using offscreen `THREE.WebGLRenderTarget(128, 128)`.
+ * Full 3D PBR Isometric Studio Bakery fallback using offscreen `THREE.WebGLRenderTarget(128, 128)`.
  */
 function bakeWithWebGLRenderer(renderer: THREE.WebGLRenderer): boolean {
   if (typeof document === 'undefined') return false;
@@ -2680,6 +2947,7 @@ function bakeWithWebGLRenderer(renderer: THREE.WebGLRenderer): boolean {
       scene.remove(subject);
 
       const url = compositeWebGLPixelsToDataUrl(
+        id,
         pixelBuf,
         ICON_SIZE,
         getThumbnailTheme(id),
@@ -2696,22 +2964,8 @@ function bakeWithWebGLRenderer(renderer: THREE.WebGLRenderer): boolean {
     thumbnailsBaked = true;
     bakedWithWebGL = true;
     bakedWithLoadedAtlases = mats.usedRealAtlases;
-
-    // Live-swap any already-mounted `<img class="tex-slot-img">` elements if upgraded
-    if (previousUrls.size > 0 && typeof document.querySelectorAll === 'function') {
-      const imgs = document.querySelectorAll<HTMLImageElement>('img.tex-slot-img');
-      for (const img of imgs) {
-        const curSrc = img.getAttribute('src');
-        if (!curSrc) continue;
-        const matchedId = previousUrls.get(curSrc);
-        if (matchedId) {
-          const updated = thumbnailCache.get(matchedId);
-          if (updated && updated !== curSrc) {
-            img.src = updated;
-          }
-        }
-      }
-    }
+    bakeRevision++;
+    refreshMountedThumbnailImages(previousUrls);
 
     return true;
   } finally {
@@ -2862,22 +3116,22 @@ function synthesize2DCanvasFallback(
 
   ctx.clearRect(0, 0, s, s);
   ctx.save();
-  drawRoundedRectPath(ctx, 2, 2, s - 4, s - 4, 15);
+  drawRoundedRectPath(ctx, 1, 1, s - 2, s - 2, 10.5);
   ctx.clip();
 
-  const bg = ctx.createRadialGradient(s * 0.5, s * 0.45, 10, s * 0.5, s * 0.5, s * 0.65);
-  bg.addColorStop(0, `rgba(${ar}, ${ag}, ${ab}, 0.16)`);
-  bg.addColorStop(1, 'rgba(15, 23, 42, 0.52)');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, s, s);
-  ctx.drawImage(grainCanvas, 0, 0, s, s);
+  paintFactorioSlotCardInterior(ctx, s, ar, ag, ab, grainCanvas);
 
-  // Shaded 3-face isometric prism/silhouette in center (78% fill)
+  // Shaded 3-face isometric prism/silhouette in center with drop shadow
   const cx = s * 0.5;
   const cy = s * 0.54;
   const rx = theme.silhouetteKind === 'obelisk' ? 24 : 34;
   const ry = 18;
   const h = theme.silhouetteKind === 'obelisk' ? 42 : theme.silhouetteKind === 'logistics' ? 18 : 30;
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+  ctx.shadowBlur = 5;
+  ctx.shadowOffsetY = 3;
 
   // Top sunlit face
   ctx.beginPath();
@@ -2906,15 +3160,13 @@ function synthesize2DCanvasFallback(
   ctx.lineTo(cx, cy + ry);
   ctx.lineTo(cx + rx, cy);
   ctx.closePath();
-  ctx.fillStyle = `rgb(${Math.max(18, Math.round((ar + sr) * 0.42))}, ${Math.max(22, Math.round((ag + sg) * 0.42))}, ${Math.max(30, Math.round((ab + sb) * 0.42))})`;
+  ctx.fillStyle = `rgb(${Math.max(18, Math.round((ar + sr) * 0.42))}, ${Math.max(20, Math.round((ag + sg) * 0.42))}, ${Math.max(24, Math.round((ab + sb) * 0.42))})`;
   ctx.fill();
 
   ctx.restore();
+  ctx.restore();
 
-  drawRoundedRectPath(ctx, 2.5, 2.5, s - 5, s - 5, 14.5);
-  ctx.strokeStyle = `rgba(${ar}, ${ag}, ${ab}, 0.65)`;
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
+  paintFactorioSlotCardFrame(ctx, s, ar, ag, ab);
 
   return canvas.toDataURL('image/png');
 }
@@ -2971,10 +3223,10 @@ function synthesizeHeadlessSoftwarePng(id: ThumbnailId): string {
         rgba[idx + 2] = Math.min(255, Math.max(0, Math.round((ab * shade + sb * (1 - shade)) + grain)));
         rgba[idx + 3] = 255;
       } else {
-        rgba[idx] = 15;
-        rgba[idx + 1] = 23;
-        rgba[idx + 2] = 42;
-        rgba[idx + 3] = 72;
+        rgba[idx] = 22;
+        rgba[idx + 1] = 24;
+        rgba[idx + 2] = 29;
+        rgba[idx + 3] = 238;
       }
     }
   }
@@ -3001,6 +3253,56 @@ function bakeFallbackThumbnails(): void {
   }
 
   thumbnailsBaked = true;
+  bakeRevision++;
+  refreshMountedThumbnailImages();
+}
+
+function ensureFactorioAtlasUpgradeSubscription(capturedRenderer?: THREE.WebGLRenderer): void {
+  if (bakedWithFactorioAtlas || pendingTextureUnsubscribe) return;
+  if (typeof document === 'undefined') return;
+
+  let localUnsub: (() => void) | null = null;
+  localUnsub = subscribeTextureLoadProgress((state) => {
+    const readyAtlas = getFactorioIconsAtlasImage();
+    if (readyAtlas && !bakedWithFactorioAtlas) {
+      const previousUrls = new Map<string, ThumbnailId>();
+      for (const [k, v] of thumbnailCache.entries()) {
+        previousUrls.set(v, k);
+      }
+      if (bakeFromFactorioIconsAtlas(readyAtlas.source, readyAtlas.width, readyAtlas.height)) {
+        thumbnailsBaked = true;
+        bakedWithFactorioAtlas = true;
+        bakedWithLoadedAtlases = true;
+        bakeRevision++;
+        refreshMountedThumbnailImages(previousUrls);
+      }
+      localUnsub?.();
+      if (pendingTextureUnsubscribe) {
+        pendingTextureUnsubscribe();
+        pendingTextureUnsubscribe = null;
+      }
+      return;
+    }
+
+    if (state.done) {
+      localUnsub?.();
+      if (pendingTextureUnsubscribe) {
+        pendingTextureUnsubscribe();
+        pendingTextureUnsubscribe = null;
+      }
+      if (!bakedWithFactorioAtlas && capturedRenderer && !bakedWithLoadedAtlases) {
+        try {
+          bakeWithWebGLRenderer(capturedRenderer);
+        } catch {
+          // Keep existing fallback icons intact if WebGL context was disposed
+        }
+      }
+    }
+  });
+
+  if (!bakedWithFactorioAtlas && !getTextureLoadState().done) {
+    pendingTextureUnsubscribe = localUnsub;
+  }
 }
 
 // ============================================================================
@@ -3008,58 +3310,70 @@ function bakeFallbackThumbnails(): void {
 // ============================================================================
 
 export function bakeInventoryThumbnails(renderer?: THREE.WebGLRenderer): void {
+  if (bakedWithFactorioAtlas) {
+    return;
+  }
+
+  // Primary path: Bake crisp 128x128 Factorio 2D painted slot cards directly from 1536x1536 RGBA atlas!
+  const readyAtlas = getFactorioIconsAtlasImage();
+  if (readyAtlas) {
+    const previousUrls = new Map<string, ThumbnailId>();
+    for (const [k, v] of thumbnailCache.entries()) {
+      previousUrls.set(v, k);
+    }
+    try {
+      if (bakeFromFactorioIconsAtlas(readyAtlas.source, readyAtlas.width, readyAtlas.height)) {
+        thumbnailsBaked = true;
+        bakedWithFactorioAtlas = true;
+        bakedWithLoadedAtlases = true;
+        bakeRevision++;
+        if (pendingTextureUnsubscribe) {
+          pendingTextureUnsubscribe();
+          pendingTextureUnsubscribe = null;
+        }
+        refreshMountedThumbnailImages(previousUrls);
+        return;
+      }
+    } catch {
+      // Fall through to clean WebGL / 2D fallback if canvas tainting or context error occurs
+    }
+  }
+
+  // Fallback path while `factorioIconsAtlas` is still decoding asynchronously
   const canWebGL =
     Boolean(renderer) &&
     typeof renderer?.render === 'function' &&
     typeof renderer?.readRenderTargetPixels === 'function';
 
   if (canWebGL && renderer) {
-    if (bakedWithWebGL && bakedWithLoadedAtlases) {
-      return;
-    }
-    try {
-      const ok = bakeWithWebGLRenderer(renderer);
-      if (!ok && !thumbnailsBaked) {
-        bakeFallbackThumbnails();
-      }
-      // If baked before async `.jpg` PBR atlases finished loading, schedule a one-shot upgrade
-      if (ok && !bakedWithLoadedAtlases && !getTextureLoadState().done && !pendingTextureUnsubscribe) {
-        const capturedRenderer = renderer;
-        let localUnsub: (() => void) | null = null;
-        localUnsub = subscribeTextureLoadProgress((state) => {
-          if (state.done) {
-            localUnsub?.();
-            if (pendingTextureUnsubscribe) {
-              pendingTextureUnsubscribe();
-              pendingTextureUnsubscribe = null;
-            }
-            try {
-              bakeWithWebGLRenderer(capturedRenderer);
-            } catch {
-              // Keep procedural WebGL bake intact if context was disposed
-            }
-          }
-        });
-        if (!getTextureLoadState().done) {
-          pendingTextureUnsubscribe = localUnsub;
+    if (!bakedWithWebGL) {
+      try {
+        const ok = bakeWithWebGLRenderer(renderer);
+        if (!ok && !thumbnailsBaked) {
+          bakeFallbackThumbnails();
+        }
+      } catch {
+        if (!thumbnailsBaked) {
+          bakeFallbackThumbnails();
         }
       }
-      return;
-    } catch {
-      if (!thumbnailsBaked) {
-        bakeFallbackThumbnails();
-      }
-      return;
     }
+    ensureFactorioAtlasUpgradeSubscription(renderer);
+    return;
   }
 
   if (!thumbnailsBaked) {
     bakeFallbackThumbnails();
   }
+  ensureFactorioAtlasUpgradeSubscription();
 }
 
 export function areThumbnailsBaked(): boolean {
   return thumbnailsBaked && thumbnailCache.size > 0;
+}
+
+export function getThumbnailBakeRevision(): number {
+  return bakeRevision;
 }
 
 export function getThumbnailDataUrl(id: ThumbnailId): string | null {
@@ -3082,11 +3396,12 @@ export function renderTexturedIconHtml(
 ): string {
   const px = Math.max(8, Math.round(Number.isFinite(sizePx) ? sizePx : 44));
   const escaped = escapeHtmlAttr(altText);
+  const escapedId = escapeHtmlAttr(id);
   const url = getThumbnailDataUrl(id);
 
   if (!url) {
-    return `<span class="tex-slot-shimmer" style="display:inline-block;width:${px}px;height:${px}px;border-radius:6px;background:linear-gradient(135deg,rgba(30,41,59,0.82) 0%,rgba(56,189,248,0.18) 50%,rgba(15,23,42,0.88) 100%);border:1px solid rgba(148,163,184,0.24);box-sizing:border-box;vertical-align:middle;" role="img" aria-label="${escaped}"></span>`;
+    return `<span class="tex-slot-shimmer" data-thumb-id="${escapedId}" style="display:inline-block;width:${px}px;height:${px}px;border-radius:5px;background:linear-gradient(135deg,#292f3a 0%,rgba(245,158,11,0.22) 50%,#171a21 100%);border:1px solid rgba(217,149,48,0.38);box-sizing:border-box;vertical-align:middle;" role="img" aria-label="${escaped}"></span>`;
   }
 
-  return `<img class="tex-slot-img" src="${url}" width="${px}" height="${px}" alt="${escaped}" draggable="false" />`;
+  return `<img class="tex-slot-img" data-thumb-id="${escapedId}" src="${url}" width="${px}" height="${px}" alt="${escaped}" draggable="false" />`;
 }

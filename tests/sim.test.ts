@@ -1,32 +1,41 @@
 import { describe, expect, it } from 'vitest';
+import {
+  MAP_SIZE,
+  OUTPOST_TILE_X,
+  OUTPOST_TILE_Z,
+  STARTER_SPAWN_X,
+  STARTER_SPAWN_Z,
+  tileIdx,
+} from '../src/shared/constants.ts';
 import { createInitialWorld, placeSolidBuilding } from '../src/shared/mapGen.ts';
 import { applyCommand, ensurePlayer, stepWorld } from '../src/shared/simTick.ts';
 
-describe('Anchorworks Shared Simulation Core', () => {
-  it('starts without a preplaced Anchor Core (0 kW) and deploys Anchor Core via ghost construction', () => {
+describe('Anchorworks Shared Simulation Core (160x160 Factorio Frontier)', () => {
+  it('starts without a preplaced Command Hub (0 kW) and deploys Command Hub via ghost construction', () => {
     const state = createInitialWorld('FRESH');
     const p1 = ensurePlayer(state, 'p1', 'Alex');
+    expect(state.elevations).toHaveLength(MAP_SIZE * MAP_SIZE);
     expect(Object.values(state.buildings).some((b) => b.type === 'anchor_core')).toBe(false);
     expect(p1.selectedTool).toBe('anchor_core');
 
     stepWorld(state);
     expect(state.powerStats.generatedKw).toBe(0);
 
-    // Deploy Anchor Core anywhere on flat Safe Basin ground, e.g. (50, 66), and enforce maxCount = 1
+    // Deploy Command Hub near starter clearing (72, 114) and enforce maxCount = 1
     applyCommand(state, {
       type: 'place_ghost',
       playerId: 'p1',
       buildingType: 'anchor_core',
-      x: 50,
-      z: 66,
+      x: 72,
+      z: 114,
       dir: 0,
     });
     applyCommand(state, {
       type: 'place_ghost',
       playerId: 'p1',
       buildingType: 'anchor_core',
-      x: 42,
-      z: 66,
+      x: 80,
+      z: 114,
       dir: 0,
     });
     expect(Object.values(state.ghosts).filter((g) => g.type === 'anchor_core')).toHaveLength(1);
@@ -34,47 +43,110 @@ describe('Anchorworks Shared Simulation Core', () => {
     for (let i = 0; i < 80; i++) {
       stepWorld(state);
     }
-    expect(Object.values(state.buildings).some((b) => b.type === 'anchor_core' && b.x === 50 && b.z === 66)).toBe(true);
+    expect(
+      Object.values(state.buildings).some(
+        (b) => b.type === 'anchor_core' && b.x === 72 && b.z === 114
+      )
+    ).toBe(true);
     expect(state.powerStats.generatedKw).toBe(120);
   });
 
-  it('materializes collaborative ghosts via Build Drones and runs Mining -> Smelting -> Core loop', () => {
+  it('spreads resources unevenly across the 160x160 world instead of symmetrical starter rings', () => {
+    const state = createInitialWorld('UNEVEN');
+    // Immediate 10-tile ring around spawn (76, 116) should be clear landing dirt, NOT a pre-arranged resource circle
+    let nearResources = 0;
+    for (let z = STARTER_SPAWN_Z - 9; z <= STARTER_SPAWN_Z + 9; z++) {
+      for (let x = STARTER_SPAWN_X - 9; x <= STARTER_SPAWN_X + 9; x++) {
+        if (state.resources[tileIdx(x, z)] !== 'none') nearResources++;
+      }
+    }
+    expect(nearResources).toBe(0);
+
+    // Asymmetric starter Ferrium Iron seam to the WSW (~59, 120), Biomass to ENE (~104, 107), Quartz only on distant cliffs!
+    expect(state.resources[tileIdx(59, 120)]).toBe('ferrium');
+    expect(state.resources[tileIdx(104, 107)]).toBe('vita_patch');
+    expect(state.resources[tileIdx(28, 104)]).toBe('ferrium');
+    expect(state.resources[tileIdx(145, 40)]).toBe('quartz');
+  });
+
+  it('allows Pioneers to jump off sheer cliff ledges onto lower terrain under 3D gravity', () => {
+    const state = createInitialWorld('LEDGE');
+    const p1 = ensurePlayer(state, 'p1', 'Jumper');
+
+    // Place Pioneer on top of the South-West Overlook Mesa rim (elev 1) just north of sheer southern cliff drop (elev 0)
+    // At x = 24: z = 144 is elev 1, z = 146 is elev 0 (no ramp!)
+    expect(state.elevations[tileIdx(24, 144)]).toBe(1);
+    expect(state.elevations[tileIdx(24, 146)]).toBe(0);
+    expect(state.ramps[tileIdx(24, 144)]).toBe(0);
+    expect(state.ramps[tileIdx(24, 145)]).toBe(0);
+
+    p1.x = 24.5;
+    p1.z = 144.6;
+    p1.y = 1.8;
+    p1.vy = 0;
+
+    // Walking toward sheer cliff WITHOUT jumping stops safely at the cliff edge
+    applyCommand(state, {
+      type: 'move_input',
+      playerId: 'p1',
+      moveX: 0,
+      moveZ: 1,
+      facing: 0,
+    });
+    for (let i = 0; i < 12; i++) stepWorld(state);
+    expect(state.elevations[tileIdx(Math.floor(p1.x), Math.floor(p1.z))]).toBe(1);
+
+    // Pressing Space (`jump`) launches Pioneer into a 3D arc right off the cliff ledge onto elev 0 below!
+    applyCommand(state, { type: 'jump', playerId: 'p1' });
+    stepWorld(state);
+    expect((p1.vy ?? 0)).toBeGreaterThan(5);
+    expect((p1.y ?? 0)).toBeGreaterThan(2.0);
+
+    for (let i = 0; i < 35; i++) {
+      stepWorld(state);
+    }
+    expect(state.elevations[tileIdx(Math.floor(p1.x), Math.floor(p1.z))]).toBe(0);
+    expect(p1.z).toBeGreaterThan(145.5);
+    expect(p1.y ?? 0).toBeCloseTo(0, 2);
+  });
+
+  it('materializes collaborative ghosts via Construction Bots and runs Drill -> Blast Smelter -> Hub loop', () => {
     const state = createInitialWorld('TEST');
     const p1 = ensurePlayer(state, 'p1', 'Alex');
     const p2 = ensurePlayer(state, 'p2', 'Sam');
-    p1.x = 37;
-    p1.z = 68;
-    p2.x = 45;
-    p2.z = 68;
+    p1.x = 60;
+    p1.z = 120;
+    p2.x = 68;
+    p2.z = 120;
 
-    // Player 2 deploys the Anchor Core (PAC) at (46, 66) first!
+    // Player 2 deploys the Command Hub at (68, 118)
     applyCommand(state, {
       type: 'place_ghost',
       playerId: 'p2',
       buildingType: 'anchor_core',
-      x: 46,
-      z: 66,
+      x: 68,
+      z: 118,
       dir: 0,
     });
 
-    // Place Mining Rig ghost on Ferrium crater at (35, 67) facing East (dir = 1)
+    // Place Electric Mining Drill ghost on starter Ferrium vein at (59, 119) facing East (dir = 1)
     applyCommand(state, {
       type: 'place_ghost',
       playerId: 'p1',
       buildingType: 'mining_rig',
-      x: 35,
-      z: 67,
+      x: 59,
+      z: 119,
       dir: 1,
     });
 
-    // Belt from (37, 67) .. (39, 67) into Refiner at (40, 67) facing East (dir = 1)
-    for (let x = 37; x <= 39; x++) {
+    // Belt from (61, 119) .. (62, 119) into Blast Smelter at (63, 119) facing East (dir = 1)
+    for (let x = 61; x <= 62; x++) {
       applyCommand(state, {
         type: 'place_ghost',
         playerId: 'p1',
         buildingType: 'belt',
         x,
-        z: 67,
+        z: 119,
         dir: 1,
       });
     }
@@ -82,36 +154,35 @@ describe('Anchorworks Shared Simulation Core', () => {
       type: 'place_ghost',
       playerId: 'p2',
       buildingType: 'refiner',
-      x: 40,
-      z: 67,
+      x: 63,
+      z: 119,
       dir: 1,
       recipeId: 'ferrium_smelting',
     });
 
-    // Belt from Refiner front (42, 67) .. (45, 67) straight into Anchor Core at (46, 66..69)
-    for (let x = 42; x <= 45; x++) {
+    // Belt from Blast Smelter front (65, 119) .. (67, 119) straight into Command Hub at (68, 118..121)
+    for (let x = 65; x <= 67; x++) {
       applyCommand(state, {
         type: 'place_ghost',
         playerId: 'p2',
         buildingType: 'belt',
         x,
-        z: 67,
+        z: 119,
         dir: 1,
       });
     }
-    // Relay pylon at (39, 65) to ensure full power coverage over Mining Rig
+    // Power & Zipline Pole at (62, 117) to ensure full power coverage over Drill
     applyCommand(state, {
       type: 'place_ghost',
       playerId: 'p1',
       buildingType: 'relay_pylon',
-      x: 39,
-      z: 65,
+      x: 62,
+      z: 117,
       dir: 0,
     });
 
     expect(Object.keys(state.ghosts).length).toBeGreaterThan(5);
 
-    // Step 9 seconds (180 ticks) so drones finish building Core + Mining/Smelting line
     for (let i = 0; i < 180; i++) {
       stepWorld(state);
     }
@@ -119,7 +190,6 @@ describe('Anchorworks Shared Simulation Core', () => {
 
     const platesAfterBuild = state.depot.ferrium_plate;
 
-    // Run 30 seconds (600 ticks) and verify automated Ferrium Plates arrive in Shared Depot
     for (let i = 0; i < 600; i++) {
       stepWorld(state);
     }
@@ -128,15 +198,14 @@ describe('Anchorworks Shared Simulation Core', () => {
     expect(state.bootstrapDone).toBe(true);
   });
 
-  it('keeps North-South and East-West items isolated on a 3D Cross-Bridge', () => {
+  it('keeps North-South and East-West items isolated on a 3D Conveyor Overpass', () => {
     const state = createInitialWorld('BRIDGE');
-    // Build cross at (52, 76)
-    const westIn = placeSolidBuilding(state, 'belt', 51, 76, 1);
-    placeSolidBuilding(state, 'belt_bridge', 52, 76, 0);
-    const eastOut = placeSolidBuilding(state, 'belt', 53, 76, 1);
+    const westIn = placeSolidBuilding(state, 'belt', 79, 120, 1);
+    placeSolidBuilding(state, 'belt_bridge', 80, 120, 0);
+    const eastOut = placeSolidBuilding(state, 'belt', 81, 120, 1);
 
-    const southIn = placeSolidBuilding(state, 'belt', 52, 77, 0);
-    const northOut = placeSolidBuilding(state, 'belt', 52, 75, 0);
+    const southIn = placeSolidBuilding(state, 'belt', 80, 121, 0);
+    const northOut = placeSolidBuilding(state, 'belt', 80, 119, 0);
 
     westIn.beltItem = { item: 'ferrium_ore', progress: 0.9, fromDir: 3 };
     southIn.beltItem = { item: 'aether_quartz', progress: 0.9, fromDir: 2 };
@@ -149,57 +218,52 @@ describe('Anchorworks Shared Simulation Core', () => {
     expect(northOut.beltItem?.item).toBe('aether_quartz');
   });
 
-  it('produces net-positive Vita-Pods in a self-feeding Seed Refiner + 2 Planters loop', () => {
+  it('produces net-positive Biomass Pods in a self-feeding Spore Smelter + 2 Bio-Greenhouses loop', () => {
     const state = createInitialWorld('VITA');
-    placeSolidBuilding(state, 'anchor_core', 46, 66, 0);
+    placeSolidBuilding(state, 'anchor_core', 74, 112, 0);
     state.techTier = 2;
 
-    // Place Refiner (seed_extraction) at (42, 74) facing North (0)
-    const refiner = placeSolidBuilding(state, 'refiner', 42, 74, 0, 'seed_extraction');
+    const refiner = placeSolidBuilding(state, 'refiner', 70, 120, 0, 'seed_extraction');
     refiner.inputs.vita_pod = 3;
 
-    // Splitter at (42, 73) facing North -> Left (41, 73) & Right (43, 73) into 2 Planters
-    placeSolidBuilding(state, 'splitter', 42, 73, 0);
-    placeSolidBuilding(state, 'belt', 41, 73, 0);
-    placeSolidBuilding(state, 'belt', 43, 73, 0);
+    placeSolidBuilding(state, 'splitter', 70, 119, 0);
+    placeSolidBuilding(state, 'belt', 69, 119, 0);
+    placeSolidBuilding(state, 'belt', 71, 119, 0);
 
-    // Planters at (40, 71) and (43, 71) facing North (0)
-    placeSolidBuilding(state, 'planter', 40, 71, 0);
-    placeSolidBuilding(state, 'planter', 43, 71, 0);
+    placeSolidBuilding(state, 'planter', 68, 117, 0);
+    placeSolidBuilding(state, 'planter', 71, 117, 0);
 
-    // Route Planter outputs into Anchor Core at (46, 66..69) for measurement
-    for (let x = 41; x <= 45; x++) {
-      placeSolidBuilding(state, 'belt', x, 69, 1);
+    for (let x = 69; x <= 73; x++) {
+      placeSolidBuilding(state, 'belt', x, 115, 1);
     }
-    placeSolidBuilding(state, 'belt', 41, 70, 0);
-    placeSolidBuilding(state, 'belt', 44, 70, 0);
+    placeSolidBuilding(state, 'belt', 69, 116, 0);
+    placeSolidBuilding(state, 'belt', 72, 116, 0);
 
     const initialVita = state.depot.vita_pod;
     for (let i = 0; i < 450; i++) {
       stepWorld(state);
     }
-    // 3 Vita-Pods -> 6 Vita-Seeds -> 6 Vita-Pods delivered to Core (+3 net gain!)
     expect(state.depot.vita_pod).toBe(initialVita + 6);
   });
 
-  it('tethers Outpost Alpha across cliff via Relay Pylons, rides Ziplines, surges Thermal power, and completes Wave', () => {
+  it('tethers Supply Outpost across cliffs via Power Poles, rides Ziplines, surges Boiler power, and completes Wave', () => {
     const state = createInitialWorld('OUTPOST');
-    placeSolidBuilding(state, 'anchor_core', 46, 66, 0);
+    placeSolidBuilding(state, 'anchor_core', 72, 110, 0);
     const p1 = ensurePlayer(state, 'p1', 'Pioneer');
 
-    // Chain Relay Pylons from Anchor Core (48, 68) up to Outpost Alpha (25.5, 25.5)
+    // Chain Power & Zipline Poles (16.5m range) from Command Hub (74, 112) NW up to Supply Outpost (36.5, 44.5)
     const chain: Array<[number, number]> = [
-      [42, 58],
-      [36, 48],
-      [31, 38],
-      [27, 30],
+      [67, 100],
+      [60, 88],
+      [53, 76],
+      [47, 65],
+      [41, 54],
     ];
     for (const [px, pz] of chain) {
       placeSolidBuilding(state, 'relay_pylon', px, pz, 0);
     }
 
-    // Place Thermal Bank with a Power Cell inside Core radius
-    const bank = placeSolidBuilding(state, 'thermal_bank', 52, 68, 0);
+    const bank = placeSolidBuilding(state, 'thermal_bank', 78, 112, 0);
     bank.inputs.power_cell = 1;
 
     stepWorld(state);
@@ -207,27 +271,24 @@ describe('Anchorworks Shared Simulation Core', () => {
 
     const outpost = Object.values(state.buildings).find((b) => b.type === 'outpost_alpha')!;
     expect(outpost.powered).toBe(true);
-    expect(state.powerStats.generatedKw).toBeGreaterThanOrEqual(470); // 120 base + 350 cell
+    expect(state.powerStats.generatedKw).toBeGreaterThanOrEqual(470);
 
-    // Ride zipline starting near first pylon (42, 58) heading NW toward Outpost Alpha!
-    p1.x = 42.5;
-    p1.z = 58.5;
+    p1.x = 67.5;
+    p1.z = 100.5;
     applyCommand(state, {
       type: 'ride_zipline',
       playerId: 'p1',
-      targetX: 25,
-      targetZ: 25,
+      targetX: OUTPOST_TILE_X,
+      targetZ: OUTPOST_TILE_Z,
     });
     stepWorld(state);
     expect(p1.zipline).not.toBeNull();
 
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 120; i++) {
       stepWorld(state);
     }
-    // Player zipped all the way up to Canyon Frontier (elevation 1)!
-    expect(p1.z).toBeLessThan(35);
+    expect(p1.z).toBeLessThan(55);
 
-    // Trigger Outpost Alpha Stabilization Contract
     state.depot.ferrium_plate = 100;
     state.depot.mech_frame = 40;
     applyCommand(state, {
@@ -238,11 +299,22 @@ describe('Anchorworks Shared Simulation Core', () => {
     stepWorld(state);
     expect(state.wave.active).toBe(true);
 
-    // Place Pulse Turrets around Outpost Alpha to defend wave
-    placeSolidBuilding(state, 'pulse_turret', 23, 28, 0);
-    placeSolidBuilding(state, 'pulse_turret', 28, 28, 0);
+    placeSolidBuilding(
+      state,
+      'pulse_turret',
+      OUTPOST_TILE_X - 2,
+      OUTPOST_TILE_Z + 3,
+      0
+    );
+    placeSolidBuilding(
+      state,
+      'pulse_turret',
+      OUTPOST_TILE_X + 4,
+      OUTPOST_TILE_Z + 3,
+      0
+    );
 
-    for (let i = 0; i < 920; i++) {
+    for (let i = 0; i < 940; i++) {
       stepWorld(state);
     }
 

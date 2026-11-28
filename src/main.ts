@@ -16,6 +16,7 @@ import { StartScreenController } from './client/ui/startScreen.ts';
 import { bakeInventoryThumbnails } from './client/ui/texturedThumbnails.ts';
 import { WorldRenderer } from './client/worldRenderer.ts';
 import { ZiplineAndCombatVfx } from './client/ziplineVfx.ts';
+import { STARTER_SPAWN_X, STARTER_SPAWN_Z } from './shared/constants.ts';
 
 function resolveRoomAndPlayer(): { roomCode: string; playerName: string } {
   const params = new URLSearchParams(window.location.search);
@@ -46,7 +47,7 @@ function resolveRoomAndPlayer(): { roomCode: string; playerName: string } {
   const playerName =
     paramName ||
     savedName ||
-    `Pioneer-${Math.floor(10 + Math.random() * 89)}`;
+    `Engineer-${Math.floor(10 + Math.random() * 89)}`;
 
   try {
     window.localStorage.setItem('anchorworks_name', playerName);
@@ -85,64 +86,64 @@ function bootstrap(): void {
   renderer.setPixelRatio(dpr);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.0;
+  renderer.toneMappingExposure = 1.02;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0b1018);
-  // Push horizon fog beyond max Architect zoom (85m) so playable tiles never dim when zoomed out
-  scene.fog = new THREE.Fog(0x0b1018, 114, 235);
+  scene.background = new THREE.Color(0x11151b);
+  // Push horizon fog beyond max telephoto Architect zoom (158m) so playable tiles never dim
+  scene.fog = new THREE.Fog(0x11151b, 225, 450);
 
-  // Studio IBL Environment so anodized slate & brushed steel reflect crisp highlights
+  // Studio IBL Environment — subtle metallic sheen without washing out 3D cast shadows!
   try {
     const pmrem = new THREE.PMREMGenerator(renderer);
     pmrem.compileEquirectangularShader();
     const roomEnv = new RoomEnvironment();
     const envRT = pmrem.fromScene(roomEnv, 0.04);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.56;
+    scene.environmentIntensity = 0.25;
     roomEnv.dispose();
     pmrem.dispose();
   } catch {
     // Fallback gracefully if float/half-float PMREM is unsupported
   }
 
-  // Industrial Sci-Fi Three-Point + Camera-Tracking Shadow Lighting
-  const hemiLight = new THREE.HemisphereLight(0xd4e6ff, 0x33281e, 0.94);
+  // Factorio-Authentic Grazing NW (-X, -Z) Key Sun -> Casts Crisp Long SE (+X, +Z) 3D Shadows Across Dirt & Belts!
+  const hemiLight = new THREE.HemisphereLight(0xdce6f2, 0x221a12, 0.46);
   scene.add(hemiLight);
 
-  const sunOffset = new THREE.Vector3(34, 58, 30);
-  const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.78);
-  sunLight.position.set(48 + sunOffset.x, sunOffset.y, 68 + sunOffset.z);
-  sunLight.target.position.set(48, 0, 68);
+  const sunOffset = new THREE.Vector3(-56, 36, -42);
+  const sunLight = new THREE.DirectionalLight(0xfff0d4, 2.45);
+  sunLight.position.set(STARTER_SPAWN_X + sunOffset.x, sunOffset.y, STARTER_SPAWN_Z + sunOffset.z);
+  sunLight.target.position.set(STARTER_SPAWN_X, 0, STARTER_SPAWN_Z);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
-  sunLight.shadow.radius = 2.0;
+  sunLight.shadow.mapSize.set(4096, 4096);
+  sunLight.shadow.radius = 1.05;
   sunLight.shadow.camera.near = 8;
-  sunLight.shadow.camera.far = 165;
-  let currentShadowSpan = 30;
+  sunLight.shadow.camera.far = 210;
+  let currentShadowSpan = 26;
   sunLight.shadow.camera.left = -currentShadowSpan;
   sunLight.shadow.camera.right = currentShadowSpan;
   sunLight.shadow.camera.top = currentShadowSpan;
   sunLight.shadow.camera.bottom = -currentShadowSpan;
-  sunLight.shadow.bias = -0.00045;
-  sunLight.shadow.normalBias = 0.028;
+  sunLight.shadow.bias = -0.00032;
+  sunLight.shadow.normalBias = 0.018;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  const rimLight = new THREE.DirectionalLight(0x5cc8ff, 0.58);
-  rimLight.position.set(-40, 44, -38);
+  const rimLight = new THREE.DirectionalLight(0x8ab8de, 0.20);
+  rimLight.position.set(42, 38, -36);
   scene.add(rimLight);
 
-  const fillLight = new THREE.DirectionalLight(0xffcf96, 0.34);
-  fillLight.position.set(-24, 28, 42);
+  const fillLight = new THREE.DirectionalLight(0xffcf96, 0.10);
+  fillLight.position.set(28, 26, 44);
   scene.add(fillLight);
 
   const cameraRig = new CameraRig(window.innerWidth / window.innerHeight);
-  cameraRig.focusOn(48, 0, 68);
+  cameraRig.focusOn(STARTER_SPAWN_X, 0, STARTER_SPAWN_Z - 2);
 
-  // Subtle calibrated HDR Bloom Composer (only true HDR emissives > 1.22 bloom!)
+  // Subtle calibrated HDR Bloom Composer (only true HDR emissives > 1.24 bloom!)
   let composer: EffectComposer | null = null;
   let bloomPass: UnrealBloomPass | null = null;
   try {
@@ -152,9 +153,9 @@ function bootstrap(): void {
     const renderPass = new RenderPass(scene, cameraRig.camera);
     bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth * dpr, window.innerHeight * dpr),
-      0.16,
-      0.26,
-      1.22
+      0.14,
+      0.24,
+      1.24
     );
     const outputPass = new OutputPass();
     composer.addPass(renderPass);
@@ -196,21 +197,22 @@ function bootstrap(): void {
     bakeThumbnails: () => bakeInventoryThumbnails(renderer),
     onGameStarted: () => {
       const me = net.state.players[net.playerId];
-      const fx = me ? me.x : 48;
-      const fz = me ? me.z : 71.5;
+      const fx = me ? me.x : STARTER_SPAWN_X;
+      const fz = me ? me.z : STARTER_SPAWN_Z;
       const fy = terrainHeightAt(net.state, fx, fz);
       cameraRig.setMode(tools.cameraMode);
       cameraRig.focusOn(fx, fy, fz);
       hud.pushMilestoneToast(
-        `Sector 01 Online [Room ${net.roomCode}] — Place Anchor Core [1] on flat ground!`
+        `Landing Zone [Room ${net.roomCode}] — Deploy Command Hub [1] near the western Iron Seam!`
       );
     },
   });
 
+  // H or Home recenters camera onto your Pioneer (Spacebar is now Jump / Ledge-Drop!)
   window.addEventListener('keydown', (e) => {
     if (!tools.gameStarted || tools.inventoryOpen) return;
     if (
-      e.code === 'Space' &&
+      (e.code === 'KeyH' || e.code === 'Home') &&
       !(
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLSelectElement ||
@@ -311,22 +313,25 @@ function bootstrap(): void {
     const { panX, panZ } = buildController.updateFrame(dt);
     let camFocus: { x: number; z: number };
 
+    factoryMeshes.group.visible = tools.gameStarted;
+    ziplineVfx.group.visible = tools.gameStarted;
+
     if (!tools.gameStarted) {
-      // Gently orbit around Safe Basin vista (48, 0, 68) at a scenic angle behind Start Screen
-      const vistaX = 48;
-      const vistaZ = 68;
+      // Gentle ±7° isometric sway framing the curved western Ferrium seam cleanly on the open left flank of .start-card!
+      const vistaX = STARTER_SPAWN_X - 9.5;
+      const vistaZ = STARTER_SPAWN_Z + 2.5;
       const vistaY = terrainHeightAt(net.state, vistaX, vistaZ);
       cameraRig.focusOn(vistaX, vistaY, vistaZ);
 
-      const orbitAngle = elapsedSec * 0.11 + 0.42;
-      const orbitRadius = 31;
+      const orbitAngle = Math.sin(elapsedSec * 0.18) * 0.12 - 0.05;
+      const orbitRadius = 46;
       const camX = vistaX + Math.sin(orbitAngle) * orbitRadius;
       const camZ = vistaZ + Math.cos(orbitAngle) * orbitRadius;
-      const camY = vistaY + 20.5 + Math.sin(elapsedSec * 0.24) * 1.1;
+      const camY = vistaY + 34.5 + Math.sin(elapsedSec * 0.24) * 1.0;
 
       cameraRig.camera.position.set(camX, camY, camZ);
       cameraRig.camera.up.set(0, 1, 0);
-      cameraRig.camera.lookAt(vistaX, vistaY + 1.2, vistaZ - 2.5);
+      cameraRig.camera.lookAt(vistaX, vistaY + 0.6, vistaZ - 1.5);
       cameraRig.camera.updateMatrixWorld();
       camFocus = { x: vistaX, z: vistaZ };
     } else {
@@ -335,9 +340,11 @@ function bootstrap(): void {
       }
 
       const me = net.state.players[net.playerId];
-      const followX = me ? me.x : 48;
-      const followZ = me ? me.z : 71.5;
-      const followY = terrainHeightAt(net.state, followX, followZ);
+      const followX = me ? me.x : STARTER_SPAWN_X;
+      const followZ = me ? me.z : STARTER_SPAWN_Z;
+      const groundFollowY = terrainHeightAt(net.state, followX, followZ);
+      const airLift = me && me.y !== undefined ? Math.max(0, me.y - groundFollowY) * 0.38 : 0;
+      const followY = groundFollowY + airLift;
 
       cameraRig.update(dt, followX, followY, followZ);
       camFocus = cameraRig.getFocus();
@@ -345,9 +352,10 @@ function bootstrap(): void {
 
     const focusY = terrainHeightAt(net.state, camFocus.x, camFocus.z);
 
-    // Zoom-adaptive shadow frustum + light-view-space texel snapping for razor-sharp, swim-free shadows
+    // FOV-aware 4096x4096 shadow frustum + light-view-space texel snapping for razor-sharp Factorio 3D shadows!
     const camDist = cameraRig.camera.position.distanceTo(focusVec.set(camFocus.x, focusY, camFocus.z));
-    const desiredSpan = Math.round(THREE.MathUtils.clamp(camDist * 0.72 + 12, 26, 56));
+    const halfVertSpan = camDist * Math.tan(THREE.MathUtils.degToRad(cameraRig.camera.fov * 0.5));
+    const desiredSpan = Math.round(THREE.MathUtils.clamp(halfVertSpan * 1.9 + 6, 20, 52));
     if (desiredSpan !== currentShadowSpan) {
       currentShadowSpan = desiredSpan;
       sunLight.shadow.camera.left = -currentShadowSpan;
@@ -356,7 +364,7 @@ function bootstrap(): void {
       sunLight.shadow.camera.bottom = -currentShadowSpan;
       sunLight.shadow.camera.updateProjectionMatrix();
     }
-    const texelSize = (currentShadowSpan * 2) / 2048;
+    const texelSize = (currentShadowSpan * 2) / 4096;
     const u = Math.round(focusVec.dot(lightRight) / texelSize) * texelSize;
     const v = Math.round(focusVec.dot(lightUp) / texelSize) * texelSize;
     const wProj = focusVec.dot(lightFwd);
@@ -372,9 +380,13 @@ function bootstrap(): void {
     minimap.update(dt, net.state, camFocus.x, camFocus.z);
 
     worldRenderer.updateDynamicOverlays(net.state, tools, elapsedSec);
-    factoryMeshes.update(net.state, tools.selectedBuildingId, elapsedSec, dt);
-    const labels = ziplineVfx.update(net.state, net.playerId, elapsedSec, dt);
-    hud.update(dt, cameraRig.camera, labels);
+    if (tools.gameStarted) {
+      factoryMeshes.update(net.state, tools.selectedBuildingId, elapsedSec, dt, cameraRig.getCurrentPitch());
+      const labels = ziplineVfx.update(net.state, net.playerId, elapsedSec, dt, tools.cameraMode);
+      hud.update(dt, cameraRig.camera, labels);
+    } else {
+      hud.update(dt, cameraRig.camera, []);
+    }
 
     if (composer) {
       composer.render();

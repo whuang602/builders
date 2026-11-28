@@ -58,6 +58,10 @@ class AudioSynth {
     this.playTone(420, 0.18, 'sine', 0.06, 940);
   }
 
+  playJump(): void {
+    this.playTone(230, 0.11, 'triangle', 0.055, 480);
+  }
+
   playLaser(): void {
     this.playTone(760, 0.07, 'sawtooth', 0.035, 310);
   }

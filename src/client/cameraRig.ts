@@ -1,21 +1,27 @@
 import * as THREE from 'three';
-import { ELEVATION_HEIGHT, MAP_SIZE } from '../shared/constants.ts';
+import {
+  ELEVATION_HEIGHT,
+  MAP_SIZE,
+  STARTER_SPAWN_X,
+  STARTER_SPAWN_Z,
+} from '../shared/constants.ts';
 import type { WorldState } from '../shared/types.ts';
 import { terrainHeightAt } from './clientTypes.ts';
 
-const PIONEER_PITCH = (50 * Math.PI) / 180;
+const PIONEER_PITCH = (48 * Math.PI) / 180;
 const ARCHITECT_PITCH = (84 * Math.PI) / 180;
 
-const PIONEER_DEFAULT_DIST = 26;
-const PIONEER_MIN_DIST = 14;
-const PIONEER_MAX_DIST = 46;
+// Telephoto near-orthographic focal distances (FOV 24°) keep 2.5D isometric sprites parallel across the screen!
+const PIONEER_DEFAULT_DIST = 48;
+const PIONEER_MIN_DIST = 25;
+const PIONEER_MAX_DIST = 88;
 
-const ARCHITECT_DEFAULT_DIST = 44;
-const ARCHITECT_MIN_DIST = 18;
-const ARCHITECT_MAX_DIST = 85;
+const ARCHITECT_DEFAULT_DIST = 82;
+const ARCHITECT_MIN_DIST = 34;
+const ARCHITECT_MAX_DIST = 158;
 
-const PIONEER_FOV = 42;
-const ARCHITECT_FOV = 38;
+const PIONEER_FOV = 24;
+const ARCHITECT_FOV = 26;
 
 export class CameraRig {
   camera: THREE.PerspectiveCamera;
@@ -39,13 +45,13 @@ export class CameraRig {
 
   constructor(aspect: number) {
     const safeAspect = Number.isFinite(aspect) && aspect > 0.05 ? aspect : 16 / 9;
-    this.camera = new THREE.PerspectiveCamera(PIONEER_FOV, safeAspect, 0.5, 260);
+    this.camera = new THREE.PerspectiveCamera(PIONEER_FOV, safeAspect, 0.8, 460);
     this.mode = 'pioneer';
 
-    // Default focus near Safe Basin Anchor Core & pioneer spawn
-    this.targetX = 48;
+    // Default focus near starter landing clearing in 160x160 world
+    this.targetX = STARTER_SPAWN_X;
     this.targetY = 0;
-    this.targetZ = 69.5;
+    this.targetZ = STARTER_SPAWN_Z - 2;
 
     this.currentX = this.targetX;
     this.currentY = this.targetY;
@@ -76,13 +82,17 @@ export class CameraRig {
     return { x: this.currentX, z: this.currentZ };
   }
 
+  getCurrentPitch(): number {
+    return this.currentPitch;
+  }
+
   zoomBy(delta: number): void {
     if (!Number.isFinite(delta) || delta === 0) return;
 
-    // Normalize both raw WheelEvent.deltaY (~100) and pre-scaled step deltas (~1..4)
+    // Normalize both raw WheelEvent.deltaY (~100) and pre-scaled step deltas (~1..4) for telephoto distances
     const abs = Math.abs(delta);
-    const scaled = abs > 15 ? delta * 0.035 : abs <= 1.2 ? delta * 2.4 : delta;
-    const step = THREE.MathUtils.clamp(scaled, -10, 10);
+    const scaled = abs > 15 ? delta * 0.062 : abs <= 1.2 ? delta * 4.2 : delta * 1.75;
+    const step = THREE.MathUtils.clamp(scaled, -18, 18);
 
     if (this.mode === 'pioneer') {
       this.pioneerDist = THREE.MathUtils.clamp(
@@ -104,7 +114,7 @@ export class CameraRig {
     if (dx === 0 && dz === 0) return;
 
     const clampedDt = THREE.MathUtils.clamp(dt, 0, 0.1);
-    const panSpeed = 24 + (this.currentDist - ARCHITECT_MIN_DIST) * 0.48;
+    const panSpeed = 28 + (this.currentDist - ARCHITECT_MIN_DIST) * 0.42;
 
     this.targetX = THREE.MathUtils.clamp(this.targetX + dx * panSpeed * clampedDt, 0, MAP_SIZE);
     this.targetZ = THREE.MathUtils.clamp(this.targetZ + dz * panSpeed * clampedDt, 0, MAP_SIZE);

@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Anchorworks — Co-op Automated Industry &amp; Frontier Reclamation</title>
+    <title>Anchorworks — Industrial Automation &amp; Frontier Logistics</title>
     <meta
       name="description"
-      content="Build modular automated factories, string 3D power-zipline relays across cliffs, forge squad gear, and reclaim Sector 01 together with friends in real time."
+      content="Build automated smelting lines and organic conveyor buses across a 160x160 terraced frontier, vault cliff ledges, ride overhead power cables, and defend your factory in co-op."
     />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -38,16 +38,14 @@
           <header class="start-header">
             <div class="start-kicker-row">
               <span class="start-division-pip" aria-hidden="true"></span>
-              <span class="start-kicker">ENDFIELD INDUSTRIAL RECLAMATION · SECTOR 01</span>
+              <span class="start-kicker">INDUSTRIAL AUTOMATION &amp; FRONTIER LOGISTICS</span>
             </div>
             <h1 class="start-title">ANCHORWORKS</h1>
             <div class="start-rule" aria-hidden="true">
               <span class="start-rule-amber"></span>
               <span class="start-rule-cyan"></span>
             </div>
-            <p class="start-subtitle">
-              Sector 01 — Co-op Automated Industry &amp; Frontier Reclamation
-            </p>
+            <p class="start-subtitle">Sector 01 (160&times;160) &mdash; Automated Smelting, Conveyor Buses &amp; Co-op Defense</p>
           </header>
 
           <!-- Determinate Asset & Portrait Loading Panel -->
@@ -55,7 +53,7 @@
             <div class="loading-status-top">
               <span class="loading-stage-wrap">
                 <span id="loading-spinner-pip" class="loading-pip" aria-hidden="true"></span>
-                <span id="loading-stage-text">Loading PBR Texture Atlases (0/24)...</span>
+                <span id="loading-stage-text">Compiling Isometric Sprite &amp; PBR Atlases...</span>
               </span>
               <strong id="loading-percent" class="tabular">0%</strong>
             </div>
@@ -67,7 +65,7 @@
           <!-- Interactive Expedition Launch Controls -->
           <div id="start-controls-panel" class="start-controls-panel">
             <div class="start-field-group">
-              <label class="start-label" for="start-name-input">PIONEER CALLSIGN</label>
+              <label class="start-label" for="start-name-input">ENGINEER CALLSIGN</label>
               <input
                 id="start-name-input"
                 class="start-input"
@@ -75,7 +73,7 @@
                 maxlength="16"
                 autocomplete="off"
                 spellcheck="false"
-                placeholder="Pioneer-01"
+                placeholder="Engineer-01"
                 disabled
               />
             </div>
@@ -86,7 +84,7 @@
               class="start-primary-btn"
               disabled
             >
-              <span class="btn-start-label">Start Expedition</span>
+              <span class="btn-start-label">Deploy to Landing Zone</span>
               <span class="btn-start-arrow" aria-hidden="true">&rarr;</span>
             </button>
 
@@ -119,25 +117,25 @@
                 <input id="start-ada-toggle" type="checkbox" checked disabled />
                 <span class="ada-check-box" aria-hidden="true"></span>
                 <span class="ada-chip-text">
-                  <strong>Deploy with ADA-7 Companion</strong>
-                  <small>Autonomous co-op weld &amp; perimeter drone [B]</small>
+                  <strong>Deploy COMP-7 Construction Bot</strong>
+                  <small>Autonomous co-op blueprint weld &amp; perimeter drone [B]</small>
                 </span>
               </label>
             </div>
 
-            <details id="start-controls-guide" class="start-controls-guide">
+            <details id="start-controls-guide" class="start-controls-guide" open>
               <summary class="start-guide-summary">
-                <span>Controls Quick-Guide</span>
-                <span class="guide-keys-preview">WASD · 1–8 · I · R · Tab · E</span>
+                <span>Field Controls</span>
+                <span class="guide-keys-preview">WASD &middot; Space &middot; 1&ndash;8 &middot; I &middot; R &middot; E &middot; Tab</span>
               </summary>
               <div class="start-guide-grid">
                 <div><kbd>WASD</kbd> Move</div>
-                <div><kbd>1–8</kbd> Quick-Belt</div>
+                <div><kbd>Space</kbd> Jump / Ledge Drop</div>
+                <div><kbd>1&ndash;8</kbd> Toolbelt</div>
                 <div><kbd>I</kbd> Inventory</div>
                 <div><kbd>R</kbd> Rotate</div>
-                <div><kbd>Tab</kbd> Architect Cam</div>
-                <div><kbd>E</kbd> Zipline</div>
-                <div><kbd>F</kbd> Harvest</div>
+                <div><kbd>E</kbd> Ride Pole Cable</div>
+                <div><kbd>Tab</kbd> Map View</div>
                 <div><kbd>R-Click</kbd> Demolish</div>
               </div>
             </details>
@@ -166,7 +164,7 @@
           id="power-readout"
           type="button"
           class="status-power-btn"
-          title="Grid Generation vs Load — Click or press [P] to toggle Power Coverage Overlay"
+          title="Electric Grid Generation vs Load — Click or press [P] to toggle Power Coverage Overlay"
         >
           <span class="power-top-line">
             <span class="power-label">GRID</span>
@@ -183,18 +181,18 @@
           id="camera-mode-badge"
           type="button"
           class="status-chip"
-          title="Toggle Pioneer / Architect Camera [Tab]"
+          title="Toggle Engineer / Tactical Map View [Tab]"
         >
-          Pioneer [Tab]
+          Engineer [Tab]
         </button>
 
         <button
           id="btn-toggle-bot"
           type="button"
           class="status-chip"
-          title="Summon or dismiss ADA-7 Co-op Companion [B]"
+          title="Summon or recall COMP-7 Construction Bot [B]"
         >
-          ADA-7 [B]
+          COMP-7 [B]
         </button>
 
         <button
@@ -217,27 +215,27 @@
         aria-label="Facility Inspector"
       ></aside>
 
-      <!-- Bottom-Left Compact 136x136 Tactical Radar -->
+      <!-- Bottom-Left 164x164 Factorio Radar Cartography Panel -->
       <aside
         id="minimap-panel"
         class="hud-panel hud-gameplay"
         aria-label="Sector 01 Tactical Radar"
-        title="Click anywhere on radar to jump Architect View"
+        title="Click or drag anywhere on radar to jump Map View"
       >
         <div class="minimap-header">
-          <span class="minimap-title"><span class="radar-pip" aria-hidden="true"></span>SECTOR 01</span>
+          <span class="minimap-title"><span class="radar-pip" aria-hidden="true"></span>SECTOR 01 &middot; 160&times;160</span>
           <span class="minimap-hint">RADAR</span>
         </div>
-        <canvas id="minimap-canvas" width="136" height="136"></canvas>
+        <canvas id="minimap-canvas" width="164" height="164"></canvas>
       </aside>
 
-      <!-- Bottom-Center Textured 8-Slot Quick-Belt + [I] Backpack -->
+      <!-- Bottom-Center Textured 8-Slot Toolbelt + [I] Inventory -->
       <footer id="hud-bottom-dock" class="hud-gameplay">
         <div id="active-blueprint-banner" class="hud-panel hidden"></div>
-        <nav id="hud-quickbelt" class="hud-panel" aria-label="Pioneer Quick-Belt"></nav>
+        <nav id="hud-quickbelt" class="hud-panel" aria-label="Engineer Toolbelt"></nav>
       </footer>
 
-      <!-- Centered Textured Pioneer Inventory & Fabrication Satchel Modal [I] -->
+      <!-- Centered Factorio Engineer Inventory & Fabrication Modal [I] -->
       <div
         id="inventory-modal"
         class="hud-gameplay hidden"
@@ -251,8 +249,8 @@
             <div class="inventory-title-group">
               <span class="inv-brand-pip" aria-hidden="true"></span>
               <div>
-                <div class="inv-kicker">PIONEER SATCHEL &amp; AIC FABRICATION</div>
-                <h2 id="inventory-modal-title" class="inv-title">Inventory &amp; Field Kits</h2>
+                <div class="inv-kicker">INDUSTRIAL AUTOMATION &amp; FRONTIER LOGISTICS</div>
+                <h2 id="inventory-modal-title" class="inv-title">Inventory &amp; Toolbelt</h2>
               </div>
               <span id="inventory-tier-badge" class="inv-tier-badge">TIER 1</span>
             </div>
@@ -275,7 +273,7 @@
               data-action="switch-inv-tab"
               data-inv-tab="kits"
             >
-              Field Kits &amp; Tools
+              Machines &amp; Tools
             </button>
             <button
               type="button"
@@ -284,7 +282,7 @@
               data-action="switch-inv-tab"
               data-inv-tab="materials"
             >
-              Materials &amp; Depot
+              Depot Stockpile
             </button>
             <button
               type="button"
@@ -293,7 +291,7 @@
               data-action="switch-inv-tab"
               data-inv-tab="armory"
             >
-              Squad Armory &amp; Blueprints
+              Exosuit &amp; Blueprints
             </button>
             <button
               type="button"
@@ -302,17 +300,19 @@
               data-action="switch-inv-tab"
               data-inv-tab="codex"
             >
-              AIC Recipe Codex
+              Production Codex
             </button>
           </nav>
 
           <div id="inventory-body" class="inventory-body"></div>
 
           <footer class="inventory-footer">
-            <span><kbd>Click</kbd> Equip Kit / Tool</span>
-            <span><kbd>Hover + 1–8</kbd> Bind to Quick-Belt</span>
-            <span><kbd>R</kbd> Rotate Placement</span>
-            <span><kbd>I</kbd> / <kbd>Esc</kbd> Close</span>
+            <span><kbd>Click</kbd> Equip</span>
+            <span><kbd>Hover + 1&ndash;8</kbd> Bind Toolbelt</span>
+            <span><kbd>Space</kbd> Jump / Ledge Drop</span>
+            <span><kbd>R</kbd> Rotate</span>
+            <span><kbd>E</kbd> Ride Pole Cable</span>
+            <span><kbd>Tab</kbd> Map View</span>
           </footer>
         </div>
       </div>

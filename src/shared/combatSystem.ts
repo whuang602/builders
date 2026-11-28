@@ -1,9 +1,19 @@
 import {
+  ELEVATION_HEIGHT,
   inBounds,
   MAP_SIZE,
+  OUTPOST_TILE_X,
+  OUTPOST_TILE_Z,
   PLAYER_BASE_SPEED,
+  PLAYER_EXO_JUMP_VEL,
   PLAYER_EXO_SPEED,
+  PLAYER_GRAVITY,
+  PLAYER_JUMP_VEL,
   PLAYER_WEAPON_RANGE,
+  SPIRE_TILE_X,
+  SPIRE_TILE_Z,
+  STARTER_SPAWN_X,
+  STARTER_SPAWN_Z,
   TURRET_RANGE,
   ZIPLINE_SPEED,
   tileIdx,
@@ -12,7 +22,52 @@ import { recordDepotDeposit } from './beltSystem.ts';
 import { removeBuilding } from './mapGen.ts';
 import type { EnemyEntity, PlayerEntity, WorldState } from './types.ts';
 
-function canWalkBetween(state: WorldState, fx: number, fz: number, tx: number, tz: number): boolean {
+export function simGroundHeightAt(state: WorldState, x: number, z: number): number {
+  const ix = Math.max(0, Math.min(MAP_SIZE - 1, Math.floor(x)));
+  const iz = Math.max(0, Math.min(MAP_SIZE - 1, Math.floor(z)));
+  const idx = tileIdx(ix, iz);
+  const baseElev = state.elevations[idx];
+  if (state.ramps[idx] !== 1) {
+    return baseElev * ELEVATION_HEIGHT;
+  }
+
+  // Smoothly interpolate walkable ramp elevation
+  let xStart = ix;
+  while (xStart > 0 && state.ramps[tileIdx(xStart - 1, iz)] === 1) xStart--;
+  let xEnd = ix;
+  while (xEnd < MAP_SIZE - 1 && state.ramps[tileIdx(xEnd + 1, iz)] === 1) xEnd++;
+
+  let zStart = iz;
+  while (zStart > 0 && state.ramps[tileIdx(ix, zStart - 1)] === 1) zStart--;
+  let zEnd = iz;
+  while (zEnd < MAP_SIZE - 1 && state.ramps[tileIdx(ix, zEnd + 1)] === 1) zEnd++;
+
+  const nElev = inBounds(ix, zStart - 1) ? state.elevations[tileIdx(ix, zStart - 1)] : baseElev;
+  const sElev = inBounds(ix, zEnd + 1) ? state.elevations[tileIdx(ix, zEnd + 1)] : baseElev;
+  if (nElev !== sElev) {
+    const t = (z - zStart) / Math.max(1, zEnd - zStart + 1);
+    return (nElev + (sElev - nElev) * Math.max(0, Math.min(1, t))) * ELEVATION_HEIGHT;
+  }
+
+  const wElev = inBounds(xStart - 1, iz) ? state.elevations[tileIdx(xStart - 1, iz)] : baseElev;
+  const eElev = inBounds(xEnd + 1, iz) ? state.elevations[tileIdx(xEnd + 1, iz)] : baseElev;
+  if (wElev !== eElev) {
+    const t = (x - xStart) / Math.max(1, xEnd - xStart + 1);
+    return (wElev + (eElev - wElev) * Math.max(0, Math.min(1, t))) * ELEVATION_HEIGHT;
+  }
+
+  return baseElev * ELEVATION_HEIGHT;
+}
+
+function canWalkOrLeapBetween(
+  state: WorldState,
+  fx: number,
+  fz: number,
+  tx: number,
+  tz: number,
+  playerY: number,
+  isAirborne: boolean
+): boolean {
   const ix0 = Math.floor(fx);
   const iz0 = Math.floor(fz);
   const ix1 = Math.floor(tx);
@@ -22,9 +77,42 @@ function canWalkBetween(state: WorldState, fx: number, fz: number, tx: number, t
 
   const i0 = tileIdx(ix0, iz0);
   const i1 = tileIdx(ix1, iz1);
-  if (state.elevations[i0] === state.elevations[i1]) return true;
+  const elev0 = state.elevations[i0];
+  const elev1 = state.elevations[i1];
+
+  if (elev0 === elev1) return true;
   if (state.ramps[i0] === 1 || state.ramps[i1] === 1) {
-    return Math.abs(state.elevations[i0] - state.elevations[i1]) <= 1;
+    return Math.abs(elev0 - elev1) <= 1;
+  }
+
+  // LEDGE JUMPING:
+  // 1) Jumping / airborne Pioneers can leap freely off ANY higher cliff ledge onto lower terrain!
+  if (elev1 < elev0 && isAirborne) {
+    return true;
+  }
+
+  // 2) Rocket-boot / high-jump Pioneers whose airborne height clears the upper lip can vault UP a ledge!
+  const targetLipY = elev1 * ELEVATION_HEIGHT;
+  if (isAirborne && playerY >= targetLipY - 0.36) {
+    return true;
+  }
+
+  return false;
+}
+
+export function triggerPlayerJump(state: WorldState, player: PlayerEntity): boolean {
+  if (player.zipline) {
+    // Allow pressing Jump mid-zipline to hop off cleanly into an airborne arc!
+    player.zipline = null;
+    player.vy = (state.unlockedGear.exo_boots ? PLAYER_EXO_JUMP_VEL : PLAYER_JUMP_VEL) * 0.75;
+    return true;
+  }
+  const groundY = simGroundHeightAt(state, player.x, player.z);
+  const curY = player.y ?? groundY;
+  if (curY <= groundY + 0.12 && (player.vy ?? 0) <= 0.25) {
+    player.y = Math.max(curY, groundY + 0.02);
+    player.vy = state.unlockedGear.exo_boots ? PLAYER_EXO_JUMP_VEL : PLAYER_JUMP_VEL;
+    return true;
   }
   return false;
 }
@@ -112,7 +200,6 @@ export function startPlayerZipline(
 ): boolean {
   if (!state.unlockedGear.zipline_harness) return false;
   if (player.zipline) {
-    // Allow hopping off early if pressed again mid-ride; step clear if over endpoint footprint
     const z = player.zipline;
     const px = Math.floor(player.x);
     const pz = Math.floor(player.z);
@@ -133,10 +220,11 @@ export function startPlayerZipline(
       }
     }
     player.zipline = null;
+    player.y = simGroundHeightAt(state, player.x, player.z);
+    player.vy = 0;
     return true;
   }
 
-  // Find nearest pylon/hub node involved in pylonLinks within 4.5 tiles of player
   let nearestNodeId = -1;
   let nearestX = 0;
   let nearestZ = 0;
@@ -161,7 +249,6 @@ export function startPlayerZipline(
 
   if (nearestNodeId < 0) return false;
 
-  // Choose outgoing link aligned with desired direction (cursor or movement facing)
   const dirX =
     preferTargetX !== undefined
       ? preferTargetX - nearestX
@@ -203,6 +290,7 @@ export function startPlayerZipline(
 
   player.x = nearestX;
   player.z = nearestZ;
+  player.vy = 0;
   player.zipline = {
     fromId: nearestNodeId,
     toId: chosen.toId,
@@ -215,25 +303,38 @@ export function startPlayerZipline(
   return true;
 }
 
+function getLandmarkCenter(
+  state: WorldState,
+  type: 'anchor_core' | 'outpost_alpha' | 'orbital_spire',
+  fallbackX: number,
+  fallbackZ: number
+): { x: number; z: number } {
+  for (const b of Object.values(state.buildings)) {
+    if (b.type === type) {
+      return { x: b.x + b.w * 0.5, z: b.z + b.h * 0.5 };
+    }
+  }
+  return { x: fallbackX, z: fallbackZ };
+}
+
 function tickBotBehavior(state: WorldState, bot: PlayerEntity, dt: number): void {
-  // Co-op companion AI ("ADA-7"): follows human friend, helps build ghosts, defends waves!
   const humans = Object.values(state.players).filter((p) => !p.isBot);
   const leader = humans[0];
+  const outpostPos = getLandmarkCenter(state, 'outpost_alpha', OUTPOST_TILE_X + 1.5, OUTPOST_TILE_Z + 1.5);
+  const spirePos = getLandmarkCenter(state, 'orbital_spire', SPIRE_TILE_X + 2.0, SPIRE_TILE_Z + 2.0);
 
-  // Priority 1: Move near active wave center or nearby enemies
-  let goalX = leader ? leader.x + 3.5 : 50;
-  let goalZ = leader ? leader.z + 2.5 : 68;
+  let goalX = leader ? leader.x + 3.2 : STARTER_SPAWN_X + 3.0;
+  let goalZ = leader ? leader.z + 2.2 : STARTER_SPAWN_Z;
 
   if (state.wave.active) {
-    goalX = state.wave.kind === 'outpost' ? 25.5 : 76.0;
-    goalZ = state.wave.kind === 'outpost' ? 28.5 : 21.0;
+    goalX = state.wave.kind === 'outpost' ? outpostPos.x : spirePos.x;
+    goalZ = (state.wave.kind === 'outpost' ? outpostPos.z : spirePos.z) + 3.0;
   } else {
-    // Help weld unpowered frontier ghosts if any exist
     const ghosts = Object.values(state.ghosts);
     if (ghosts.length > 0) {
       const g = ghosts[0];
-      goalX = g.x + 1.5;
-      goalZ = g.z + 1.5;
+      goalX = g.x + g.w * 0.5 + 1.2;
+      goalZ = g.z + g.h * 0.5 + 1.2;
     }
   }
 
@@ -244,12 +345,22 @@ function tickBotBehavior(state: WorldState, bot: PlayerEntity, dt: number): void
     bot.moveX = dx / dist;
     bot.moveZ = dz / dist;
     bot.facing = Math.atan2(bot.moveX, bot.moveZ);
-    // If blocked by cliff and far away, teleport/zip along with squad leader smoothly
     const nextX = bot.x + bot.moveX * dt * 6;
     const nextZ = bot.z + bot.moveZ * dt * 6;
-    if (!canWalkBetween(state, bot.x, bot.z, nextX, nextZ) && dist > 10) {
-      bot.x = goalX;
-      bot.z = goalZ;
+    const botY = bot.y ?? simGroundHeightAt(state, bot.x, bot.z);
+    if (!canWalkOrLeapBetween(state, bot.x, bot.z, nextX, nextZ, botY, false)) {
+      // Bot can jump off ledges just like players, or hover-rejoin if far behind!
+      const i0 = tileIdx(Math.floor(bot.x), Math.floor(bot.z));
+      const i1 = inBounds(Math.floor(nextX), Math.floor(nextZ))
+        ? tileIdx(Math.floor(nextX), Math.floor(nextZ))
+        : i0;
+      if (state.elevations[i1] < state.elevations[i0]) {
+        triggerPlayerJump(state, bot);
+      } else if (dist > 12) {
+        bot.x = goalX;
+        bot.z = goalZ;
+        bot.y = simGroundHeightAt(state, bot.x, bot.z);
+      }
     }
   } else {
     bot.moveX = 0;
@@ -269,12 +380,12 @@ function damageEnemy(state: WorldState, enemy: EnemyEntity, dmg: number): void {
     state.events.push({ kind: 'explosion', x: ex, z: ez, color: wasNest ? '#f43f5e' : '#fb923c' });
     if (wasNest) {
       recordDepotDeposit(state, 'aether_quartz', 8);
-      recordDepotDeposit(state, 'ferrium_plate', 12);
+      recordDepotDeposit(state, 'ferrium_plate', 14);
       state.events.push({
         kind: 'milestone',
         x: ex,
         z: ez,
-        text: 'Corruption Nest Cleared! +8 Quartz, +12 Plates recovered.',
+        text: 'Alien Spawner Destroyed! +8 Quartz, +14 Iron Plates salvaged.',
       });
     }
   }
@@ -325,7 +436,6 @@ export function firePlayerWeaponAt(
   });
   damageEnemy(state, target, dmg);
 
-  // Chain lightning bounce with Arc Carbine Overclock!
   if (carbine) {
     for (const e2 of Object.values(state.enemies)) {
       if (e2.id === target.id) continue;
@@ -378,8 +488,11 @@ function spawnWaveEnemy(
 
 export function tickPlayersAndCombat(state: WorldState, dt: number): void {
   const moveSpeed = state.unlockedGear.exo_boots ? PLAYER_EXO_SPEED : PLAYER_BASE_SPEED;
+  const outpostPos = getLandmarkCenter(state, 'outpost_alpha', OUTPOST_TILE_X + 1.5, OUTPOST_TILE_Z + 1.5);
+  const spirePos = getLandmarkCenter(state, 'orbital_spire', SPIRE_TILE_X + 2.0, SPIRE_TILE_Z + 2.0);
+  const corePos = getLandmarkCenter(state, 'anchor_core', STARTER_SPAWN_X, STARTER_SPAWN_Z);
 
-  // 1. Update Players (Movement, Ziplines, Auto-Defense)
+  // 1. Update Players (Movement, 3D Jump & Ledge-Drop Physics, Ziplines, Auto-Defense)
   for (const p of Object.values(state.players)) {
     if (p.isBot) {
       tickBotBehavior(state, p, dt);
@@ -395,7 +508,6 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
       const segLen = Math.max(1, Math.hypot(z.bx - z.ax, z.bz - z.az));
       z.t += (ZIPLINE_SPEED * dt) / segLen;
       if (z.t >= 1) {
-        // Auto-chain onto next connected pylon if strongly aligned (> 0.55 dot)!
         const travelDx = (z.bx - z.ax) / segLen;
         const travelDz = (z.bz - z.az) / segLen;
         let nextHop: { toId: number; bx: number; bz: number; dot: number } | null = null;
@@ -441,31 +553,65 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
           );
           p.x = landing.x;
           p.z = landing.z;
+          p.y = simGroundHeightAt(state, p.x, p.z);
+          p.vy = 0;
           p.facing = Math.atan2(travelDx, travelDz);
           p.zipline = null;
         }
       } else {
         p.x = z.ax + (z.bx - z.ax) * z.t;
         p.z = z.az + (z.bz - z.az) * z.t;
+        p.y = simGroundHeightAt(state, p.x, p.z) + 1.4;
+        p.vy = 0;
       }
-    } else if (Math.abs(p.moveX) > 0.01 || Math.abs(p.moveZ) > 0.01) {
-      const len = Math.hypot(p.moveX, p.moveZ);
-      const nx = p.moveX / Math.max(1, len);
-      const nz = p.moveZ / Math.max(1, len);
-      const tryX = Math.max(1, Math.min(MAP_SIZE - 1.2, p.x + nx * moveSpeed * dt));
-      const tryZ = Math.max(1, Math.min(MAP_SIZE - 1.2, p.z + nz * moveSpeed * dt));
+    } else {
+      const prevGroundY = simGroundHeightAt(state, p.x, p.z);
+      let curY = p.y ?? prevGroundY;
+      let curVy = p.vy ?? 0;
 
-      if (canWalkBetween(state, p.x, p.z, tryX, tryZ)) {
-        p.x = tryX;
-        p.z = tryZ;
-      } else if (canWalkBetween(state, p.x, p.z, tryX, p.z)) {
-        p.x = tryX;
-      } else if (canWalkBetween(state, p.x, p.z, p.x, tryZ)) {
-        p.z = tryZ;
+      // Integrate vertical jump / ledge-fall velocity first so jumping immediately enables ledge clearance!
+      const wasAirborne = curY > prevGroundY + 0.03 || curVy > 0.05;
+      if (wasAirborne) {
+        curY += curVy * dt;
+        curVy -= PLAYER_GRAVITY * dt;
       }
+
+      const isAirborneNow = wasAirborne || curY > prevGroundY + 0.03;
+
+      if (Math.abs(p.moveX) > 0.01 || Math.abs(p.moveZ) > 0.01) {
+        const len = Math.hypot(p.moveX, p.moveZ);
+        const nx = p.moveX / Math.max(1, len);
+        const nz = p.moveZ / Math.max(1, len);
+        const airSpeedBoost = isAirborneNow ? 1.08 : 1.0;
+        const stepDist = moveSpeed * airSpeedBoost * dt;
+        const tryX = Math.max(1, Math.min(MAP_SIZE - 1.2, p.x + nx * stepDist));
+        const tryZ = Math.max(1, Math.min(MAP_SIZE - 1.2, p.z + nz * stepDist));
+
+        if (canWalkOrLeapBetween(state, p.x, p.z, tryX, tryZ, curY, isAirborneNow)) {
+          p.x = tryX;
+          p.z = tryZ;
+        } else if (canWalkOrLeapBetween(state, p.x, p.z, tryX, p.z, curY, isAirborneNow)) {
+          p.x = tryX;
+        } else if (canWalkOrLeapBetween(state, p.x, p.z, p.x, tryZ, curY, isAirborneNow)) {
+          p.z = tryZ;
+        }
+      }
+
+      const newGroundY = simGroundHeightAt(state, p.x, p.z);
+      if (!isAirborneNow) {
+        // Walking smoothly along flat ground or up/down a walkable ramp
+        curY = newGroundY;
+        curVy = 0;
+      } else if (curY <= newGroundY) {
+        // Touchdown after jump or cliff-ledge drop!
+        curY = newGroundY;
+        curVy = 0;
+      }
+
+      p.y = curY;
+      p.vy = curVy;
     }
 
-    // Automatic close-range defensive carbine fire so walking & kiting with friends feels crisp
     if (p.fireCooldown <= 0 && !p.zipline) {
       let closest: EnemyEntity | null = null;
       let closestD2 = PLAYER_WEAPON_RANGE * PLAYER_WEAPON_RANGE;
@@ -482,7 +628,7 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
     }
   }
 
-  // 2. Pulse Turrets
+  // 2. Autocannon / Pulse Turrets
   const turretRange2 = TURRET_RANGE * TURRET_RANGE;
   for (const b of Object.values(state.buildings)) {
     if (b.type !== 'pulse_turret') continue;
@@ -518,19 +664,19 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
           z: tz,
           tx: target.x,
           tz: target.z,
-          color: overcharged ? '#fb7185' : '#38bdf8',
+          color: overcharged ? '#fb7185' : '#fbbf24',
         });
         damageEnemy(state, target, overcharged ? 48 : 26);
       }
     }
   }
 
-  // 3. Triggered Outpost / Spire Defense Wave Spawner
+  // 3. Defense Wave Spawner
   if (state.wave.active) {
     state.wave.timer -= dt;
     state.wave.spawnTimer -= dt;
-    const hubX = state.wave.kind === 'outpost' ? 25.5 : 76.0;
-    const hubZ = state.wave.kind === 'outpost' ? 25.5 : 18.0;
+    const hubX = state.wave.kind === 'outpost' ? outpostPos.x : spirePos.x;
+    const hubZ = state.wave.kind === 'outpost' ? outpostPos.z : spirePos.z;
 
     if (state.wave.spawnTimer <= 0 && state.wave.timer > 5) {
       const count = Math.max(2, Math.min(4, Object.keys(state.players).length + 1));
@@ -552,10 +698,9 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
       state.wave.active = false;
       state.wave.timer = 0;
 
-      // Vaporize remaining temporary wave raiders (leave static unexplored Nests intact)
       for (const e of Object.values(state.enemies)) {
         if (e.kind !== 'nest') {
-          state.events.push({ kind: 'explosion', x: e.x, z: e.z, color: '#38bdf8' });
+          state.events.push({ kind: 'explosion', x: e.x, z: e.z, color: '#f59e0b' });
           delete state.enemies[e.id];
         }
       }
@@ -566,24 +711,24 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
         state.completedContracts.tier2_outpost_alpha = true;
         state.events.push({
           kind: 'milestone',
-          x: 25.5,
-          z: 25.5,
-          text: 'Outpost Alpha Stabilized! Tier 2 Facilities, Squad Armory & Sub-Depot Online!',
+          x: outpostPos.x,
+          z: outpostPos.z,
+          text: 'Supply Outpost Reclaimed! Tier 2 Machines, Turrets & Gear Unlocked!',
         });
       } else {
         state.spireCompleted = true;
         state.completedContracts.spire_activation = true;
         state.events.push({
           kind: 'milestone',
-          x: 76,
-          z: 18,
-          text: 'SECTOR 01 RECLAIMED! Orbital Stabilizer Spire Online — Victory!',
+          x: spirePos.x,
+          z: spirePos.z,
+          text: 'ROCKET STABILIZER LAUNCHED! Frontier Industrial Network Complete!',
         });
       }
     }
   }
 
-  // 4. Enemy AI (Static Nests + Mobile Raiders)
+  // 4. Enemy AI (Static Spawner Hives + Mobile Biters/Raiders)
   const playersList = Object.values(state.players);
   const mobileCount = Object.values(state.enemies).filter((e) => e.kind !== 'nest').length;
 
@@ -591,10 +736,9 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
     e.cooldown = Math.max(0, e.cooldown - dt);
 
     if (e.kind === 'nest') {
-      // Only spawns local defenders when players venture close into the frontier
       if (e.cooldown <= 0 && mobileCount < 8) {
         const nearPlayer = playersList.some(
-          (p) => (p.x - e.x) ** 2 + (p.z - e.z) ** 2 <= 9.5 * 9.5
+          (p) => (p.x - e.x) ** 2 + (p.z - e.z) ** 2 <= 10.5 * 10.5
         );
         if (nearPlayer) {
           spawnWaveEnemy(state, e.x, e.z, 'mite');
@@ -604,11 +748,10 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
       continue;
     }
 
-    // Mobile enemy: chase nearest player within 14 tiles, or march toward active Wave Hub
-    let goalX = state.wave.kind === 'outpost' ? 25.5 : 76.0;
-    let goalZ = state.wave.kind === 'outpost' ? 25.5 : 18.0;
+    let goalX = state.wave.kind === 'outpost' ? outpostPos.x : spirePos.x;
+    let goalZ = state.wave.kind === 'outpost' ? outpostPos.z : spirePos.z;
     let bestP: PlayerEntity | null = null;
-    let bestD2 = 15 * 15;
+    let bestD2 = 16 * 16;
 
     for (const p of playersList) {
       if (p.zipline) continue;
@@ -621,12 +764,6 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
     if (bestP) {
       goalX = bestP.x;
       goalZ = bestP.z;
-    } else if (!state.wave.active && playersList.length > 0) {
-      // Frontier guard returns / stays out of Safe Basin (z >= 45)
-      if (e.z > 43) {
-        goalX = e.x;
-        goalZ = 38;
-      }
     }
 
     const dx = goalX - e.x;
@@ -639,15 +776,17 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
       bestP.hp -= 12;
       e.cooldown = 1.0;
       if (bestP.hp <= 0) {
-        // Respawn safely at Anchor Core!
         bestP.hp = bestP.maxHp;
-        bestP.x = 48;
-        bestP.z = 71.5;
+        bestP.x = corePos.x;
+        bestP.z = corePos.z + 3.0;
+        bestP.y = simGroundHeightAt(state, bestP.x, bestP.z);
+        bestP.vy = 0;
       }
     }
 
-    // Nibble on player-built frontier structures directly in path
-    const bId = state.buildingGrid[tileIdx(Math.floor(e.x), Math.floor(e.z))];
+    const exTile = Math.max(0, Math.min(MAP_SIZE - 1, Math.floor(e.x)));
+    const ezTile = Math.max(0, Math.min(MAP_SIZE - 1, Math.floor(e.z)));
+    const bId = state.buildingGrid[tileIdx(exTile, ezTile)];
     if (bId > 0 && e.cooldown <= 0) {
       const b = state.buildings[bId];
       if (b && b.type !== 'anchor_core' && b.type !== 'outpost_alpha' && b.type !== 'orbital_spire') {

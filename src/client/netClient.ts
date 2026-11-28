@@ -1,4 +1,4 @@
-import { TICK_DT, TICK_RATE } from '../shared/constants.ts';
+import { MAP_SIZE, TICK_DT, TICK_RATE } from '../shared/constants.ts';
 import { createInitialWorld } from '../shared/mapGen.ts';
 import { ensurePlayer, stepWorld } from '../shared/simTick.ts';
 import type { GameCommand, ServerMessage, SimEvent, WorldState } from '../shared/types.ts';
@@ -134,7 +134,7 @@ export class NetClient {
     for (const b of Object.values(this.state.buildings)) {
       for (let dz = 0; dz < b.h; dz++) {
         for (let dx = 0; dx < b.w; dx++) {
-          this.state.buildingGrid[(b.z + dz) * 96 + (b.x + dx)] = b.id;
+          this.state.buildingGrid[(b.z + dz) * MAP_SIZE + (b.x + dx)] = b.id;
         }
       }
     }
@@ -142,7 +142,7 @@ export class NetClient {
     for (const g of Object.values(this.state.ghosts)) {
       for (let dz = 0; dz < g.h; dz++) {
         for (let dx = 0; dx < g.w; dx++) {
-          this.state.ghostGrid[(g.z + dz) * 96 + (g.x + dx)] = g.id;
+          this.state.ghostGrid[(g.z + dz) * MAP_SIZE + (g.x + dx)] = g.id;
         }
       }
     }

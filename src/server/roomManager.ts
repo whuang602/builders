@@ -3,7 +3,7 @@ import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
-import { TICK_DT, TICK_RATE } from '../shared/constants.ts';
+import { MAP_SIZE, TICK_DT, TICK_RATE } from '../shared/constants.ts';
 import { createInitialWorld } from '../shared/mapGen.ts';
 import { ensurePlayer, extractSnapshot, stepWorld } from '../shared/simTick.ts';
 import type { GameCommand, ServerMessage, WorldState } from '../shared/types.ts';
@@ -31,14 +31,22 @@ function loadOrCreateWorld(code: string): WorldState {
     const file = path.join(SAVE_DIR, `${code}.json`);
     if (fs.existsSync(file)) {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as WorldState;
-      // Clear stale transient socket players except optional companion bot
-      const keptPlayers: WorldState['players'] = {};
-      for (const [id, p] of Object.entries(parsed.players ?? {})) {
-        if (p.isBot) keptPlayers[id] = p;
+      if (Array.isArray(parsed.elevations) && parsed.elevations.length === MAP_SIZE * MAP_SIZE) {
+        // Clear stale transient socket players and normalize at most one COMP-7 companion bot
+        const keptPlayers: WorldState['players'] = {};
+        for (const p of Object.values(parsed.players ?? {})) {
+          if (p.isBot && !keptPlayers['bot-comp7']) {
+            keptPlayers['bot-comp7'] = {
+              ...p,
+              id: 'bot-comp7',
+              name: 'COMP-7 [Bot]',
+            };
+          }
+        }
+        parsed.players = keptPlayers;
+        parsed.events = [];
+        return parsed;
       }
-      parsed.players = keptPlayers;
-      parsed.events = [];
-      return parsed;
     }
   } catch {
     // Fallback to fresh world if save is corrupted

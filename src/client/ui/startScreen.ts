@@ -16,7 +16,7 @@ export interface StartScreenOptions {
   onGameStarted?: () => void;
 }
 
-const SAFETY_FALLBACK_TIMEOUT_MS = 5500;
+const SAFETY_FALLBACK_TIMEOUT_MS = 45000;
 
 export class StartScreenController {
   private readonly net: NetClient;
@@ -77,7 +77,7 @@ export class StartScreenController {
     if (this.tools.gameStarted) return;
 
     const cleanName =
-      this.nameInputEl.value.trim().slice(0, 16) || this.net.playerName || 'Pioneer-01';
+      this.nameInputEl.value.trim().slice(0, 16) || this.net.playerName || 'Engineer-01';
     const cleanRoom =
       this.roomInputEl.value
         .trim()
@@ -187,14 +187,23 @@ export class StartScreenController {
   private onTextureState(state: TextureLoadState): void {
     if (this.bakeStarted || this.ready) return;
 
-    const displayTotal = state.total > 0 ? state.total : 24;
+    if (this.fallbackTimer !== null) {
+      window.clearTimeout(this.fallbackTimer);
+      this.fallbackTimer = window.setTimeout(() => {
+        if (!this.bakeStarted) {
+          this.runBakeAndUnlock();
+        }
+      }, SAFETY_FALLBACK_TIMEOUT_MS);
+    }
+
+    const displayTotal = state.total > 0 ? state.total : 27;
     const displayLoaded = Math.min(displayTotal, state.loaded);
     const pct =
       state.total > 0
         ? Math.max(4, Math.min(86, Math.round((displayLoaded / displayTotal) * 86)))
         : 6;
 
-    this.stageTextEl.textContent = `Loading PBR Texture Atlases (${displayLoaded}/${displayTotal})...`;
+    this.stageTextEl.textContent = `Compiling Isometric Sprite & PBR Atlases (${displayLoaded}/${displayTotal})...`;
     this.percentEl.textContent = `${pct}%`;
     this.barFillEl.style.width = `${pct}%`;
 
@@ -217,7 +226,7 @@ export class StartScreenController {
     }
 
     this.statusBoxEl.classList.add('is-baking');
-    this.stageTextEl.textContent = 'Baking 3D Textured Item Portraits...';
+    this.stageTextEl.textContent = 'Forging 2D Item & Machine Icons...';
     this.percentEl.textContent = '92%';
     this.barFillEl.style.width = '92%';
 
@@ -228,12 +237,12 @@ export class StartScreenController {
       try {
         await Promise.resolve(this.bakeThumbnails());
       } catch (err) {
-        console.warn('[Anchorworks] Portrait bake fallback:', err);
+        console.warn('[Anchorworks] Icon bake fallback:', err);
       }
       this.markReady();
     };
 
-    // Allow one paint frame for the "Baking 3D Textured Item Portraits..." stage & GPU upload,
+    // Allow one paint frame for the "Forging 2D Item & Machine Icons..." stage,
     // with a short timer fallback in case requestAnimationFrame is background-throttled.
     window.requestAnimationFrame(() => {
       void executeBake();
@@ -249,7 +258,7 @@ export class StartScreenController {
 
     this.statusBoxEl.classList.remove('is-baking');
     this.statusBoxEl.classList.add('is-complete');
-    this.stageTextEl.textContent = 'Sector 01 Ready';
+    this.stageTextEl.textContent = 'Factory Systems Ready — Deploy to Landing Zone';
     this.percentEl.textContent = '100%';
     this.barFillEl.style.width = '100%';
 
@@ -266,8 +275,9 @@ export class StartScreenController {
 
     const params = new URLSearchParams(window.location.search);
     const autoStart =
-      (params.has('autostart') && params.get('autostart') !== '0') ||
-      (params.has('capture') && params.get('capture') !== '0');
+      !params.has('nostart') &&
+      ((params.has('autostart') && params.get('autostart') !== '0') ||
+        (params.has('capture') && params.get('capture') !== '0'));
 
     if (autoStart) {
       this.startGame(false);

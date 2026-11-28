@@ -120,6 +120,8 @@ export interface PlayerEntity {
   color: string;
   isBot?: boolean;
   x: number;
+  y?: number;
+  vy?: number;
   z: number;
   moveX: number;
   moveZ: number;
@@ -248,6 +250,7 @@ export interface WorldState {
 
 export type GameCommand =
   | { type: 'move_input'; playerId: string; moveX: number; moveZ: number; facing: number }
+  | { type: 'jump'; playerId: string }
   | { type: 'cursor_move'; playerId: string; x: number; z: number; tool: BuildingType | null }
   | {
       type: 'place_ghost';

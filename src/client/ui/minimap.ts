@@ -9,7 +9,7 @@ import {
 } from '../../shared/constants.ts';
 import type { WorldState } from '../../shared/types.ts';
 
-const RADAR_CSS_SIZE = 156;
+const RADAR_CSS_SIZE = 164;
 
 interface DebugCameraLike {
   position: { x: number; y: number; z: number };
@@ -32,7 +32,7 @@ function computeTerrainSig(state: WorldState): string {
   if (len === 0) return '';
 
   let hash = 2166136261;
-  // Always include index 0 and stride with prime step 7 across all 9216 tiles
+  // Always include index 0 and stride with prime step 7 across all 25,600 tiles (160x160)
   for (let i = 0; i < len; i += 7) {
     const elev = state.elevations[i] ?? 0;
     const ramp = state.ramps[i] ?? 0;
@@ -123,7 +123,7 @@ export class TacticalMinimap {
     const img = bctx.createImageData(pxSize, pxSize);
     const data = img.data;
 
-    // 1. HiDPI Base Terrain Elevation Pixels
+    // 1. HiDPI Factorio Radar Cartography Base Terrain Pixels (160x160 world)
     for (let py = 0; py < pxSize; py++) {
       const tz = Math.min(MAP_SIZE - 1, Math.floor((py / pxSize) * MAP_SIZE));
       for (let px = 0; px < pxSize; px++) {
@@ -132,31 +132,34 @@ export class TacticalMinimap {
         const elev = state.elevations[idx];
         const ramp = state.ramps[idx];
 
-        // Tier 0: Deep Obsidian Basin, Tier 1: Mid Basalt Shelf, Tier 2: Sunlit Steel Ridge
-        let r = 16;
-        let g = 23;
-        let b = 32;
+        // elev 0: warm dark industrial earth (38, 33, 27)
+        // elev 1: weathered canyon ochre-slate (58, 48, 38)
+        // elev 2: high crater rim basalt (78, 70, 62)
+        let r = 38;
+        let g = 33;
+        let b = 27;
         if (elev === 1) {
-          r = 28;
-          g = 38;
-          b = 50;
+          r = 58;
+          g = 48;
+          b = 38;
         } else if (elev === 2) {
-          r = 42;
-          g = 56;
-          b = 72;
+          r = 78;
+          g = 70;
+          b = 62;
         }
 
         if (ramp === 1) {
-          // Striped ramp pass pattern in pixel space
-          const stripe = (px + py) % Math.max(4, Math.round(4 * dpr)) < Math.max(2, Math.round(2 * dpr));
+          // Striped graded ramp pass pattern in pixel space
+          const period = Math.max(4, Math.round(4 * dpr));
+          const stripe = (px + py) % period < Math.max(2, Math.round(2 * dpr));
           if (stripe) {
-            r = 82;
-            g = 76;
-            b = 58;
+            r = 128;
+            g = 99;
+            b = 54;
           } else {
-            r = 44;
+            r = 68;
             g = 57;
-            b = 73;
+            b = 45;
           }
         }
 
@@ -169,16 +172,17 @@ export class TacticalMinimap {
     }
     bctx.putImageData(img, 0, 0);
 
-    // Switch to logical 156x156 vector coordinates scaled by dpr for razor-sharp cartography
+    // Switch to logical 164x164 vector coordinates scaled by dpr for razor-sharp cartography
     bctx.save();
     bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const scale = RADAR_CSS_SIZE / MAP_SIZE;
 
-    // 2. Subtle Tactical Sector Grid Lines (every 16 tiles)
-    bctx.strokeStyle = 'rgba(148, 169, 196, 0.065)';
-    bctx.lineWidth = 0.65;
+    // 2. Factorio Chunk & Sub-Sector Grid Lines (major every 32 tiles, minor every 16 tiles)
     for (let g = 16; g < MAP_SIZE; g += 16) {
       const pos = g * scale;
+      const isMajor = g % 32 === 0;
+      bctx.strokeStyle = isMajor ? 'rgba(217, 169, 98, 0.11)' : 'rgba(217, 169, 98, 0.045)';
+      bctx.lineWidth = isMajor ? 0.7 : 0.5;
       bctx.beginPath();
       bctx.moveTo(pos, 0);
       bctx.lineTo(pos, RADAR_CSS_SIZE);
@@ -187,7 +191,7 @@ export class TacticalMinimap {
       bctx.stroke();
     }
 
-    // 3. Directional Cliff-Edge Relief Highlights (NW Sun) & Drop Shadows (SE Escarpment)
+    // 3. Crisp NW Sunlit Cliff-Rim Highlights & SE Cliff Drop-Shadows (Jumpable Ledges Read Immediately!)
     for (let tz = 0; tz < MAP_SIZE; tz++) {
       for (let tx = 0; tx < MAP_SIZE; tx++) {
         const idx = tileIdx(tx, tz);
@@ -198,14 +202,14 @@ export class TacticalMinimap {
         const x1 = (tx + 1) * scale;
         const z1 = (tz + 1) * scale;
 
-        // North edge highlight if higher than North neighbor
+        // North edge sunlit highlight if higher than North neighbor
         if (tz > 0) {
           const nIdx = tileIdx(tx, tz - 1);
           const diffN = elev - state.elevations[nIdx];
           if (diffN > 0 && state.ramps[nIdx] !== 1) {
             bctx.strokeStyle =
-              diffN > 1 ? 'rgba(224, 242, 254, 0.68)' : 'rgba(186, 214, 242, 0.45)';
-            bctx.lineWidth = diffN > 1 ? 1.15 : 0.85;
+              diffN > 1 ? 'rgba(252, 224, 168, 0.65)' : 'rgba(245, 208, 142, 0.45)';
+            bctx.lineWidth = diffN > 1 ? 1.2 : 0.9;
             bctx.beginPath();
             bctx.moveTo(x0, z0);
             bctx.lineTo(x1, z0);
@@ -213,14 +217,14 @@ export class TacticalMinimap {
           }
         }
 
-        // West edge highlight if higher than West neighbor
+        // West edge sunlit highlight if higher than West neighbor
         if (tx > 0) {
           const wIdx = tileIdx(tx - 1, tz);
           const diffW = elev - state.elevations[wIdx];
           if (diffW > 0 && state.ramps[wIdx] !== 1) {
             bctx.strokeStyle =
-              diffW > 1 ? 'rgba(216, 236, 252, 0.62)' : 'rgba(180, 208, 238, 0.40)';
-            bctx.lineWidth = diffW > 1 ? 1.1 : 0.8;
+              diffW > 1 ? 'rgba(252, 224, 168, 0.62)' : 'rgba(245, 208, 142, 0.45)';
+            bctx.lineWidth = diffW > 1 ? 1.15 : 0.85;
             bctx.beginPath();
             bctx.moveTo(x0, z0);
             bctx.lineTo(x0, z1);
@@ -228,13 +232,13 @@ export class TacticalMinimap {
           }
         }
 
-        // South edge cliff shadow if higher than South neighbor
+        // South edge cliff drop-shadow if higher than South neighbor
         if (tz < MAP_SIZE - 1) {
           const sIdx = tileIdx(tx, tz + 1);
           const diffS = elev - state.elevations[sIdx];
           if (diffS > 0 && state.ramps[sIdx] !== 1) {
-            bctx.strokeStyle = 'rgba(4, 7, 12, 0.86)';
-            bctx.lineWidth = diffS > 1 ? 1.7 : 1.25;
+            bctx.strokeStyle = diffS > 1 ? 'rgba(6, 7, 10, 0.86)' : 'rgba(8, 9, 12, 0.72)';
+            bctx.lineWidth = diffS > 1 ? 1.75 : 1.3;
             bctx.beginPath();
             bctx.moveTo(x0, z1 + 0.35);
             bctx.lineTo(x1, z1 + 0.35);
@@ -242,13 +246,13 @@ export class TacticalMinimap {
           }
         }
 
-        // East edge cliff shadow if higher than East neighbor
+        // East edge cliff drop-shadow if higher than East neighbor
         if (tx < MAP_SIZE - 1) {
           const eIdx = tileIdx(tx + 1, tz);
           const diffE = elev - state.elevations[eIdx];
           if (diffE > 0 && state.ramps[eIdx] !== 1) {
-            bctx.strokeStyle = 'rgba(4, 7, 12, 0.82)';
-            bctx.lineWidth = diffE > 1 ? 1.6 : 1.15;
+            bctx.strokeStyle = diffE > 1 ? 'rgba(6, 7, 10, 0.84)' : 'rgba(8, 9, 12, 0.72)';
+            bctx.lineWidth = diffE > 1 ? 1.65 : 1.2;
             bctx.beginPath();
             bctx.moveTo(x1 + 0.35, z0);
             bctx.lineTo(x1 + 0.35, z1);
@@ -258,9 +262,9 @@ export class TacticalMinimap {
       }
     }
 
-    // 4. Ramp Pass Guide Rails along Ramp Boundaries
-    bctx.strokeStyle = 'rgba(245, 158, 11, 0.58)';
-    bctx.lineWidth = 0.75;
+    // 4. Warm Amber Ramp Pass Guide Rails along Ramp Boundaries
+    bctx.strokeStyle = 'rgba(245, 178, 56, 0.72)';
+    bctx.lineWidth = 0.8;
     for (let tz = 0; tz < MAP_SIZE; tz++) {
       for (let tx = 0; tx < MAP_SIZE; tx++) {
         const idx = tileIdx(tx, tz);
@@ -297,7 +301,7 @@ export class TacticalMinimap {
       }
     }
 
-    // 5. Crisp Mineral & Botanical Resource Deposits
+    // 5. Crisp Factorio Organic Ore Veins & Biomass Patches
     for (let tz = 0; tz < MAP_SIZE; tz++) {
       for (let tx = 0; tx < MAP_SIZE; tx++) {
         const res = state.resources[tileIdx(tx, tz)];
@@ -306,11 +310,11 @@ export class TacticalMinimap {
         const rz = tz * scale;
 
         if (res === 'ferrium') {
-          bctx.fillStyle = '#d97706';
+          bctx.fillStyle = '#e07c24'; // Rich copper-amber Ferrium Iron seam
         } else if (res === 'quartz') {
-          bctx.fillStyle = '#0ea5e9';
+          bctx.fillStyle = '#38bdf8'; // Bright cyan Quartz vein
         } else {
-          bctx.fillStyle = '#10b981';
+          bctx.fillStyle = '#34d399'; // Lush green Biomass patch
         }
         bctx.fillRect(rx, rz, scale + 0.25, scale + 0.25);
       }
@@ -419,15 +423,15 @@ export class TacticalMinimap {
       const sinP = Math.sin(pitch);
       const cosP = Math.cos(pitch);
 
-      // Intersect top & bottom viewport planes with ground plane y = focusY
-      const ryTop = Math.max(0.22, sinP - cosP * tanHalf);
-      const tTop = Math.min(115, vertDist / ryTop);
+      // Intersect top & bottom viewport planes with ground plane y = focusY (telephoto 24°/26° distances up to 158m)
+      const ryTop = Math.max(0.18, sinP - cosP * tanHalf);
+      const tTop = Math.min(265, vertDist / ryTop);
       const rzTop = -cosP - sinP * tanHalf;
       const worldZTop = cam.position.z + rzTop * tTop;
       const halfWTop = tanHalf * aspect * tTop;
 
-      const ryBot = Math.max(0.25, sinP + cosP * tanHalf);
-      const tBot = Math.min(95, vertDist / ryBot);
+      const ryBot = Math.max(0.22, sinP + cosP * tanHalf);
+      const tBot = Math.min(230, vertDist / ryBot);
       const rzBot = -cosP + sinP * tanHalf;
       const worldZBot = cam.position.z + rzBot * tBot;
       const halfWBot = tanHalf * aspect * tBot;
@@ -439,14 +443,13 @@ export class TacticalMinimap {
       xBotRight = (camFocusX + halfWBot) * scale;
       zBot = worldZBot * scale;
     } else {
-      const halfW = 14 * scale;
-      const halfH = 10 * scale;
-      xTopLeft = camFocusX * scale - halfW;
-      xTopRight = camFocusX * scale + halfW;
-      zTop = camFocusZ * scale - halfH;
-      xBotLeft = xTopLeft;
-      xBotRight = xTopRight;
-      zBot = camFocusZ * scale + halfH;
+      // Exact telephoto FOV = 24° (dist = 48m, pitch = 48°, 16:9) fallback trapezoid
+      xTopLeft = (camFocusX - 22.9) * scale;
+      xTopRight = (camFocusX + 22.9) * scale;
+      zTop = (camFocusZ - 17.0) * scale;
+      xBotLeft = (camFocusX - 15.6) * scale;
+      xBotRight = (camFocusX + 15.6) * scale;
+      zBot = (camFocusZ + 11.5) * scale;
     }
 
     ctx.save();
@@ -454,9 +457,9 @@ export class TacticalMinimap {
     ctx.rect(0.5, 0.5, RADAR_CSS_SIZE - 1, RADAR_CSS_SIZE - 1);
     ctx.clip();
 
-    // Frustum polygon
-    ctx.fillStyle = 'rgba(226, 240, 253, 0.04)';
-    ctx.strokeStyle = 'rgba(226, 240, 253, 0.65)';
+    // Crisp Factorio warm amber-ivory camera frustum trapezoid
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.045)';
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.78)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(xTopLeft, zTop);
@@ -468,7 +471,7 @@ export class TacticalMinimap {
     ctx.stroke();
 
     // Crisp corner vertex pips
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
+    ctx.fillStyle = '#fef3c7';
     const corners: ReadonlyArray<readonly [number, number]> = [
       [xTopLeft, zTop],
       [xTopRight, zTop],
@@ -482,7 +485,7 @@ export class TacticalMinimap {
     // Center focus reticle cross
     const cx = camFocusX * scale;
     const cz = camFocusZ * scale;
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.55)';
+    ctx.strokeStyle = 'rgba(254, 243, 199, 0.65)';
     ctx.lineWidth = 0.85;
     ctx.beginPath();
     ctx.moveTo(cx - 2.5, cz);
@@ -518,13 +521,13 @@ export class TacticalMinimap {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.bgCanvas, 0, 0);
 
-    // Switch to logical 156x156 vector space scaled by native devicePixelRatio
+    // Switch to logical 164x164 vector space scaled by native devicePixelRatio
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // 1. Subtle Cyan Power-Coverage Tint
+    // 1. Subtle Electric-Blue Power-Coverage Tint
     this.renderPowerCoverage(ctx, state, scale, dpr);
 
-    // 2. Relay Pylon Zipline & Power Grid Cables
+    // 2. Power & Zipline Pole Cables
     for (const link of state.pylonLinks) {
       const ax = link.ax * scale;
       const az = link.az * scale;
@@ -532,15 +535,15 @@ export class TacticalMinimap {
       const bz = link.bz * scale;
 
       if (link.powered) {
-        ctx.strokeStyle = 'rgba(14, 165, 233, 0.26)';
-        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = 'rgba(217, 149, 48, 0.34)';
+        ctx.lineWidth = 2.3;
         ctx.beginPath();
         ctx.moveTo(ax, az);
         ctx.lineTo(bx, bz);
         ctx.stroke();
 
         ctx.strokeStyle = 'rgba(56, 189, 248, 0.88)';
-        ctx.lineWidth = 1.1;
+        ctx.lineWidth = 1.05;
         ctx.beginPath();
         ctx.moveTo(ax, az);
         ctx.lineTo(bx, bz);
@@ -548,8 +551,8 @@ export class TacticalMinimap {
       } else {
         ctx.save();
         ctx.setLineDash([2.2, 2.2]);
-        ctx.strokeStyle = 'rgba(148, 169, 196, 0.42)';
-        ctx.lineWidth = 0.95;
+        ctx.strokeStyle = 'rgba(180, 166, 142, 0.45)';
+        ctx.lineWidth = 0.9;
         ctx.beginPath();
         ctx.moveTo(ax, az);
         ctx.lineTo(bx, bz);
@@ -562,33 +565,39 @@ export class TacticalMinimap {
     for (const g of Object.values(state.ghosts)) {
       const gx = g.x * scale;
       const gz = g.z * scale;
-      const gw = Math.max(1.8, g.w * scale);
-      const gh = Math.max(1.8, g.h * scale);
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
+      const gw = Math.max(1.6, g.w * scale);
+      const gh = Math.max(1.6, g.h * scale);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
       ctx.fillRect(gx, gz, gw, gh);
-      ctx.strokeStyle = 'rgba(125, 211, 252, 0.78)';
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.8)';
       ctx.lineWidth = 0.7;
       ctx.strokeRect(gx, gz, gw, gh);
     }
 
-    // 4. Built Logistics, Production, Relay Pylons, Turrets & Sector Landmarks
+    // 4. Built Belt Buses (#fbbf24), Production Machines, Power Poles, Turrets & Landmarks
     for (const b of Object.values(state.buildings)) {
       const bx = b.x * scale;
       const bz = b.z * scale;
-      const bw = Math.max(1.6, b.w * scale);
-      const bh = Math.max(1.6, b.h * scale);
+      const bw = Math.max(1.4, b.w * scale);
+      const bh = Math.max(1.4, b.h * scale);
       const cx = (b.x + b.w * 0.5) * scale;
       const cz = (b.z + b.h * 0.5) * scale;
 
-      if (b.type === 'belt' || b.type === 'splitter' || b.type === 'merger' || b.type === 'belt_bridge') {
-        ctx.fillStyle =
-          b.type === 'belt' ? 'rgba(184, 199, 217, 0.62)' : 'rgba(226, 232, 240, 0.85)';
+      if (b.type === 'belt') {
+        // Warm yellow (#fbbf24) Factorio belt bus line
+        ctx.fillStyle = '#fbbf24';
         ctx.fillRect(bx, bz, bw, bh);
+      } else if (b.type === 'splitter' || b.type === 'merger' || b.type === 'belt_bridge') {
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(bx - 0.15, bz - 0.15, bw + 0.3, bh + 0.3);
+        ctx.strokeStyle = '#111317';
+        ctx.lineWidth = 0.55;
+        ctx.strokeRect(bx - 0.15, bz - 0.15, bw + 0.3, bh + 0.3);
       } else if (b.type === 'relay_pylon') {
-        const r = 2.1;
-        ctx.fillStyle = b.powered ? '#38bdf8' : '#64748b';
-        ctx.strokeStyle = '#090d14';
-        ctx.lineWidth = 0.9;
+        const r = 2.0;
+        ctx.fillStyle = b.powered ? '#38bdf8' : '#78716c';
+        ctx.strokeStyle = '#111317';
+        ctx.lineWidth = 0.85;
         ctx.beginPath();
         ctx.moveTo(cx, cz - r);
         ctx.lineTo(cx + r, cz);
@@ -598,33 +607,33 @@ export class TacticalMinimap {
         ctx.fill();
         ctx.stroke();
       } else if (b.type === 'pulse_turret') {
-        ctx.fillStyle = b.powered ? '#22d3ee' : '#64748b';
-        ctx.strokeStyle = '#090d14';
-        ctx.lineWidth = 0.9;
+        ctx.fillStyle = b.powered ? '#f59e0b' : '#78716c';
+        ctx.strokeStyle = '#111317';
+        ctx.lineWidth = 0.85;
         ctx.beginPath();
-        ctx.arc(cx, cz, 2.2, 0, Math.PI * 2);
+        ctx.arc(cx, cz, 2.1, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
-        ctx.strokeStyle = b.powered ? '#cffafe' : '#94a3b8';
+        ctx.strokeStyle = b.powered ? '#fef3c7' : '#a8a29e';
         ctx.lineWidth = 0.8;
         ctx.beginPath();
-        ctx.moveTo(cx - 3.1, cz);
-        ctx.lineTo(cx + 3.1, cz);
-        ctx.moveTo(cx, cz - 3.1);
-        ctx.lineTo(cx, cz + 3.1);
+        ctx.moveTo(cx - 3.0, cz);
+        ctx.lineTo(cx + 3.0, cz);
+        ctx.moveTo(cx, cz - 3.0);
+        ctx.lineTo(cx, cz + 3.0);
         ctx.stroke();
       } else if (b.type === 'anchor_core') {
-        ctx.fillStyle = '#090d14';
-        ctx.fillRect(bx - 1.4, bz - 1.4, bw + 2.8, bh + 2.8);
-        ctx.fillStyle = '#0284c7';
-        ctx.fillRect(bx - 0.6, bz - 0.6, bw + 1.2, bh + 1.2);
-        ctx.strokeStyle = '#7dd3fc';
-        ctx.lineWidth = 1.1;
-        ctx.strokeRect(bx - 0.6, bz - 0.6, bw + 1.2, bh + 1.2);
+        ctx.fillStyle = '#111317';
+        ctx.fillRect(bx - 1.3, bz - 1.3, bw + 2.6, bh + 2.6);
+        ctx.fillStyle = '#d97706';
+        ctx.fillRect(bx - 0.5, bz - 0.5, bw + 1.0, bh + 1.0);
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1.0;
+        ctx.strokeRect(bx - 0.5, bz - 0.5, bw + 1.0, bh + 1.0);
 
-        const dr = 2.6;
-        ctx.fillStyle = '#e0f2fe';
+        const dr = 2.4;
+        ctx.fillStyle = '#fef3c7';
         ctx.beginPath();
         ctx.moveTo(cx, cz - dr);
         ctx.lineTo(cx + dr, cz);
@@ -633,23 +642,23 @@ export class TacticalMinimap {
         ctx.closePath();
         ctx.fill();
       } else if (b.type === 'outpost_alpha') {
-        const col = state.outpostReclaimed ? '#38bdf8' : '#f59e0b';
-        ctx.fillStyle = '#090d14';
-        ctx.fillRect(bx - 1.2, bz - 1.2, bw + 2.4, bh + 2.4);
+        const col = state.outpostReclaimed ? '#38bdf8' : '#d97706';
+        ctx.fillStyle = '#111317';
+        ctx.fillRect(bx - 1.1, bz - 1.1, bw + 2.2, bh + 2.2);
         ctx.fillStyle = col;
         ctx.fillRect(bx - 0.4, bz - 0.4, bw + 0.8, bh + 0.8);
-        ctx.fillStyle = '#0d1219';
+        ctx.fillStyle = '#141619';
         ctx.beginPath();
-        ctx.arc(cx, cz, 1.5, 0, Math.PI * 2);
+        ctx.arc(cx, cz, 1.4, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = state.outpostReclaimed ? '#e0f2fe' : '#fef3c7';
         ctx.beginPath();
-        ctx.arc(cx, cz, 0.8, 0, Math.PI * 2);
+        ctx.arc(cx, cz, 0.75, 0, Math.PI * 2);
         ctx.fill();
       } else if (b.type === 'orbital_spire') {
-        const col = state.spireCompleted ? '#34d399' : '#fde047';
-        const sr = 4.6;
-        ctx.fillStyle = '#090d14';
+        const col = state.spireCompleted ? '#34d399' : '#fbbf24';
+        const sr = 4.4;
+        ctx.fillStyle = '#111317';
         ctx.beginPath();
         ctx.arc(cx, cz, sr + 0.6, 0, Math.PI * 2);
         ctx.fill();
@@ -657,60 +666,51 @@ export class TacticalMinimap {
         ctx.fillStyle = col;
         ctx.beginPath();
         ctx.moveTo(cx, cz - sr);
-        ctx.lineTo(cx + 1.5, cz - 1.5);
+        ctx.lineTo(cx + 1.4, cz - 1.4);
         ctx.lineTo(cx + sr, cz);
-        ctx.lineTo(cx + 1.5, cz + 1.5);
+        ctx.lineTo(cx + 1.4, cz + 1.4);
         ctx.lineTo(cx, cz + sr);
-        ctx.lineTo(cx - 1.5, cz + 1.5);
+        ctx.lineTo(cx - 1.4, cz + 1.4);
         ctx.lineTo(cx - sr, cz);
-        ctx.lineTo(cx - 1.5, cz - 1.5);
+        ctx.lineTo(cx - 1.4, cz - 1.4);
         ctx.closePath();
         ctx.fill();
       } else {
-        ctx.fillStyle = b.powered ? '#f59e0b' : '#dc2626';
+        // Factorio blueprint steel-blue powered machines pop cleanly over copper-amber ore & yellow belts
+        ctx.fillStyle = b.powered ? '#5294cf' : '#ef4444';
         ctx.fillRect(bx, bz, bw, bh);
-        ctx.strokeStyle = '#090d14';
+        ctx.strokeStyle = '#111317';
         ctx.lineWidth = 0.65;
         ctx.strokeRect(bx, bz, bw, bh);
       }
     }
 
-    // 5. Corruption Nests (Diamond + Ring) vs Mobile Raiders (Blips)
+    // 5. Biter Spawner Nests (Bright Crimson Squares #ef4444) & Mobile Biter Blips
     for (const e of Object.values(state.enemies)) {
       const ex = e.x * scale;
       const ez = e.z * scale;
 
       if (e.kind === 'nest') {
-        ctx.strokeStyle = 'rgba(244, 63, 94, 0.65)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(ex, ez, 4.2, 0, Math.PI * 2);
-        ctx.stroke();
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.38)';
+        ctx.lineWidth = 0.9;
+        ctx.strokeRect(ex - 4.0, ez - 4.0, 8.0, 8.0);
 
-        const nr = 2.8;
-        ctx.fillStyle = '#f43f5e';
-        ctx.strokeStyle = '#090d14';
+        const half = 2.6;
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(ex - half, ez - half, half * 2, half * 2);
+        ctx.strokeStyle = '#111317';
         ctx.lineWidth = 0.85;
-        ctx.beginPath();
-        ctx.moveTo(ex, ez - nr);
-        ctx.lineTo(ex + nr, ez);
-        ctx.lineTo(ex, ez + nr);
-        ctx.lineTo(ex - nr, ez);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
+        ctx.strokeRect(ex - half, ez - half, half * 2, half * 2);
 
-        ctx.fillStyle = '#ffe4e6';
-        ctx.beginPath();
-        ctx.arc(ex, ez, 0.8, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillStyle = '#fecaca';
+        ctx.fillRect(ex - 0.75, ez - 0.75, 1.5, 1.5);
       } else {
-        const rr = e.kind === 'warden' ? 2.3 : e.kind === 'stalker' ? 1.85 : 1.5;
-        ctx.fillStyle = e.kind === 'warden' ? '#fb7185' : '#f43f5e';
+        const rr = e.kind === 'warden' ? 2.2 : e.kind === 'stalker' ? 1.8 : 1.45;
+        ctx.fillStyle = e.kind === 'warden' ? '#f97316' : '#ef4444';
         ctx.beginPath();
         ctx.arc(ex, ez, rr, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#090d14';
+        ctx.strokeStyle = '#111317';
         ctx.lineWidth = 0.7;
         ctx.stroke();
       }
@@ -739,7 +739,7 @@ export class TacticalMinimap {
       ctx.beginPath();
       ctx.arc(px, pz, 1.9, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#090d14';
+      ctx.strokeStyle = '#111317';
       ctx.lineWidth = 0.8;
       ctx.stroke();
     }
@@ -748,7 +748,7 @@ export class TacticalMinimap {
     const dbg = (window as unknown as AnchorworksWindowHook).__ANCHORWORKS__;
     const localPlayerId = dbg?.net?.playerId ?? 'local-1';
 
-    // 7. Co-op Squadmates, ADA-7 Bot & Local Pioneer Directional Heading Chevrons
+    // 7. Co-op Engineers, COMP-7 Bot & Local Engineer Directional Heading Chevrons
     const players = Object.values(state.players);
     const localPlayer = state.players[localPlayerId] ?? players.find((p) => !p.isBot) ?? null;
 
@@ -765,23 +765,22 @@ export class TacticalMinimap {
       ctx.rotate(canvasAngle);
 
       ctx.beginPath();
-      ctx.moveTo(4.1, 0);
-      ctx.lineTo(-2.9, 2.8);
-      ctx.lineTo(-1.3, 0);
-      ctx.lineTo(-2.9, -2.8);
+      ctx.moveTo(4.0, 0);
+      ctx.lineTo(-2.8, 2.7);
+      ctx.lineTo(-1.2, 0);
+      ctx.lineTo(-2.8, -2.7);
       ctx.closePath();
 
-      // Bright #f8fafc outer contrast halo so ADA-7 (#f59e0b) pops cleanly over #f59e0b machines
       ctx.strokeStyle = '#f8fafc';
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.3;
       ctx.lineJoin = 'round';
       ctx.stroke();
 
-      ctx.strokeStyle = '#090d14';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = '#111317';
+      ctx.lineWidth = 1.15;
       ctx.stroke();
 
-      ctx.fillStyle = p.color || '#f59e0b';
+      ctx.fillStyle = p.color || '#38bdf8';
       ctx.fill();
 
       ctx.restore();
@@ -800,19 +799,19 @@ export class TacticalMinimap {
       ctx.rotate(canvasAngle);
 
       // Subtle forward tactical FOV wedge
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.16)';
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.arc(0, 0, 9.5, -0.45, 0.45);
+      ctx.arc(0, 0, 9.0, -0.42, 0.42);
       ctx.closePath();
       ctx.fill();
 
       // Crisp directional heading chevron
       ctx.beginPath();
-      ctx.moveTo(4.7, 0);
-      ctx.lineTo(-3.2, 3.1);
-      ctx.lineTo(-1.5, 0);
-      ctx.lineTo(-3.2, -3.1);
+      ctx.moveTo(4.6, 0);
+      ctx.lineTo(-3.1, 3.0);
+      ctx.lineTo(-1.4, 0);
+      ctx.lineTo(-3.1, -3.0);
       ctx.closePath();
 
       ctx.strokeStyle = '#f8fafc';
@@ -820,17 +819,17 @@ export class TacticalMinimap {
       ctx.lineJoin = 'round';
       ctx.stroke();
 
-      ctx.strokeStyle = '#090d14';
+      ctx.strokeStyle = '#111317';
       ctx.lineWidth = 1.2;
       ctx.stroke();
 
-      ctx.fillStyle = localPlayer.color || '#38bdf8';
+      ctx.fillStyle = localPlayer.color || '#f59e0b';
       ctx.fill();
 
       ctx.restore();
     }
 
-    // 8. Zoom-Proportional Camera Viewport Frustum
+    // 8. Telephoto 24° FOV Camera Viewport Frustum Trapezoid
     this.renderCameraFrustum(ctx, state, camFocusX, camFocusZ, scale, dbg?.cameraRig?.camera);
   }
 }

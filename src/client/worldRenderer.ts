@@ -7,10 +7,17 @@ import {
   ELEVATION_HEIGHT,
   inBounds,
   MAP_SIZE,
+  oppositeDir,
   OUTPOST_POWER_RADIUS,
+  OUTPOST_TILE_X,
+  OUTPOST_TILE_Z,
   PYLON_LINK_RANGE,
   PYLON_POWER_RADIUS,
   rotateDir,
+  SPIRE_TILE_X,
+  SPIRE_TILE_Z,
+  STARTER_SPAWN_X,
+  STARTER_SPAWN_Z,
   tileIdx,
 } from '../shared/constants.ts';
 import { canPlaceBuilding, isBuildingUnlocked } from '../shared/mapGen.ts';
@@ -21,8 +28,14 @@ import type { ClientToolState } from './clientTypes.ts';
 import {
   type BeltShapeSpec,
   type BeltSplineWorldPose,
+  computeFactorioSpritePose,
   createBeltSplineGeometries,
+  createFactorioSpriteQuadGeometry,
+  createLogistics3DPreviewGeometry,
+  createRelayPylon3DGeometry,
   dirToRotY,
+  FACTORIO_MACHINE_SPRITE_SPECS,
+  type FactorioMachineSpriteSpec,
   resolveBeltShapeSpec,
   sampleBeltSplineWorldPose,
   type VirtualBeltEntry,
@@ -34,7 +47,6 @@ import {
   TOROIDAL_QUAD_ORIGINS,
   createUvBoxGeometry,
   createUvCylinderGeometry,
-  remapGeometryToAtlasCell,
 } from './uvAtlas.ts';
 
 interface BeltPreviewSlot {
@@ -44,31 +56,21 @@ interface BeltPreviewSlot {
 }
 
 const TOTAL_TILES = MAP_SIZE * MAP_SIZE;
-const MAX_PREVIEW_INSTANCES = 160;
+const MAX_PREVIEW_INSTANCES = 256;
 const MAX_PREVIEW_FRAME_BARS = MAX_PREVIEW_INSTANCES * 4;
 const MAX_POWER_BORDER_BARS = TOTAL_TILES * 2;
-const MAX_POWER_NODES = 128;
+const MAX_POWER_NODES = 256;
 const NODE_AURA_DASHES = 36;
 const PYLON_RING_SEGMENTS = 72;
-const MAX_PYLON_PREVIEW_LINKS = 6;
+const MAX_PYLON_PREVIEW_LINKS = 8;
 const PYLON_PREVIEW_CATENARY_STEPS = 10;
 const MAX_PYLON_LINK_SEGMENTS = MAX_PYLON_PREVIEW_LINKS * PYLON_PREVIEW_CATENARY_STEPS + 4;
-const CURSOR_GRID_SPAN = 8; // Covers up to 8x8 tiles centered on 1x1 or 2x2 footprints
+const CURSOR_GRID_SPAN = 10; // Covers up to 10x10 tiles centered on 1x1..4x4 footprints
 const CURSOR_GRID_MAX_VERTS = (CURSOR_GRID_SPAN + 2) * (CURSOR_GRID_SPAN + 2) * 4 + 64;
 const DIORAMA_SKIRT_Y = -2.4;
 const NEST_CLEARANCE_RADIUS = 2.25;
+const PROP_OCCUPANCY_CLEARANCE_RADIUS = 0.62;
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
-
-const POWER_OVERLAY_TOOLS: ReadonlySet<string> = new Set([
-  'relay_pylon',
-  'mining_rig',
-  'refiner',
-  'assembler',
-  'planter',
-  'thermal_bank',
-  'pulse_turret',
-  'stash_port',
-]);
 
 interface LandmarkPadSpec {
   readonly xMin: number;
@@ -83,28 +85,28 @@ interface LandmarkPadSpec {
 }
 
 const LANDMARK_PADS: readonly LandmarkPadSpec[] = [
-  // Outpost Alpha (3x3 at 24..26, 24..26) -> 7x7 apron 22..28, 22..28
+  // Supply Outpost (3x3 at OUTPOST_TILE_X..OUTPOST_TILE_X+2, OUTPOST_TILE_Z..OUTPOST_TILE_Z+2) -> 7x7 apron
   {
-    xMin: 22,
-    xMax: 28,
-    zMin: 22,
-    zMax: 28,
-    coreXMin: 24,
-    coreXMax: 26,
-    coreZMin: 24,
-    coreZMax: 26,
+    xMin: OUTPOST_TILE_X - 2,
+    xMax: OUTPOST_TILE_X + 4,
+    zMin: OUTPOST_TILE_Z - 2,
+    zMax: OUTPOST_TILE_Z + 4,
+    coreXMin: OUTPOST_TILE_X,
+    coreXMax: OUTPOST_TILE_X + 2,
+    coreZMin: OUTPOST_TILE_Z,
+    coreZMax: OUTPOST_TILE_Z + 2,
     accentHex: 0xf59e0b,
   },
-  // Orbital Spire (4x4 at 74..77, 16..19) -> 8x8 apron 72..79, 14..21
+  // Rocket Stabilizer Silo (4x4 at SPIRE_TILE_X..SPIRE_TILE_X+3, SPIRE_TILE_Z..SPIRE_TILE_Z+3) -> 8x8 apron
   {
-    xMin: 72,
-    xMax: 79,
-    zMin: 14,
-    zMax: 21,
-    coreXMin: 74,
-    coreXMax: 77,
-    coreZMin: 16,
-    coreZMax: 19,
+    xMin: SPIRE_TILE_X - 2,
+    xMax: SPIRE_TILE_X + 5,
+    zMin: SPIRE_TILE_Z - 2,
+    zMax: SPIRE_TILE_Z + 5,
+    coreXMin: SPIRE_TILE_X,
+    coreXMax: SPIRE_TILE_X + 3,
+    coreZMin: SPIRE_TILE_Z,
+    coreZMax: SPIRE_TILE_Z + 3,
     accentHex: 0x7dd3fc,
   },
 ];
@@ -128,6 +130,17 @@ interface ResourcePatch {
   tiles: Array<[number, number]>;
 }
 
+interface ClearablePropInstance {
+  wx: number;
+  wz: number;
+  baseMatrix: THREE.Matrix4;
+}
+
+interface ClearableInstancedGroup {
+  mesh: THREE.InstancedMesh;
+  instances: ClearablePropInstance[];
+}
+
 interface SporeMoteSeed {
   wx: number;
   wy: number;
@@ -137,6 +150,7 @@ interface SporeMoteSeed {
   amp: number;
   orbit: number;
   scale: number;
+  occluded: boolean;
 }
 
 interface AtmosphericMoteSeed {
@@ -160,6 +174,7 @@ interface SwayFloraSeed {
   scaleXZ: number;
   scaleY: number;
   phase: number;
+  occluded: boolean;
 }
 
 function tileHash(x: number, z: number): number {
@@ -591,51 +606,67 @@ vec4 sampleToroidalCell( sampler2D atlas, vec2 quadOrigin, vec2 tileUV ) {
 }
 
 /**
- * Engineered Endfield sloped ramp retaining curb (1.0m unit length along Z) mapped into
- * `facility_atlas`: grounded `'endfield_apron'` / `'slate_armor'` architectural top coping rail
- * over `'hazard_bumper'` caution cheek plates, `'highvolt_carbon'` sub-deck skirt, and
- * `'brass_instrument_trim'` tie-cleats (never blowing out into white specular bars).
+ * Engineered Factorio/Endfield sloped ramp retaining wall (1.0m unit length along Z) mapped into
+ * `facility_atlas`: stepped dressed-stone plinth, weathered dark-iron & corten retaining cheek wall,
+ * riveted steel & hazard-chevron top coping beam (`y = +0.34m`), and vertical I-beam buttress ribs
+ * so inclined ramps remain unmistakable even when a conveyor belt runs up the center!
  */
 function createRampCurbGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
 
-  // Main sloped safety cheek rail (y = -0.01 .. +0.19)
-  const cheekRail = createUvBoxGeometry(0.185, 0.2, 1.0, {
-    px: 'hazard_bumper',
-    nx: 'hazard_bumper',
+  // 1. Stepped dressed-stone & dark-iron basal plinth (y = -0.02 .. +0.10)
+  const stonePlinth = createUvBoxGeometry(0.27, 0.12, 1.0, {
+    px: 'plinth_pad',
+    nx: 'plinth_pad',
+    py: 'endfield_apron',
+    all: 'highvolt_carbon',
+  });
+  stonePlinth.translate(0, 0.04, 0);
+  parts.push(stonePlinth);
+
+  // 2. Heavy weathered dark-iron & corten sloped cheek wall (y = +0.10 .. +0.29)
+  const cheekRail = createUvBoxGeometry(0.225, 0.19, 1.0, {
+    px: 'foundry_corten',
+    nx: 'foundry_corten',
     py: 'slate_armor',
     pz: 'highvolt_carbon',
     nz: 'highvolt_carbon',
     ny: 'highvolt_carbon',
   });
-  cheekRail.translate(0, 0.09, 0);
+  cheekRail.translate(0, 0.195, 0);
   parts.push(cheekRail);
 
-  // Grounded dark basalt & slate-steel architectural top coping rail (y = +0.19 .. +0.242)
-  const topCoping = createUvBoxGeometry(0.198, 0.052, 1.0, {
-    px: 'slate_armor',
-    nx: 'slate_armor',
-    py: 'endfield_apron',
+  // 3. Riveted steel & hazard-chevron top coping rail (y = +0.29 .. +0.352)
+  const topCoping = createUvBoxGeometry(0.246, 0.062, 1.0, {
+    px: 'hazard_bumper',
+    nx: 'hazard_bumper',
+    py: 'steel_ribbing',
     pz: 'slate_armor',
     nz: 'slate_armor',
     ny: 'highvolt_carbon',
   });
-  topCoping.translate(0, 0.216, 0);
+  topCoping.translate(0, 0.321, 0);
   parts.push(topCoping);
 
-  // Lower sub-deck carbon-armor foundation skirt sealing underside into sloped ramp bank
-  const lowerSkirt = createUvBoxGeometry(0.204, 0.27, 1.0, 'highvolt_carbon');
-  lowerSkirt.translate(0, -0.145, 0);
+  // 4. Deep sub-deck carbon-stone foundation skirt sealing underside into sloped ramp bank
+  const lowerSkirt = createUvBoxGeometry(0.285, 0.36, 1.0, {
+    px: 'plinth_pad',
+    nx: 'plinth_pad',
+    all: 'highvolt_carbon',
+  });
+  lowerSkirt.translate(0, -0.19, 0);
   parts.push(lowerSkirt);
 
-  // Sheared top tie-cleats mapped to `'brass_instrument_trim'` via remapGeometryToAtlasCell
-  const shearMat = new THREE.Matrix4().makeShear(0, 0, 0, 0, 0.42, 0);
-  for (const zOff of [-0.34, 0.32]) {
-    const cleat = new THREE.BoxGeometry(0.126, 0.024, 0.15);
-    cleat.applyMatrix4(shearMat);
-    remapGeometryToAtlasCell(cleat, 'brass_instrument_trim', true);
-    cleat.translate(0, 0.252, zOff);
-    parts.push(cleat);
+  // 5. Two vertical exterior dark-iron / brass-capped I-beam buttress ribs per meter
+  for (const zOff of [-0.28, 0.28]) {
+    const rib = createUvBoxGeometry(0.305, 0.44, 0.13, {
+      py: 'brass_instrument_trim',
+      px: 'slate_armor',
+      nx: 'slate_armor',
+      all: 'highvolt_carbon',
+    });
+    rib.translate(0, 0.145, zOff);
+    parts.push(rib);
   }
 
   return mergeNonIndexedGeometries(parts);
@@ -1052,6 +1083,9 @@ export class WorldRenderer {
   private cornerHeights: Float32Array | null;
   private lastPowerChecksum: number;
   private lastPowerNodesChecksum: number;
+  private lastOccupancyChecksum: number;
+  private clearableResourceGroups: ClearableInstancedGroup[];
+  private readonly zeroScaleMatrix: THREE.Matrix4;
 
   private quartzSpireMat: THREE.MeshStandardMaterial | null;
   private vitaBulbMat: THREE.MeshStandardMaterial | null;
@@ -1066,7 +1100,7 @@ export class WorldRenderer {
   private atmoMoteMat: THREE.MeshBasicMaterial | null;
   private atmoMoteSeeds: AtmosphericMoteSeed[];
 
-  // Clean Power Coverage Overlay + Permanent Emitter Ground Rings
+  // Clean Power Coverage Overlay + Emitter Ground Rings (shown ONLY when power overlay or relay_pylon tool is active)
   private readonly powerInteriorMesh: THREE.InstancedMesh;
   private readonly powerInteriorMat: THREE.MeshBasicMaterial;
 
@@ -1127,6 +1161,26 @@ export class WorldRenderer {
   private readonly beltPreviewValidFrameMat: THREE.MeshStandardMaterial;
   private readonly beltPreviewInvalidFrameMat: THREE.MeshStandardMaterial;
 
+  // Live Hover 2.5D Factorio Isometric Machine Sprite Preview + True 3D Lattice/Logistics Previews
+  private readonly hoverSpriteRoot: THREE.Group;
+  private readonly hoverSpritePivot: THREE.Group;
+  private readonly hoverSpriteMesh: THREE.Mesh;
+  private readonly hoverSpriteMat: THREE.MeshBasicMaterial;
+  private readonly hoverSpriteGeoCache: Map<string, THREE.BufferGeometry>;
+  private readonly hoverPylonRoot: THREE.Group;
+  private readonly hoverPylonGeo: THREE.BufferGeometry;
+  private readonly hoverPylonFillMat: THREE.MeshBasicMaterial;
+  private readonly hoverPylonWireMat: THREE.MeshBasicMaterial;
+  private readonly hoverLogisticsRoot: THREE.Group;
+  private readonly hoverLogisticsFillMesh: THREE.Mesh;
+  private readonly hoverLogisticsWireMesh: THREE.Mesh;
+  private readonly hoverLogisticsFillMat: THREE.MeshBasicMaterial;
+  private readonly hoverLogisticsWireMat: THREE.MeshBasicMaterial;
+  private readonly hoverLogisticsGeoCache: Map<
+    'splitter' | 'merger' | 'stash_port' | 'belt_bridge',
+    THREE.BufferGeometry
+  >;
+
   // Reusable scratch math objects (zero per-frame GC churn)
   private readonly dummyObj: THREE.Object3D;
   private readonly scratchVecA: THREE.Vector3;
@@ -1140,6 +1194,7 @@ export class WorldRenderer {
   private readonly colorDemolishRim: THREE.Color;
   private readonly colorCyanArrow: THREE.Color;
   private readonly colorEmeraldArrow: THREE.Color;
+  private readonly colorAmberArrow: THREE.Color;
   private readonly colorWarnArrow: THREE.Color;
 
   constructor() {
@@ -1157,6 +1212,9 @@ export class WorldRenderer {
     this.cornerHeights = null;
     this.lastPowerChecksum = -1;
     this.lastPowerNodesChecksum = -1;
+    this.lastOccupancyChecksum = -1;
+    this.clearableResourceGroups = [];
+    this.zeroScaleMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 
     this.quartzSpireMat = null;
     this.vitaBulbMat = null;
@@ -1176,13 +1234,14 @@ export class WorldRenderer {
     this.scratchVecB = new THREE.Vector3();
     this.scratchDir = new THREE.Vector3();
     this.scratchColor = new THREE.Color();
-    this.colorValidFill = new THREE.Color(0x10b981);
+    this.colorValidFill = new THREE.Color(0x38bdf8);
     this.colorValidRim = new THREE.Color(0x38bdf8);
     this.colorInvalidFill = new THREE.Color(0xf43f5e);
     this.colorInvalidRim = new THREE.Color(0xf59e0b);
     this.colorDemolishRim = new THREE.Color(0xfb7185);
     this.colorCyanArrow = new THREE.Color(0x38bdf8);
     this.colorEmeraldArrow = new THREE.Color(0x34d399);
+    this.colorAmberArrow = new THREE.Color(0xfbbf24);
     this.colorWarnArrow = new THREE.Color(0xfb7185);
 
     const white = new THREE.Color(0xffffff);
@@ -1229,7 +1288,7 @@ export class WorldRenderer {
     this.powerBorderMesh.visible = false;
     this.dynamicGroup.add(this.powerBorderMesh);
 
-    // 1C. Permanent Subtle Ground Ring Decals (>= baseY + 0.042 + polygonOffset for zero Z-fighting)
+    // 1C. Emitter Ground Ring Decals (>= baseY + 0.042 + polygonOffset, hidden unless power overlay active)
     const nodeCollarGeo = createPowerNodeCollarGeometry();
     this.powerNodeCollarMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
@@ -1249,6 +1308,7 @@ export class WorldRenderer {
     this.powerNodeCollarMesh.count = 0;
     this.powerNodeCollarMesh.frustumCulled = false;
     this.powerNodeCollarMesh.renderOrder = 2;
+    this.powerNodeCollarMesh.visible = false;
     this.dynamicGroup.add(this.powerNodeCollarMesh);
 
     const maxAuraVerts = MAX_POWER_NODES * NODE_AURA_DASHES * 2;
@@ -1265,6 +1325,7 @@ export class WorldRenderer {
     this.powerNodeAuraLines = new THREE.LineSegments(auraGeo, this.powerNodeAuraMat);
     this.powerNodeAuraLines.frustumCulled = false;
     this.powerNodeAuraLines.renderOrder = 2;
+    this.powerNodeAuraLines.visible = false;
     this.dynamicGroup.add(this.powerNodeAuraLines);
 
     // 2. Local Footprint-Centered Distance-Fading Tactical Cursor Build Grid
@@ -1287,7 +1348,7 @@ export class WorldRenderer {
     this.cursorGridLines = new THREE.LineSegments(cursorGridGeo, this.cursorGridMat);
     this.cursorGridLines.frustumCulled = false;
     this.cursorGridLines.visible = false;
-    this.cursorGridLines.renderOrder = 3;
+    this.cursorGridLines.renderOrder = 2;
     this.dynamicGroup.add(this.cursorGridLines);
 
     // 3. Footprint Preview Translucent Volume Boxes
@@ -1296,7 +1357,7 @@ export class WorldRenderer {
     this.previewBoxMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.038,
       depthWrite: false,
     });
     this.previewBoxMesh = new THREE.InstancedMesh(
@@ -1307,7 +1368,7 @@ export class WorldRenderer {
     this.previewBoxMesh.setColorAt(0, white);
     this.previewBoxMesh.count = 0;
     this.previewBoxMesh.frustumCulled = false;
-    this.previewBoxMesh.renderOrder = 4;
+    this.previewBoxMesh.renderOrder = 3;
     this.dynamicGroup.add(this.previewBoxMesh);
 
     // 4. Constant-Thickness Lit 3D Ground Rim Frame Bars (1.0m unit length along X, 0.058m constant bar width)
@@ -1331,7 +1392,7 @@ export class WorldRenderer {
     this.previewFrameBarMesh.setColorAt(0, white);
     this.previewFrameBarMesh.count = 0;
     this.previewFrameBarMesh.frustumCulled = false;
-    this.previewFrameBarMesh.renderOrder = 5;
+    this.previewFrameBarMesh.renderOrder = 4;
     this.dynamicGroup.add(this.previewFrameBarMesh);
 
     // 5. Prominent Lit/Shaded 3D Directional Arrows / Belt Chevrons
@@ -1515,12 +1576,89 @@ export class WorldRenderer {
       opacity: 0.84,
       depthWrite: false,
     });
+
+    // 11. Live Hover 2.5D Factorio Isometric Machine Sprite Preview + True 3D Lattice/Logistics Previews
+    this.hoverSpriteGeoCache = new Map();
+    this.hoverSpriteMat = new THREE.MeshBasicMaterial({
+      color: 0xbff4ff,
+      map: tex.factorioSpritesAtlas,
+      transparent: false,
+      opacity: 1.0,
+      alphaTest: 0.44,
+      depthWrite: true,
+      depthTest: true,
+      side: THREE.DoubleSide,
+    });
+    this.hoverSpriteMesh = new THREE.Mesh(new THREE.BufferGeometry(), this.hoverSpriteMat);
+    this.hoverSpriteMesh.renderOrder = 0;
+    this.hoverSpritePivot = new THREE.Group();
+    this.hoverSpritePivot.add(this.hoverSpriteMesh);
+    this.hoverSpriteRoot = new THREE.Group();
+    this.hoverSpriteRoot.name = 'FactorioHoverSpritePreview';
+    this.hoverSpriteRoot.visible = false;
+    this.hoverSpriteRoot.add(this.hoverSpritePivot);
+    this.dynamicGroup.add(this.hoverSpriteRoot);
+
+    this.hoverPylonGeo = createRelayPylon3DGeometry();
+    this.hoverPylonFillMat = new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+    });
+    this.hoverPylonWireMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.34,
+      wireframe: true,
+      depthWrite: false,
+    });
+    this.hoverPylonRoot = new THREE.Group();
+    this.hoverPylonRoot.name = 'FactorioHoverPylon3DPreview';
+    this.hoverPylonRoot.visible = false;
+    const hoverPylonFill = new THREE.Mesh(this.hoverPylonGeo, this.hoverPylonFillMat);
+    hoverPylonFill.renderOrder = 7;
+    const hoverPylonWire = new THREE.Mesh(this.hoverPylonGeo, this.hoverPylonWireMat);
+    hoverPylonWire.renderOrder = 8;
+    this.hoverPylonRoot.add(hoverPylonFill, hoverPylonWire);
+    this.dynamicGroup.add(this.hoverPylonRoot);
+
+    this.hoverLogisticsGeoCache = new Map();
+    this.hoverLogisticsFillMat = new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    this.hoverLogisticsWireMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.38,
+      wireframe: true,
+      depthWrite: false,
+    });
+    this.hoverLogisticsFillMesh = new THREE.Mesh(
+      new THREE.BufferGeometry(),
+      this.hoverLogisticsFillMat
+    );
+    this.hoverLogisticsFillMesh.renderOrder = 7;
+    this.hoverLogisticsWireMesh = new THREE.Mesh(
+      new THREE.BufferGeometry(),
+      this.hoverLogisticsWireMat
+    );
+    this.hoverLogisticsWireMesh.renderOrder = 8;
+    this.hoverLogisticsRoot = new THREE.Group();
+    this.hoverLogisticsRoot.name = 'FactorioHoverLogistics3DPreview';
+    this.hoverLogisticsRoot.visible = false;
+    this.hoverLogisticsRoot.add(this.hoverLogisticsFillMesh, this.hoverLogisticsWireMesh);
+    this.dynamicGroup.add(this.hoverLogisticsRoot);
   }
 
   buildStaticTerrain(state: WorldState): void {
     this.clearStaticGroup();
     this.lastPowerChecksum = -1;
     this.lastPowerNodesChecksum = -1;
+    this.lastOccupancyChecksum = -1;
 
     const tex = getWorldTextures();
 
@@ -1666,18 +1804,14 @@ export class WorldRenderer {
       }
     }
 
-    const ferriumPatches = this.extractResourcePatches(state, 'ferrium', ferriumTiles);
-    const quartzPatches = this.extractResourcePatches(state, 'quartz', quartzTiles);
-    const vitaPatches = this.extractResourcePatches(state, 'vita_patch', vitaTiles);
-
     // Resolve Landmark centers & Ramp mouth anchors dynamically from WorldState
     let hasAnchorCore = false;
-    let anchorCx = 48.0;
-    let anchorCz = 68.0;
-    let outpostCx = 25.5;
-    let outpostCz = 25.5;
-    let spireCx = 76.0;
-    let spireCz = 18.0;
+    let anchorCx = STARTER_SPAWN_X;
+    let anchorCz = STARTER_SPAWN_Z;
+    let outpostCx = OUTPOST_TILE_X + 1.5;
+    let outpostCz = OUTPOST_TILE_Z + 1.5;
+    let spireCx = SPIRE_TILE_X + 2.0;
+    let spireCz = SPIRE_TILE_Z + 2.0;
     for (const b of Object.values(state.buildings)) {
       if (b.type === 'anchor_core') {
         hasAnchorCore = true;
@@ -1723,7 +1857,7 @@ export class WorldRenderer {
 
     // Build ONLY 2 narrow (halfWidth = 1.85m) arterial stone trails leading North from
     // Anchor Core North gate toward Ramp A and Ramp B ONLY if an `anchor_core` exists in `state.buildings`,
-    // keeping Safe Basin pure natural velvety smooth_silt before PAC deployment!
+    // keeping Lowlands pure natural Factorio industrial earth before Hub deployment!
     interface BezierCorridor {
       ax: number;
       az: number;
@@ -1740,10 +1874,10 @@ export class WorldRenderer {
         .filter((m) => m.elev === 0 && m.wz < northGateZ)
         .sort((a, b) => a.wx - b.wx);
 
-      const rampATargetX = northBasinRamps.length >= 1 ? northBasinRamps[0].wx - 0.5 : 33.5;
-      const rampATargetZ = northBasinRamps.length >= 1 ? northBasinRamps[0].wz - 1.0 : 45.5;
-      const rampBTargetX = northBasinRamps.length >= 2 ? northBasinRamps[1].wx - 0.5 : 50.5;
-      const rampBTargetZ = northBasinRamps.length >= 2 ? northBasinRamps[1].wz - 1.0 : 45.5;
+      const rampATargetX = northBasinRamps.length >= 1 ? northBasinRamps[0].wx - 0.5 : 45.5;
+      const rampATargetZ = northBasinRamps.length >= 1 ? northBasinRamps[0].wz - 1.0 : 77.5;
+      const rampBTargetX = northBasinRamps.length >= 2 ? northBasinRamps[1].wx - 0.5 : 85.5;
+      const rampBTargetZ = northBasinRamps.length >= 2 ? northBasinRamps[1].wz - 1.0 : 76.5;
 
       // Trail 1: North gate -> Ramp A (curves gently NE around the (37, 56) Vita grove)
       const startAX = anchorCx - 0.9;
@@ -2051,31 +2185,31 @@ export class WorldRenderer {
       const wave = 0.03 * Math.sin((lx + rx) * 0.18 + (lz + rz) * 0.14);
 
       if (elev >= 2) {
-        // Canyon -> Anomaly Ridge cliffs: pale frosted alpine lip + warm iron-sienna mid-strata + dark cliffToeAO
-        cliffRimCol.setRGB(1.02 + wave, 1.08 + wave, 1.16);
-        cliffUpperMidCol.setRGB(1.06 + wave, 0.83 + wave, 0.69);
-        cliffMidCol.setRGB(0.76 + wave, 0.68 + wave, 0.69);
-        cliffFootCol.setRGB(0.42, 0.41, 0.49);
+        // Canyon -> High Crater Rim cliffs: sunlit ochre-slate lip + iron-sienna mid-strata + deep basalt cliffToeAO
+        cliffRimCol.setRGB(1.06 + wave, 1.0 + wave, 0.92);
+        cliffUpperMidCol.setRGB(0.98 + wave, 0.78 + wave, 0.64);
+        cliffMidCol.setRGB(0.68 + wave, 0.58 + wave, 0.54);
+        cliffFootCol.setRGB(0.32, 0.3, 0.34);
       } else if (elev === 1) {
         if (!isOuterSkirt) {
-          // Basin -> Canyon interior cliffs: crisp highlighted lip + cool basaltic slate strata + dark cliffToeAO
-          cliffRimCol.setRGB(1.04 + wave, 1.05 + wave, 1.1);
-          cliffUpperMidCol.setRGB(0.78 + wave, 0.85 + wave, 0.96);
-          cliffMidCol.setRGB(0.63 + wave, 0.7 + wave, 0.82);
-          cliffFootCol.setRGB(0.4, 0.45, 0.54);
+          // Lowlands -> Canyon Badlands interior cliffs: crisp sunlit rim + weathered ironstone/basalt strata + deep cliffToeAO
+          cliffRimCol.setRGB(1.08 + wave, 0.99 + wave, 0.88);
+          cliffUpperMidCol.setRGB(0.86 + wave, 0.76 + wave, 0.68);
+          cliffMidCol.setRGB(0.64 + wave, 0.58 + wave, 0.55);
+          cliffFootCol.setRGB(0.31, 0.29, 0.32);
         } else {
           // Outer Canyon diorama scarp
-          cliffRimCol.setRGB(1.05 + wave, 0.98 + wave, 0.9);
-          cliffUpperMidCol.setRGB(0.84 + wave, 0.83 + wave, 0.88);
-          cliffMidCol.setRGB(0.64 + wave, 0.69 + wave, 0.78);
-          cliffFootCol.setRGB(0.38, 0.42, 0.5);
+          cliffRimCol.setRGB(1.04 + wave, 0.95 + wave, 0.85);
+          cliffUpperMidCol.setRGB(0.8 + wave, 0.72 + wave, 0.66);
+          cliffMidCol.setRGB(0.58 + wave, 0.54 + wave, 0.54);
+          cliffFootCol.setRGB(0.28, 0.28, 0.32);
         }
       } else {
-        // Safe Basin outer diorama skirt: cool basaltic slate + deep grounded skirt AO
-        cliffRimCol.setRGB(0.94 + wave, 0.98 + wave, 1.05);
-        cliffUpperMidCol.setRGB(0.76 + wave, 0.81 + wave, 0.9);
-        cliffMidCol.setRGB(0.6 + wave, 0.65 + wave, 0.75);
-        cliffFootCol.setRGB(0.38, 0.42, 0.5);
+        // Industrial Lowlands outer diorama skirt: weathered dark ironstone + deep grounded skirt AO
+        cliffRimCol.setRGB(0.98 + wave, 0.92 + wave, 0.84);
+        cliffUpperMidCol.setRGB(0.74 + wave, 0.69 + wave, 0.65);
+        cliffMidCol.setRGB(0.54 + wave, 0.51 + wave, 0.5);
+        cliffFootCol.setRGB(0.28, 0.27, 0.3);
       }
 
       const uL = (lx + lz) * 0.22;
@@ -2224,9 +2358,30 @@ export class WorldRenderer {
           }
         }
 
+        // Local 7x7 tile window scan for exact contour distance to nearest resource tile (zero circles!)
+        let minResDist = 99;
+        const baseTx = Math.floor(gx);
+        const baseTz = Math.floor(gz);
+        for (let dz = -3; dz <= 3; dz++) {
+          const tz = baseTz + dz;
+          if (tz < 0 || tz >= MAP_SIZE) continue;
+          for (let dx = -3; dx <= 3; dx++) {
+            const tx = baseTx + dx;
+            if (tx < 0 || tx >= MAP_SIZE) continue;
+            const rIdx = tileIdx(tx, tz);
+            if (state.elevations[rIdx] !== elev || state.resources[rIdx] === 'none') continue;
+            const d = Math.hypot(tx + 0.5 - gx, tz + 0.5 - gz);
+            if (d < minResDist) minResDist = d;
+          }
+        }
+        const resWarp =
+          0.31 * Math.sin(gx * 0.7 + gz * 0.5) +
+          0.14 * Math.cos(gx * 0.43 - gz * 0.81);
+        const warpedResDist = minResDist + resWarp;
+
         if (elev === 0) {
           // Zone 1 Safe Basin:
-          // 1) Active mossy basalt cobble (`geoFeatureW`) restricted to cliff toes (~4.5m), tight crater rims, & Vita outskirts
+          // 1) Active mossy basalt cobble (`geoFeatureW`) hugging cliff toes (~4.5m) & exact curved vein contours (`<= 1.65m`)
           let cobbleAffinity = 0;
           if (minToeDist < 5.05) {
             cobbleAffinity = Math.max(
@@ -2234,31 +2389,13 @@ export class WorldRenderer {
               THREE.MathUtils.clamp(1.0 - (minToeDist - 0.5) / 4.55, 0, 1)
             );
           }
-          for (let i = 0; i < ferriumPatches.length; i++) {
-            const p = ferriumPatches[i];
-            if (p.elev !== 0) continue;
-            const d = Math.hypot(gx - p.cx, gz - p.cz);
-            if (d < p.radius + 1.35) {
-              const rimW = THREE.MathUtils.clamp(
-                1.0 - Math.max(0, d - (p.radius - 0.35)) / 1.7,
-                0,
-                1
-              );
-              cobbleAffinity = Math.max(cobbleAffinity, rimW * 0.92);
-            }
-          }
-          for (let i = 0; i < vitaPatches.length; i++) {
-            const p = vitaPatches[i];
-            if (p.elev !== 0) continue;
-            const d = Math.hypot(gx - p.cx, gz - p.cz);
-            if (d < p.radius + 2.6) {
-              const outW = THREE.MathUtils.clamp(
-                1.0 - Math.max(0, d - (p.radius - 0.5)) / 3.1,
-                0,
-                1
-              );
-              cobbleAffinity = Math.max(cobbleAffinity, outW * 0.94);
-            }
+          if (warpedResDist <= 1.65) {
+            const contourW = THREE.MathUtils.clamp(
+              1.0 - Math.max(0, warpedResDist - 0.52) / 1.13,
+              0,
+              1
+            );
+            cobbleAffinity = Math.max(cobbleAffinity, contourW * 0.92);
           }
           geoFeatureW = cobbleAffinity;
 
@@ -2290,7 +2427,7 @@ export class WorldRenderer {
         } else if (elev === 1) {
           // Zone 2 Canyon Frontier:
           // Anchor sculpted terracotta-sienna `terrain_canyon` bedrock shelves around Outpost Alpha,
-          // cliff rims/toes, ramp mouths, and Canyon craters so wind-blown sand sweeps across open flats!
+          // cliff rims/toes, ramp mouths, and exact Canyon vein contours (`<= 1.65m`)!
           let rockShelf = 0;
           const dOutpost = Math.hypot(gx - outpostCx, gz - outpostCz);
           if (dOutpost < 9.2) {
@@ -2319,17 +2456,13 @@ export class WorldRenderer {
               rockShelf = Math.max(rockShelf, THREE.MathUtils.clamp(1.0 - (dRm - 1.4) / 4.2, 0, 1) * 0.9);
             }
           }
-          const canyonPatches = [...ferriumPatches, ...quartzPatches, ...vitaPatches];
-          for (let i = 0; i < canyonPatches.length; i++) {
-            const p = canyonPatches[i];
-            if (p.elev !== 1) continue;
-            const dP = Math.hypot(gx - p.cx, gz - p.cz);
-            if (dP < p.radius + 2.8) {
-              rockShelf = Math.max(
-                rockShelf,
-                THREE.MathUtils.clamp(1.0 - Math.max(0, dP - p.radius * 0.7) / 3.2, 0, 1)
-              );
-            }
+          if (warpedResDist <= 1.65) {
+            const contourW = THREE.MathUtils.clamp(
+              1.0 - Math.max(0, warpedResDist - 0.52) / 1.13,
+              0,
+              1
+            );
+            rockShelf = Math.max(rockShelf, contourW * 0.92);
           }
           geoFeatureW = rockShelf;
         } else {
@@ -2524,7 +2657,7 @@ export class WorldRenderer {
     const spireHubXStr = spireCx.toFixed(2);
     const spireHubZStr = spireCz.toFixed(2);
 
-    terrainTopMat.customProgramCacheKey = () => 'sector-terrain-opinionated-triple-atlas-v5';
+    terrainTopMat.customProgramCacheKey = () => 'sector-terrain-opinionated-triple-atlas-v6';
     terrainTopMat.onBeforeCompile = (shader) => {
       shader.uniforms.uBiomeAtlas = { value: tex.biomeAtlasAlbedo };
       shader.uniforms.uCalmBiomeAtlas = { value: tex.calmBiomeAtlasAlbedo };
@@ -2710,7 +2843,7 @@ float arterySeedW = clamp( vSubBiomeData.y, 0.0, 1.0 );
 float basinW = max( 0.0, 1.0 - canyonW - ridgeW );
 float biomeSum = max( 0.0001, basinW + canyonW + ridgeW );
 
-// Zone 1 — Safe Basin: ~80%+ calm velvety smooth_silt negative space + tight ~1.8m Anchor halo & 2 narrow northern trails + cliff-toe/crater cobble
+// Zone 1 — Industrial Lowlands: ~80% calm weathered Factorio industrial earth + gravel cobble toes & tight Hub flagstones
 float arteryNoise = fbm2( vWorldXZ * 0.14 + vec2( 21.4, 8.9 ) );
 float ashFlagstoneW = smoothstep( 0.34, 0.68, arterySeedW + ( arteryNoise - 0.48 ) * 0.36 ) * smoothstep( 0.04, 0.16, arterySeedW );
 
@@ -2718,26 +2851,29 @@ float cobbleNoise = fbm2( vWorldXZ * 0.19 + vec2( 5.2, 13.7 ) );
 float basinCobbleW = smoothstep( 0.25, 0.59, geoFeatureW + ( cobbleNoise - 0.48 ) * 0.42 ) * smoothstep( 0.02, 0.13, geoFeatureW );
 
 vec3 basinCol = vec3( 0.0 );
-float basinRough = 0.91;
+float basinRough = 0.92;
 float basinMetal = 0.04;
 if ( basinW > 0.001 ) {
   vec3 siltCol = sampleToroidalDual( uCalmBiomeAtlas, vec2( ${tlX}, ${tlY} ), vWorldXZ, 0.155, dualBlend, dWorldX, dWorldY ).rgb;
-  basinCol = siltCol;
+  // Warm gritty Factorio olive-taupe / weathered industrial dirt grading so dark iron belts & SE shadows pop!
+  basinCol = siltCol * vec3( 1.09, 0.98, 0.84 ) + vec3( 0.016, 0.011, 0.004 );
   if ( ashFlagstoneW > 0.002 ) {
     vec3 ashCol = sampleToroidalDual( uCalmBiomeAtlas, vec2( ${trX}, ${trY} ), vWorldXZ, 0.185, dualBlend, dWorldX, dWorldY ).rgb;
+    ashCol *= vec3( 1.04, 0.98, 0.90 );
     basinCol = mix( basinCol, ashCol, ashFlagstoneW );
     basinRough = mix( basinRough, 0.80, ashFlagstoneW );
-    basinMetal = mix( basinMetal, 0.09, ashFlagstoneW );
+    basinMetal = mix( basinMetal, 0.10, ashFlagstoneW );
   }
   if ( basinCobbleW > 0.002 ) {
     vec3 cobbleCol = sampleToroidalDual( uBiomeAtlas, vec2( ${tlX}, ${tlY} ), vWorldXZ, 0.19, dualBlend, dWorldX, dWorldY ).rgb;
+    cobbleCol *= vec3( 1.05, 0.97, 0.87 );
     basinCol = mix( basinCol, cobbleCol, basinCobbleW );
-    basinRough = mix( basinRough, 0.76, basinCobbleW );
+    basinRough = mix( basinRough, 0.78, basinCobbleW );
     basinMetal = mix( basinMetal, 0.08, basinCobbleW );
   }
 }
 
-// Zone 2 — Canyon Frontier: ~52% SW-to-NE diagonal sand_drift dunes + ~48% sculpted terracotta bedrock shelves + warm rust-ochre lip
+// Zone 2 — Canyon Badlands: ~52% SW-to-NE diagonal sand_drift dunes + ~48% sculpted rusty-terracotta bedrock shelves
 float windAlong = vWorldXZ.x * 0.788 - vWorldXZ.y * 0.616;
 float windAcross = vWorldXZ.x * 0.616 + vWorldXZ.y * 0.788;
 float duneWarp = ( fbm2( vec2( windAlong * 0.055, windAcross * 0.085 ) + vec2( 4.7, 12.3 ) ) - 0.5 ) * 7.5;
@@ -2748,40 +2884,43 @@ float sandField = rawSandField - geoFeatureW * 0.58 + 0.225;
 float canyonSandW = smoothstep( 0.42, 0.58, sandField );
 
 vec3 canyonCol = vec3( 0.0 );
-float canyonRough = 0.84;
+float canyonRough = 0.85;
 float canyonMetal = 0.06;
 if ( canyonW > 0.001 ) {
   vec3 rockCol = sampleToroidalDual( uBiomeAtlas, vec2( ${trX}, ${trY} ), vWorldXZ, 0.18, dualBlend, dWorldX, dWorldY ).rgb;
   vec3 sandCol = sampleToroidalDual( uCalmBiomeAtlas, vec2( ${blX}, ${blY} ), vWorldXZ, 0.17, dualBlend, dWorldX, dWorldY ).rgb;
+  rockCol *= vec3( 0.74, 0.69, 0.64 );
+  sandCol *= vec3( 0.74, 0.68, 0.59 );
+  sandCol = mix( sandCol, rockCol * 1.04, 0.22 );
   float sandLip = 4.0 * canyonSandW * ( 1.0 - canyonSandW );
   float rockShadow = smoothstep( 0.04, 0.30, canyonSandW ) * ( 1.0 - smoothstep( 0.30, 0.56, canyonSandW ) );
   canyonCol = mix( rockCol, sandCol, canyonSandW );
-  canyonCol *= ( 1.0 - rockShadow * 0.09 );
-  canyonCol = mix( canyonCol, canyonCol * vec3( 1.22, 0.86, 0.56 ) + vec3( 0.042, 0.016, 0.003 ), sandLip * 0.68 );
-  canyonRough = mix( 0.78, 0.90, canyonSandW );
-  canyonMetal = mix( 0.08, 0.03, canyonSandW );
+  canyonCol *= ( 1.0 - rockShadow * 0.14 );
+  canyonCol = mix( canyonCol, canyonCol * vec3( 1.04, 0.94, 0.82 ), sandLip * 0.55 );
+  canyonRough = mix( 0.82, 0.93, canyonSandW );
+  canyonMetal = mix( 0.07, 0.03, canyonSandW );
 }
 
-// Zone 3 — Anomaly Ridge: ~78% serene ridge_frost dark alpine slate + ~22% crisp sky-cyan tectonic Aether ley-lines converging on Orbital Spire
+// Zone 3 — High Crater Rim (160x160): dark volcanic basalt slate + crystalline blue Quartz ley-lines converging on Rocket Silo
 vec2 faultWarp = vec2(
   fbm2( vWorldXZ * 0.13 + vec2( 3.1, 17.9 ) ) - 0.5,
   fbm2( vWorldXZ * 0.13 + vec2( 29.4, 8.3 ) ) - 0.5
 ) * 2.8;
 vec2 wp = vWorldXZ + faultWarp;
 vec2 spireHub = vec2( ${spireHubXStr}, ${spireHubZStr} );
-vec2 qWest = vec2( 65.5, 24.5 );
-vec2 qEast = vec2( 85.5, 25.5 );
+vec2 qWest = vec2( 110.5, 48.0 );
+vec2 qEast = vec2( 145.0, 40.0 );
 
-// 4 converging tectonic fault arteries into Orbital Spire (76.0, 18.0)
+// 4 converging tectonic fault arteries into Rocket Stabilizer Silo on 160x160 High Crater Rim
 float dFault = sdSegment2( wp, qWest, spireHub );
-dFault = min( dFault, sdSegment2( wp, vec2( 58.5, 24.2 ), qWest ) * 1.06 );
+dFault = min( dFault, sdSegment2( wp, vec2( 101.5, 54.0 ), qWest ) * 1.06 );
 dFault = min( dFault, sdSegment2( wp, qEast, spireHub ) );
-dFault = min( dFault, sdSegment2( wp, vec2( 92.5, 28.5 ), qEast ) * 1.08 );
-dFault = min( dFault, sdSegment2( wp, vec2( 65.5, 6.5 ), spireHub ) * 1.02 );
-dFault = min( dFault, sdSegment2( wp, vec2( 88.5, 5.5 ), spireHub ) * 1.02 );
+dFault = min( dFault, sdSegment2( wp, vec2( 153.5, 46.5 ), qEast ) * 1.08 );
+dFault = min( dFault, sdSegment2( wp, vec2( 116.0, 14.0 ), spireHub ) * 1.02 );
+dFault = min( dFault, sdSegment2( wp, vec2( 146.5, 11.5 ), spireHub ) * 1.02 );
 
 float dSpire = length( wp - spireHub );
-float spireHalo = 1.0 - smoothstep( 4.8, 8.4, dSpire );
+float spireHalo = 1.0 - smoothstep( 4.8, 8.8, dSpire );
 float splayNoise = fbm2( vWorldXZ * 0.25 + vec2( 41.2, 15.6 ) );
 float faultHalfWidth = 2.40 + splayNoise * 1.00;
 float edgeFeather = ( fbm2( vWorldXZ * 0.44 + vec2( 13.7, 31.4 ) ) - 0.5 ) * 0.62;
@@ -2800,18 +2939,19 @@ if ( ridgeW > 0.001 || quartzW > 0.002 ) {
   float veinLuma = dot( ridgeActiveSample, vec3( 0.20, 0.46, 0.34 ) );
   float cyanDelta = clamp( ( ridgeActiveSample.b + ridgeActiveSample.g * 0.55 ) - ridgeActiveSample.r * 1.18, 0.0, 1.0 );
   ridgeCrystalVein = clamp( smoothstep( 0.16, 0.44, veinLuma ) * 0.65 + smoothstep( 0.08, 0.32, cyanDelta ) * 0.55, 0.0, 1.0 );
-  vec3 slateMatrix = ridgeActiveSample * vec3( 0.68, 0.88, 1.08 );
-  vec3 crystalCyan = clamp( ridgeActiveSample * vec3( 0.58, 1.16, 1.52 ) + vec3( 0.012, 0.085, 0.165 ), vec3( 0.0 ), vec3( 0.82 ) );
+  vec3 slateMatrix = ridgeActiveSample * vec3( 0.64, 0.80, 0.98 );
+  vec3 crystalCyan = clamp( ridgeActiveSample * vec3( 0.52, 1.18, 1.62 ) + vec3( 0.01, 0.09, 0.18 ), vec3( 0.0 ), vec3( 0.84 ) );
   ridgeCrystallineCol = mix( slateMatrix, crystalCyan, ridgeCrystalVein );
 }
 
 vec3 ridgeCol = vec3( 0.0 );
-float ridgeRough = 0.85;
+float ridgeRough = 0.86;
 float ridgeMetal = 0.10;
 if ( ridgeW > 0.001 ) {
   vec3 frostSlateCol = sampleToroidalDual( uCalmBiomeAtlas, vec2( ${brX}, ${brY} ), vWorldXZ, 0.165, dualBlend, dWorldX, dWorldY ).rgb;
+  frostSlateCol *= vec3( 0.92, 0.90, 0.88 );
   float coreBoost = max( arteryCore, spireHalo * 0.75 ) * ridgeLeyW;
-  vec3 conduitCol = mix( ridgeCrystallineCol, clamp( ridgeCrystallineCol * vec3( 0.85, 1.12, 1.24 ) + vec3( 0.008, 0.048, 0.095 ), vec3( 0.0 ), vec3( 0.84 ) ), coreBoost * 0.65 );
+  vec3 conduitCol = mix( ridgeCrystallineCol, clamp( ridgeCrystallineCol * vec3( 0.85, 1.12, 1.26 ) + vec3( 0.008, 0.048, 0.098 ), vec3( 0.0 ), vec3( 0.86 ) ), coreBoost * 0.65 );
   ridgeCol = mix( frostSlateCol, conduitCol, ridgeLeyW );
   ridgeRough = mix( 0.88, 0.58, ridgeLeyW );
   ridgeMetal = mix( 0.08, 0.16, ridgeLeyW );
@@ -2822,43 +2962,45 @@ float terrainRoughness = ( basinRough * basinW + canyonRough * canyonW + ridgeRo
 float terrainMetalness = ( basinMetal * basinW + canyonMetal * canyonW + ridgeMetal * ridgeW ) / biomeSum;
 vec3 terrainEmissive = vec3( 0.0 );
 
-// Expose fractured cyan Aether veins inside Quartz craters on any elevation
+// Expose fractured crystalline blue Quartz veins inside Quartz seams on any elevation
 if ( quartzW > 0.002 ) {
-  float qBlend = quartzW * ( 1.0 - ridgeW ) * 0.90;
+  float qBlend = quartzW * ( 1.0 - ridgeW ) * 0.92;
   splatAlbedo = mix( splatAlbedo, ridgeCrystallineCol, qBlend );
-  terrainRoughness = mix( terrainRoughness, 0.60, qBlend );
-  terrainMetalness = mix( terrainMetalness, 0.16, qBlend );
+  terrainRoughness = mix( terrainRoughness, 0.56, qBlend );
+  terrainMetalness = mix( terrainMetalness, 0.18, qBlend );
 }
 
-// Crystalline Aether vein emissive & low-roughness sheen ONLY inside active ley-line / quartz fissures!
+// Crystalline Quartz vein emissive & low-roughness sheen ONLY inside active ley-line / quartz fissures!
 float leyPresence = max( ridgeW * ridgeLeyW, quartzW * 0.95 );
 if ( leyPresence > 0.01 ) {
-  float coreGlow = ridgeW * arteryCore * 0.52;
+  float coreGlow = ridgeW * arteryCore * 0.45;
   float activeFissure = clamp( leyPresence * max( ridgeCrystalVein, coreGlow ), 0.0, 1.0 );
   terrainRoughness = mix( terrainRoughness, 0.38, activeFissure );
   terrainMetalness = mix( terrainMetalness, 0.22, activeFissure );
-  terrainEmissive += vec3( 0.035, 0.26, 0.42 ) * activeFissure;
+  terrainEmissive += vec3( 0.025, 0.21, 0.36 ) * activeFissure;
 }
 
-// Subtle +-5.5% hand-painted warm/cool atmospheric ground undulation across open natural terrain
+// Subtle +-5.5% warm/cool atmospheric ground undulation across open natural terrain
 float macroAtmo = fbm2( vWorldXZ * 0.032 + vec2( 9.4, 27.1 ) );
-vec3 warmCoolWash = mix( vec3( 0.945, 0.98, 1.05 ), vec3( 1.058, 1.01, 0.945 ), macroAtmo );
+vec3 warmCoolWash = mix( vec3( 0.95, 0.97, 1.01 ), vec3( 1.06, 1.01, 0.93 ), macroAtmo );
 splatAlbedo *= mix( warmCoolWash, vec3( 1.0 ), max( padW, rampW * 0.75 ) );
 
-// Resource & Corruption Overlays (dual-scale stochastic blending)
+// Resource & Corruption Overlays (authentic Factorio rusty-copper Ferrium, lush Alien Biomass & Hive Magma)
 if ( ferriumW > 0.002 ) {
   vec3 ferriumCol = sampleToroidalDual( uOverlayAtlas, vec2( ${blX}, ${blY} ), vWorldXZ, 0.25, dualBlend, dWorldX, dWorldY ).rgb;
+  ferriumCol = ferriumCol * vec3( 1.18, 0.86, 0.62 ) + vec3( 0.032, 0.01, 0.0 );
   splatAlbedo = mix( splatAlbedo, ferriumCol, ferriumW );
-  terrainRoughness = mix( terrainRoughness, 0.56, ferriumW );
-  terrainMetalness = mix( terrainMetalness, 0.42, ferriumW );
+  terrainRoughness = mix( terrainRoughness, 0.54, ferriumW );
+  terrainMetalness = mix( terrainMetalness, 0.46, ferriumW );
 }
 if ( bioW > 0.002 ) {
   vec3 bioCol = sampleToroidalDual( uOverlayAtlas, vec2( ${trX}, ${trY} ), vWorldXZ, 0.28, dualBlend, dWorldX, dWorldY ).rgb;
+  bioCol *= vec3( 0.88, 1.12, 0.92 );
   splatAlbedo = mix( splatAlbedo, bioCol, bioW );
-  terrainRoughness = mix( terrainRoughness, 0.72, bioW );
+  terrainRoughness = mix( terrainRoughness, 0.70, bioW );
   terrainMetalness = mix( terrainMetalness, 0.04, bioW );
   float bioGlow = clamp( bioCol.g - max( bioCol.r, bioCol.b ) * 0.85, 0.0, 1.0 );
-  terrainEmissive += vec3( 0.02, 0.14, 0.09 ) * bioW * smoothstep( 0.08, 0.32, bioGlow );
+  terrainEmissive += vec3( 0.018, 0.12, 0.07 ) * bioW * smoothstep( 0.08, 0.32, bioGlow );
 }
 if ( corruptW > 0.002 ) {
   vec3 corruptCol = sampleToroidalDual( uOverlayAtlas, vec2( ${brX}, ${brY} ), vWorldXZ, 0.26, dualBlend, dWorldX, dWorldY ).rgb;
@@ -2866,17 +3008,18 @@ if ( corruptW > 0.002 ) {
   terrainRoughness = mix( terrainRoughness, 0.58, corruptW );
   terrainMetalness = mix( terrainMetalness, 0.18, corruptW );
   float magmaVein = clamp( corruptCol.r - max( corruptCol.g, corruptCol.b ) * 1.15, 0.0, 1.0 );
-  terrainEmissive += vec3( 0.26, 0.028, 0.045 ) * corruptW * smoothstep( 0.08, 0.34, magmaVein );
+  terrainEmissive += vec3( 0.24, 0.028, 0.04 ) * corruptW * smoothstep( 0.08, 0.34, magmaVein );
 }
 
-// Engineered Walkable Ramp Stonework (calm_ash broad flagstones + endfield_apron bronze-inlaid pavers)
+// Engineered Walkable Ramp Stonework (organic flagstones on ramp landings; architectural pavers strictly on sloped ramp deck)
 if ( rampW > 0.002 ) {
   vec3 rampAshCol = sampleToroidalDual( uCalmBiomeAtlas, vec2( ${trX}, ${trY} ), vWorldXZ, 0.22, dualBlend, dWorldX, dWorldY ).rgb;
   vec3 rampApronCol = sampleToroidalCellGrad( uOverlayAtlas, vec2( ${tlX}, ${tlY} ), vWorldXZ * 0.5, dWorldX * 0.5, dWorldY * 0.5 ).rgb;
-  vec3 rampStoneCol = mix( rampAshCol * vec3( 1.06, 1.04, 1.02 ), rampApronCol, 0.62 );
-  splatAlbedo = mix( splatAlbedo, rampStoneCol, rampW * 0.94 );
-  terrainRoughness = mix( terrainRoughness, 0.68, rampW * 0.94 );
-  terrainMetalness = mix( terrainMetalness, 0.20, rampW * 0.94 );
+  float deckOnly = smoothstep( 0.76, 0.98, rampW );
+  vec3 rampStoneCol = mix( rampAshCol * vec3( 1.04, 1.02, 1.00 ), rampApronCol, deckOnly * 0.52 );
+  splatAlbedo = mix( splatAlbedo, rampStoneCol, rampW * 0.92 );
+  terrainRoughness = mix( terrainRoughness, 0.68, rampW * 0.92 );
+  terrainMetalness = mix( terrainMetalness, 0.20, rampW * 0.92 );
 }
 
 // Landmark Architectural Plazas (endfield_apron crisp grid-aligned dark basalt + chamfered warm-bronze inlay)
@@ -2909,7 +3052,9 @@ vec2 terrainBumpDhdxy = vec2( 0.0 );
     if ( quartzW > 0.45 ) {
       terrainBumpDhdxy = evalDualBumpGrad( bumpMap, vec2( ${blX}, ${blY} ), vWorldXZ, 0.19, dualBlend, bumpScale * 1.10, dWorldX, dWorldY, true );
     } else if ( canyonSandW > 0.5 ) {
-      terrainBumpDhdxy = evalDualBumpGrad( uCalmBiomeBump, vec2( ${blX}, ${blY} ), vWorldXZ, 0.17, dualBlend, bumpScale * 0.48, dWorldX, dWorldY, true );
+      vec2 sandBump = evalDualBumpGrad( uCalmBiomeBump, vec2( ${blX}, ${blY} ), vWorldXZ, 0.17, dualBlend, bumpScale * 0.58, dWorldX, dWorldY, true );
+      vec2 gritBump = evalDualBumpGrad( bumpMap, vec2( ${trX}, ${trY} ), vWorldXZ, 0.18, dualBlend, bumpScale * 0.95, dWorldX, dWorldY, true );
+      terrainBumpDhdxy = mix( sandBump, gritBump, 0.22 );
     } else {
       terrainBumpDhdxy = evalDualBumpGrad( bumpMap, vec2( ${trX}, ${trY} ), vWorldXZ, 0.18, dualBlend, bumpScale * 1.15, dWorldX, dWorldY, true );
     }
@@ -3005,11 +3150,80 @@ totalEmissiveRadiance += terrainEmissive;`
     this.buildAmbientEcologyAndMotes(state, isNearNest);
   }
 
+  private isPropOccludedByOccupancy(state: WorldState, wx: number, wz: number): boolean {
+    const ix = Math.floor(wx);
+    const iz = Math.floor(wz);
+    const r2 = PROP_OCCUPANCY_CLEARANCE_RADIUS * PROP_OCCUPANCY_CLEARANCE_RADIUS;
+    for (let tz = iz - 1; tz <= iz + 1; tz++) {
+      if (tz < 0 || tz >= MAP_SIZE) continue;
+      const dz = wz < tz ? tz - wz : wz > tz + 1 ? wz - (tz + 1) : 0;
+      const dz2 = dz * dz;
+      if (dz2 > r2) continue;
+      const rowOff = tz * MAP_SIZE;
+      for (let tx = ix - 1; tx <= ix + 1; tx++) {
+        if (tx < 0 || tx >= MAP_SIZE) continue;
+        const idx = rowOff + tx;
+        if (state.buildingGrid[idx] <= 0 && state.ghostGrid[idx] <= 0) continue;
+        const dx = wx < tx ? tx - wx : wx > tx + 1 ? wx - (tx + 1) : 0;
+        if (dx * dx + dz2 <= r2) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private syncResourcePropClearance(state: WorldState): void {
+    let checksum = 2166136261;
+    let occCount = 0;
+    const bGrid = state.buildingGrid;
+    const gGrid = state.ghostGrid;
+    for (let i = 0; i < TOTAL_TILES; i++) {
+      const hasB = bGrid[i] > 0;
+      const hasG = gGrid[i] > 0;
+      if (hasB || hasG) {
+        const mask = (hasB ? 1 : 0) | (hasG ? 2 : 0);
+        checksum = Math.imul(checksum ^ (i * 4 + mask), 16777619);
+        occCount++;
+      }
+    }
+    checksum = (checksum ^ occCount) | 0;
+
+    if (checksum === this.lastOccupancyChecksum) {
+      return;
+    }
+    this.lastOccupancyChecksum = checksum;
+
+    for (let g = 0; g < this.clearableResourceGroups.length; g++) {
+      const group = this.clearableResourceGroups[g];
+      const instances = group.instances;
+      for (let i = 0; i < instances.length; i++) {
+        const inst = instances[i];
+        const occluded = this.isPropOccludedByOccupancy(state, inst.wx, inst.wz);
+        group.mesh.setMatrixAt(i, occluded ? this.zeroScaleMatrix : inst.baseMatrix);
+      }
+      group.mesh.instanceMatrix.needsUpdate = true;
+    }
+
+    for (let i = 0; i < this.sporeSeeds.length; i++) {
+      const sp = this.sporeSeeds[i];
+      sp.occluded = this.isPropOccludedByOccupancy(state, sp.wx, sp.wz);
+    }
+
+    for (let i = 0; i < this.floraSeeds.length; i++) {
+      const fl = this.floraSeeds[i];
+      fl.occluded = this.isPropOccludedByOccupancy(state, fl.wx, fl.wz);
+    }
+  }
+
   updateDynamicOverlays(
     state: WorldState,
     tools: ClientToolState,
     elapsedSec: number
   ): void {
+    // 0. Dynamically clear 3D ore rocks/crystals, escarpments & flora within 0.62m of any belt, building or ghost
+    this.syncResourcePropClearance(state);
+
     // 0A. Subtle crystal & bioluminescent Vita-Bulb shimmer (kept balanced so facets never blow out)
     if (this.quartzSpireMat) {
       this.quartzSpireMat.emissiveIntensity = 0.34 + 0.04 * Math.sin(elapsedSec * 2.0);
@@ -3025,6 +3239,10 @@ totalEmissiveRadiance += terrainEmissive;`
       }
       for (let i = 0; i < this.sporeSeeds.length; i++) {
         const sp = this.sporeSeeds[i];
+        if (sp.occluded) {
+          this.vitaSporeMesh.setMatrixAt(i, this.zeroScaleMatrix);
+          continue;
+        }
         const t = elapsedSec * sp.speed + sp.phase;
         const bobY = sp.wy + Math.sin(t) * sp.amp;
         const swayX = sp.wx + Math.cos(t * 0.75) * sp.orbit;
@@ -3040,15 +3258,12 @@ totalEmissiveRadiance += terrainEmissive;`
       this.vitaSporeMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // 0C. Gentle travelling wind breeze across frontier grass & scrub (auto-hides if built upon!)
+    // 0C. Gentle travelling wind breeze across frontier grass & scrub (auto-hides within 0.62m of buildings/belts!)
     if (this.floraMesh && this.floraSeeds.length > 0) {
       for (let i = 0; i < this.floraSeeds.length; i++) {
         const fl = this.floraSeeds[i];
-        if (state.buildingGrid[fl.tileIndex] > 0 || state.ghostGrid[fl.tileIndex] > 0) {
-          this.dummyObj.scale.setScalar(0);
-          this.dummyObj.position.set(fl.wx, fl.wy - 2, fl.wz);
-          this.dummyObj.updateMatrix();
-          this.floraMesh.setMatrixAt(i, this.dummyObj.matrix);
+        if (fl.occluded) {
+          this.floraMesh.setMatrixAt(i, this.zeroScaleMatrix);
           continue;
         }
         const wind =
@@ -3084,28 +3299,45 @@ totalEmissiveRadiance += terrainEmissive;`
       this.atmoMoteMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // 1A. Permanent Subtle Ground Ring Decals around Anchor Core, Reclaimed Outpost & Powered Pylons
-    this.syncPermanentPowerNodeDecals(state);
+    const allowInteractiveOverlays = Boolean(tools.gameStarted) && !tools.inventoryOpen;
 
-    // 1B. Clean Tactical Power Coverage Overlay (hide dashed node aura lines whenever showPower is active!)
+    // 1. Clean Tactical Power Coverage Overlay — ONLY visible during active gameplay when showPowerOverlay === true OR activeTool === 'relay_pylon'
     const showPower =
-      tools.cameraMode === 'architect' ||
-      tools.showPowerOverlay ||
-      (tools.activeTool !== null && POWER_OVERLAY_TOOLS.has(tools.activeTool));
-
-    this.powerNodeCollarMat.opacity =
-      (showPower ? 0.56 : 0.36) + 0.06 * Math.sin(elapsedSec * 2.6);
-    this.powerNodeAuraLines.visible = !showPower;
-    if (!showPower) {
-      this.powerNodeAuraMat.opacity = 0.13 + 0.03 * Math.sin(elapsedSec * 2.4);
-    }
-
+      allowInteractiveOverlays &&
+      (tools.showPowerOverlay === true || tools.activeTool === 'relay_pylon');
+    this.powerNodeCollarMesh.visible = showPower;
+    this.powerNodeAuraLines.visible = showPower;
     this.powerInteriorMesh.visible = showPower;
     this.powerBorderMesh.visible = showPower;
     if (showPower) {
+      this.syncPermanentPowerNodeDecals(state);
       this.syncPowerOverlayInstances(state);
+      this.powerNodeCollarMat.opacity = 0.54 + 0.06 * Math.sin(elapsedSec * 2.6);
+      this.powerNodeAuraMat.opacity = 0.13 + 0.03 * Math.sin(elapsedSec * 2.4);
       this.powerInteriorMat.opacity = 0.056 + 0.01 * Math.sin(elapsedSec * 2.8);
       this.powerBorderMat.opacity = 0.84 + 0.1 * Math.sin(elapsedSec * 3.2);
+    }
+
+    if (!allowInteractiveOverlays) {
+      this.cursorGridLines.visible = false;
+      this.singleHoverWire.visible = false;
+      this.hoverSpriteRoot.visible = false;
+      this.hoverPylonRoot.visible = false;
+      this.hoverLogisticsRoot.visible = false;
+      this.marqueeMesh.visible = false;
+      this.marqueeWire.visible = false;
+      this.pylonRingMesh.visible = false;
+      this.pylonRingMesh.count = 0;
+      this.pylonLinkMesh.visible = false;
+      this.pylonLinkMesh.count = 0;
+      this.hideAllBeltPreviews();
+      this.previewBoxMesh.count = 0;
+      this.previewBoxMesh.visible = false;
+      this.previewFrameBarMesh.count = 0;
+      this.previewFrameBarMesh.visible = false;
+      this.previewArrowMesh.count = 0;
+      this.previewArrowMesh.visible = false;
+      return;
     }
 
     // 2. Local Footprint-Centered & Deduplicated Tactical Cursor Build Grid
@@ -3128,15 +3360,16 @@ totalEmissiveRadiance += terrainEmissive;`
     const isDemolishTool = tools.activeTool === 'demolish';
 
     this.singleHoverWire.visible = false;
+    this.hoverSpriteRoot.visible = false;
+    this.hoverPylonRoot.visible = false;
+    this.hoverLogisticsRoot.visible = false;
     this.marqueeMesh.visible = false;
     this.marqueeWire.visible = false;
     this.pylonRingMesh.visible = false;
     this.pylonLinkMesh.visible = false;
 
-    for (let i = 0; i < this.activeBeltPreviewCount; i++) {
-      this.beltPreviewSlots[i].root.visible = false;
-    }
-    this.activeBeltPreviewCount = 0;
+    this.hideAllBeltPreviews();
+    this.beltPreviewGroup.visible = true;
 
     const hoverPulse = 0.5 + 0.5 * Math.sin(elapsedSec * 4.5);
     this.beltTreadTex.offset.y = -((elapsedSec * BELT_SPEED) % 1);
@@ -3378,18 +3611,18 @@ totalEmissiveRadiance += terrainEmissive;`
           continue;
         }
 
-        const hgt = def.w === 1 && def.h === 1 ? 0.34 : 0.95;
+        const hgt = 0.14;
         const groundY = pushPreviewBox(bx, bz, def.w, def.h, hgt, check.ok);
 
         if (buildingHasDirectionalIo(entry.type)) {
-          const outOffset = def.w * 0.32;
+          const outOffset = def.w * 0.5 + 0.28;
           pushDirectionalArrow(
             bx + def.w * 0.5 + DIR_DX[bDir] * outOffset,
-            groundY + hgt + 0.09,
+            groundY + 0.18,
             bz + def.h * 0.5 + DIR_DZ[bDir] * outOffset,
             bDir,
-            def.w > 1 ? 0.9 : 0.7,
-            check.ok ? this.colorCyanArrow : this.colorWarnArrow,
+            def.w > 1 ? 0.85 : 0.68,
+            check.ok ? this.colorEmeraldArrow : this.colorWarnArrow,
             check.ok
           );
         }
@@ -3453,42 +3686,160 @@ totalEmissiveRadiance += terrainEmissive;`
         }
         pushBeltSplinePreview(tx, tz, tools.rotation, valid, this.virtualBeltMap, true);
       } else {
-        const boxHeight =
-          bType === 'relay_pylon'
-            ? 1.55
-            : bType === 'pulse_turret'
-              ? 1.15
-              : def.w > 1 || def.h > 1
-                ? 1.05
-                : 0.34;
+        // Low-profile flush footprint wash + crisp 3D perimeter rim bars (`previewFrameBarMesh`)
+        const plinthHeight = 0.024;
+        const groundY = pushPreviewBox(tx, tz, def.w, def.h, plinthHeight, valid);
+        const centerX = tx + def.w * 0.5;
+        const centerZ = tz + def.h * 0.5;
 
-        const groundY = pushPreviewBox(tx, tz, def.w, def.h, boxHeight, valid);
+        const hoverSpec: FactorioMachineSpriteSpec | undefined =
+          FACTORIO_MACHINE_SPRITE_SPECS[bType];
 
-        // Crisp 3D wireframe outline around hovered machine footprint
-        this.singleHoverWire.position.set(tx + def.w * 0.5, groundY + 0.045, tz + def.h * 0.5);
-        this.singleHoverWire.scale.set(def.w, boxHeight, def.h);
-        this.singleHoverWireMat.color.copy(valid ? this.colorValidRim : this.colorInvalidRim);
-        this.singleHoverWireMat.opacity = 0.78 + 0.2 * hoverPulse;
-        this.singleHoverWire.visible = true;
+        if (bType === 'relay_pylon') {
+          this.hoverPylonFillMat.color.setHex(valid ? 0x7dd3fc : 0xfda4af);
+          this.hoverPylonFillMat.opacity = 0.36 + 0.1 * hoverPulse;
+          this.hoverPylonWireMat.color.setHex(valid ? 0xe0f2fe : 0xfecdd3);
+          this.hoverPylonWireMat.opacity = 0.34 + 0.1 * hoverPulse;
+          this.hoverPylonRoot.position.set(centerX, groundY, centerZ);
+          this.hoverPylonRoot.visible = true;
+          this.singleHoverWire.visible = false;
+        } else if (
+          bType === 'splitter' ||
+          bType === 'merger' ||
+          bType === 'stash_port' ||
+          bType === 'belt_bridge'
+        ) {
+          const logGeo = this.getCachedHoverLogisticsGeo(bType);
+          this.hoverLogisticsFillMesh.geometry = logGeo;
+          this.hoverLogisticsWireMesh.geometry = logGeo;
+          this.hoverLogisticsFillMat.color.setHex(valid ? 0x7dd3fc : 0xfda4af);
+          this.hoverLogisticsFillMat.opacity = 0.4 + 0.1 * hoverPulse;
+          this.hoverLogisticsWireMat.color.setHex(valid ? 0xe0f2fe : 0xfecdd3);
+          this.hoverLogisticsWireMat.opacity = 0.36 + 0.1 * hoverPulse;
+          this.hoverLogisticsRoot.position.set(centerX, groundY, centerZ);
+          this.hoverLogisticsRoot.rotation.y =
+            bType === 'belt_bridge' ? 0 : dirToRotY(tools.rotation);
+          this.hoverLogisticsRoot.visible = true;
+          this.singleHoverWire.visible = false;
+        } else if (hoverSpec) {
+          const pitchEst =
+            tools.cameraMode === 'architect'
+              ? (84 * Math.PI) / 180
+              : (48 * Math.PI) / 180;
+          const pose = computeFactorioSpritePose(hoverSpec, def.h, pitchEst);
+          this.hoverSpriteMesh.geometry = this.getCachedHoverSpriteGeo(hoverSpec);
+          this.hoverSpriteMat.color.setHex(valid ? 0xcffafe : 0xfecdd3);
+          this.hoverSpriteMat.opacity = 1.0;
+          this.hoverSpriteRoot.position.set(centerX, groundY, centerZ);
+          this.hoverSpriteRoot.rotation.y = 0;
+          this.hoverSpritePivot.position.set(0, pose.hingeY, pose.hingeZ);
+          this.hoverSpritePivot.rotation.x = pose.tiltX;
+          this.hoverSpriteRoot.visible = true;
+          // CRITICAL: `previewFrameBarMesh` already renders grounded 3D cyan border bars;
+          // keep `singleHoverWire` hidden so its North top wire NEVER slices across `Command Hub`!
+          this.singleHoverWire.visible = false;
+        } else if (def.w === 1 && def.h === 1) {
+          this.singleHoverWire.position.set(centerX, groundY + 0.045, centerZ);
+          this.singleHoverWire.scale.set(def.w, 0.16, def.h);
+          this.singleHoverWireMat.color.copy(valid ? this.colorValidRim : this.colorInvalidRim);
+          this.singleHoverWireMat.opacity = 0.82 + 0.16 * hoverPulse;
+          this.singleHoverWire.visible = true;
+        }
 
-        // ONLY draw directional output arrow for buildings with belt I/O ports
-        // (NEVER for relay_pylon or pulse_turret!)
-        if (buildingHasDirectionalIo(bType)) {
-          const slide = 0.07 * Math.sin(elapsedSec * 5.2);
-          const frontDist = (def.w * 0.5 + 0.36 + slide) * (def.w > 1 ? 1 : 0.84);
-          const arrowX = tx + def.w * 0.5 + DIR_DX[tools.rotation] * frontDist;
-          const arrowZ = tz + def.h * 0.5 + DIR_DZ[tools.rotation] * frontDist;
-          const arrowY = groundY + Math.min(0.55, boxHeight * 0.65) + 0.15;
+        // Crisp Grounded Directional Intake (Amber) & Output (Emerald) Port Arrows
+        const rot = tools.rotation;
+        const slide = 0.055 * Math.sin(elapsedSec * 5.2);
+        const arrowY = groundY + 0.18;
+        const outColor = valid ? this.colorEmeraldArrow : this.colorWarnArrow;
+        const inColor = valid ? this.colorAmberArrow : this.colorWarnArrow;
 
+        if (bType === 'belt_bridge') {
+          pushDirectionalArrow(centerX, arrowY, centerZ - 0.66, 0, 0.72, outColor, valid);
+          pushDirectionalArrow(centerX + 0.66, arrowY, centerZ, 1, 0.72, this.colorCyanArrow, valid);
+        } else if (bType === 'splitter') {
+          const rear = oppositeDir(rot);
+          const left = rotateDir(rot, 3);
+          const right = rotateDir(rot, 1);
           pushDirectionalArrow(
-            arrowX,
+            centerX + DIR_DX[rear] * (0.72 - slide),
             arrowY,
-            arrowZ,
-            tools.rotation,
-            def.w > 1 ? 1.1 : 0.86,
-            valid ? this.colorEmeraldArrow : this.colorWarnArrow,
+            centerZ + DIR_DZ[rear] * (0.72 - slide),
+            rot,
+            0.68,
+            inColor,
             valid
           );
+          for (const outD of [rot, left, right]) {
+            pushDirectionalArrow(
+              centerX + DIR_DX[outD] * (0.68 + slide),
+              arrowY,
+              centerZ + DIR_DZ[outD] * (0.68 + slide),
+              outD,
+              0.68,
+              outColor,
+              valid
+            );
+          }
+        } else if (bType === 'merger') {
+          const rear = oppositeDir(rot);
+          const left = rotateDir(rot, 3);
+          const right = rotateDir(rot, 1);
+          for (const inD of [rear, left, right]) {
+            pushDirectionalArrow(
+              centerX + DIR_DX[inD] * (0.72 - slide),
+              arrowY,
+              centerZ + DIR_DZ[inD] * (0.72 - slide),
+              oppositeDir(inD),
+              0.66,
+              inColor,
+              valid
+            );
+          }
+          pushDirectionalArrow(
+            centerX + DIR_DX[rot] * (0.68 + slide),
+            arrowY,
+            centerZ + DIR_DZ[rot] * (0.68 + slide),
+            rot,
+            0.74,
+            outColor,
+            valid
+          );
+        } else if (bType === 'stash_port') {
+          pushDirectionalArrow(
+            centerX + DIR_DX[rot] * (0.68 + slide),
+            arrowY,
+            centerZ + DIR_DZ[rot] * (0.68 + slide),
+            rot,
+            0.76,
+            valid ? this.colorCyanArrow : this.colorWarnArrow,
+            valid
+          );
+        } else if (buildingHasDirectionalIo(bType)) {
+          const frontDist = def.w * 0.5 + 0.36 + slide;
+          if (bType !== 'thermal_bank') {
+            pushDirectionalArrow(
+              centerX + DIR_DX[rot] * frontDist,
+              arrowY,
+              centerZ + DIR_DZ[rot] * frontDist,
+              rot,
+              def.w > 1 ? 0.96 : 0.78,
+              outColor,
+              valid
+            );
+          }
+          if (bType !== 'mining_rig') {
+            const rear = oppositeDir(rot);
+            const rearDist = def.w * 0.5 + 0.42 - slide;
+            pushDirectionalArrow(
+              centerX + DIR_DX[rear] * rearDist,
+              arrowY,
+              centerZ + DIR_DZ[rear] * rearDist,
+              rot,
+              def.w > 1 ? 0.88 : 0.72,
+              inColor,
+              valid
+            );
+          }
         }
 
         // Relay Pylon: crisp 3D ground coverage ring + overhead catenary link preview
@@ -3516,15 +3867,19 @@ totalEmissiveRadiance += terrainEmissive;`
 
     // Flush instanced preview buffers
     this.previewBoxMesh.count = boxCount;
+    this.previewBoxMesh.visible = boxCount > 0;
     if (boxCount > 0) {
       this.previewBoxMesh.instanceMatrix.needsUpdate = true;
       if (this.previewBoxMesh.instanceColor) {
         this.previewBoxMesh.instanceColor.needsUpdate = true;
       }
-      this.previewBoxMat.opacity = 0.2 + 0.07 * hoverPulse;
+      this.previewBoxMat.opacity = isDemolishTool
+        ? 0.18 + 0.06 * hoverPulse
+        : 0.075 + 0.03 * hoverPulse;
     }
 
     this.previewFrameBarMesh.count = frameBarCount;
+    this.previewFrameBarMesh.visible = frameBarCount > 0;
     if (frameBarCount > 0) {
       this.previewFrameBarMesh.instanceMatrix.needsUpdate = true;
       if (this.previewFrameBarMesh.instanceColor) {
@@ -3546,6 +3901,7 @@ totalEmissiveRadiance += terrainEmissive;`
     }
 
     this.previewArrowMesh.count = arrowCount;
+    this.previewArrowMesh.visible = arrowCount > 0;
     if (arrowCount > 0) {
       this.previewArrowMesh.instanceMatrix.needsUpdate = true;
       if (this.previewArrowMesh.instanceColor) {
@@ -3562,6 +3918,34 @@ totalEmissiveRadiance += terrainEmissive;`
         this.previewArrowMat.emissiveIntensity = 0.32;
       }
     }
+  }
+
+  private hideAllBeltPreviews(): void {
+    for (let i = 0; i < this.beltPreviewSlots.length; i++) {
+      this.beltPreviewSlots[i].root.visible = false;
+    }
+    this.activeBeltPreviewCount = 0;
+    this.beltPreviewGroup.visible = false;
+  }
+
+  private getCachedHoverSpriteGeo(spec: FactorioMachineSpriteSpec): THREE.BufferGeometry {
+    let geo = this.hoverSpriteGeoCache.get(spec.spriteId);
+    if (!geo) {
+      geo = createFactorioSpriteQuadGeometry(spec);
+      this.hoverSpriteGeoCache.set(spec.spriteId, geo);
+    }
+    return geo;
+  }
+
+  private getCachedHoverLogisticsGeo(
+    type: 'splitter' | 'merger' | 'stash_port' | 'belt_bridge'
+  ): THREE.BufferGeometry {
+    let geo = this.hoverLogisticsGeoCache.get(type);
+    if (!geo) {
+      geo = createLogistics3DPreviewGeometry(type);
+      this.hoverLogisticsGeoCache.set(type, geo);
+    }
+    return geo;
   }
 
   private getCachedBeltPreviewGeos(spec: BeltShapeSpec): {
@@ -3601,13 +3985,13 @@ totalEmissiveRadiance += terrainEmissive;`
 
   /**
    * Builds a natural textured outer geological horizon floor, stepped diorama plinth,
-   * and grand stratified outer mesas rising proudly (+3.2..+8.5m above y=0) around [0..96].
+   * and grand stratified outer mesas rising proudly (+3.2..+8.5m above y=0) around [0..160].
    */
   private buildOuterHorizonShelf(facilityAtlasMat: THREE.MeshStandardMaterial): void {
     const tex = getWorldTextures();
 
-    // 1. Calm volcanic-silt outer sector floor plane at y = -2.42 sampled via dual-scale stochastic calmBiomeAtlas topLeft
-    const shelfSpan = 480;
+    // 1. Gritty dark earth outer sector floor plane at y = -2.42 sampled via dual-scale calmBiomeAtlas
+    const shelfSpan = 680;
     const shelfGeo = new THREE.PlaneGeometry(shelfSpan, shelfSpan, 1, 1);
     shelfGeo.rotateX(-Math.PI * 0.5);
     const uvAttr = shelfGeo.getAttribute('uv') as THREE.BufferAttribute;
@@ -3621,9 +4005,9 @@ totalEmissiveRadiance += terrainEmissive;`
       tex.calmBiomeAtlasBump,
       TOROIDAL_QUAD_ORIGINS.topLeft,
       {
-        color: 0x485468,
-        bumpScale: 0.022,
-        roughness: 0.93,
+        color: 0x4d453b,
+        bumpScale: 0.024,
+        roughness: 0.94,
         metalness: 0.04,
         samplingMode: 'dualRotated',
         cacheKey: 'outer-basin-calm-silt',
@@ -3634,7 +4018,7 @@ totalEmissiveRadiance += terrainEmissive;`
     shelfMesh.receiveShadow = true;
     this.staticGroup.add(shelfMesh);
 
-    // 2. Stepped Endfield diorama foundation plinth framing [0..96, 0..96] mapped into facility_atlas
+    // 2. Stepped industrial diorama foundation plinth framing [0..160, 0..160] mapped into facility_atlas
     const plinthParts: THREE.BufferGeometry[] = [];
     const rimW = 0.95;
     const rimH = 0.36;
@@ -3642,8 +4026,8 @@ totalEmissiveRadiance += terrainEmissive;`
 
     for (let x = 0; x < MAP_SIZE; x += bayStep) {
       const nBay = createUvBoxGeometry(bayStep, rimH, rimW, {
-        py: 'ivory_clean_trim',
-        nz: 'endfield_ivory',
+        py: 'brass_instrument_trim',
+        nz: 'slate_armor',
         pz: 'highvolt_carbon',
         all: 'highvolt_carbon',
       });
@@ -3651,8 +4035,8 @@ totalEmissiveRadiance += terrainEmissive;`
       plinthParts.push(nBay);
 
       const sBay = createUvBoxGeometry(bayStep, rimH, rimW, {
-        py: 'ivory_clean_trim',
-        pz: 'endfield_ivory',
+        py: 'brass_instrument_trim',
+        pz: 'slate_armor',
         nz: 'highvolt_carbon',
         all: 'highvolt_carbon',
       });
@@ -3662,8 +4046,8 @@ totalEmissiveRadiance += terrainEmissive;`
 
     for (let z = 0; z < MAP_SIZE; z += bayStep) {
       const wBay = createUvBoxGeometry(rimW, rimH, bayStep, {
-        py: 'ivory_clean_trim',
-        nx: 'endfield_ivory',
+        py: 'brass_instrument_trim',
+        nx: 'slate_armor',
         px: 'highvolt_carbon',
         all: 'highvolt_carbon',
       });
@@ -3671,8 +4055,8 @@ totalEmissiveRadiance += terrainEmissive;`
       plinthParts.push(wBay);
 
       const eBay = createUvBoxGeometry(rimW, rimH, bayStep, {
-        py: 'ivory_clean_trim',
-        px: 'endfield_ivory',
+        py: 'brass_instrument_trim',
+        px: 'slate_armor',
         nx: 'highvolt_carbon',
         all: 'highvolt_carbon',
       });
@@ -3680,7 +4064,7 @@ totalEmissiveRadiance += terrainEmissive;`
       plinthParts.push(eBay);
     }
 
-    // 4 corner quantum-gold & carbon monument plinth blocks
+    // 4 corner hazard & carbon monument plinth blocks
     for (const [cx, cz] of [
       [-rimW * 0.5, -rimW * 0.5],
       [MAP_SIZE + rimW * 0.5, -rimW * 0.5],
@@ -3688,7 +4072,7 @@ totalEmissiveRadiance += terrainEmissive;`
       [-rimW * 0.5, MAP_SIZE + rimW * 0.5],
     ]) {
       const cBlock = createUvBoxGeometry(rimW * 1.06, rimH + 0.05, rimW * 1.06, {
-        py: 'gold_quantum',
+        py: 'hazard_bumper',
         all: 'highvolt_carbon',
       });
       cBlock.translate(cx, DIORAMA_SKIRT_Y + (rimH + 0.05) * 0.5, cz);
@@ -3701,7 +4085,7 @@ totalEmissiveRadiance += terrainEmissive;`
     plinthMesh.receiveShadow = true;
     this.staticGroup.add(plinthMesh);
 
-    // 3. Towering stratified outer canyon mesas & buttes sampled from biomeAtlas bottomRight
+    // 3. Towering stratified outer canyon mesas & buttes around [0..160, 0..160]
     const mesaParts: THREE.BufferGeometry[] = [];
     const mainTier = new THREE.CylinderGeometry(0.78, 1.28, 1.0, 7);
     mainTier.translate(0, 0.5, 0);
@@ -3744,7 +4128,7 @@ totalEmissiveRadiance += terrainEmissive;`
       }
     );
 
-    const mesaCount = 44;
+    const mesaCount = 64;
     const mesaInst = new THREE.InstancedMesh(mesaGeo, mesaMat, mesaCount);
     mesaInst.castShadow = true;
     mesaInst.receiveShadow = true;
@@ -3755,17 +4139,17 @@ totalEmissiveRadiance += terrainEmissive;`
       const h1 = tileHash2(i, 7, 307);
       const h2 = tileHash2(i, 19, 613);
       const h3 = tileHash2(i, 31, 919);
-      const angle = (i / mesaCount) * Math.PI * 2 + (h1 - 0.5) * 0.12;
-      const chebRadius = half + 15 + h2 * 26;
+      const angle = (i / mesaCount) * Math.PI * 2 + (h1 - 0.5) * 0.1;
+      const chebRadius = half + 18 + h2 * 32;
       const cosA = Math.cos(angle);
       const sinA = Math.sin(angle);
       const maxAbs = Math.max(Math.abs(cosA), Math.abs(sinA));
       const mx = half + (cosA / maxAbs) * chebRadius;
       const mz = half + (sinA / maxAbs) * chebRadius;
 
-      const sx = 6.5 + h1 * 8.5;
-      const sz = 5.5 + h2 * 7.5;
-      const topAboveZero = 3.2 + h3 * 5.3;
+      const sx = 7.5 + h1 * 9.5;
+      const sz = 6.5 + h2 * 8.5;
+      const topAboveZero = 3.2 + h3 * 5.6;
       const totalH = topAboveZero - DIORAMA_SKIRT_Y;
 
       this.dummyObj.position.set(mx, DIORAMA_SKIRT_Y - 0.05, mz);
@@ -3774,12 +4158,12 @@ totalEmissiveRadiance += terrainEmissive;`
       this.dummyObj.updateMatrix();
       mesaInst.setMatrixAt(i, this.dummyObj.matrix);
 
-      if (mz < 36 && mx > 50) {
-        this.scratchColor.setRGB(0.64, 0.72, 0.86);
-      } else if (mz < 44) {
-        this.scratchColor.setRGB(0.84, 0.68, 0.56);
+      if (mz < 68 && mx > 96) {
+        this.scratchColor.setRGB(0.58, 0.56, 0.62);
+      } else if (mz < 78) {
+        this.scratchColor.setRGB(0.82, 0.64, 0.5);
       } else {
-        this.scratchColor.setRGB(0.54, 0.61, 0.72);
+        this.scratchColor.setRGB(0.62, 0.56, 0.49);
       }
       mesaInst.setColorAt(i, this.scratchColor);
     }
@@ -4228,6 +4612,7 @@ totalEmissiveRadiance += terrainEmissive;`
       nbClearForTalus: boolean;
       hash: number;
       hash2: number;
+      isCornerChamfer?: boolean;
     }
     const interiorSegs: InteriorCliffSeg[] = [];
 
@@ -4305,7 +4690,7 @@ totalEmissiveRadiance += terrainEmissive;`
         }
 
         // Dedicated 90° Convex Outside Corner Caps (seals V-notches at NE, NW, SW, SE!)
-        const diag = 0.76; // slight chamfer boost so mitered 45° diagonal bridges full corner width
+        const diag = 0.84; // generous 45° chamfer bridge across corner vertex
         if (profE_R && profN_L && Math.min(dE_R, dN_L) > 0.18) {
           const mid = buildRimProfile(x + 1, hNE, z, diag, -diag, Math.min(dE_R, dN_L));
           emitRimStrip(profE_R, mid, elev);
@@ -4328,6 +4713,9 @@ totalEmissiveRadiance += terrainEmissive;`
         }
 
         // Collect non-ramp interior cliff walls for basalt buttresses & cliff-toe talus
+        const isInteriorCliffDrop = (nIdx: number, minDrop: number): boolean =>
+          nIdx >= 0 && state.ramps[nIdx] === 0 && minDrop >= 0.95;
+
         const pushInteriorCandidate = (
           nIdx: number,
           minDrop: number,
@@ -4337,11 +4725,9 @@ totalEmissiveRadiance += terrainEmissive;`
           yaw: number,
           salt: number
         ): void => {
-          if (nIdx < 0 || state.ramps[nIdx] === 1 || minDrop < 0.95) return;
+          if (!isInteriorCliffDrop(nIdx, minDrop)) return;
           if (isNearNest(wx, wz, 2.3)) return;
-          const nbClear =
-            state.resources[nIdx] === 'none' &&
-            state.buildingGrid[nIdx] === 0;
+          const nbClear = state.resources[nIdx] === 'none';
           interiorSegs.push({
             wx,
             wz,
@@ -4355,27 +4741,16 @@ totalEmissiveRadiance += terrainEmissive;`
           });
         };
 
-        pushInteriorCandidate(
-          nbN,
-          Math.min(dN_L, dN_R),
-          Math.max(botN_NE, botN_NW),
-          x + 0.5,
-          z,
-          Math.PI,
-          101
-        );
-        pushInteriorCandidate(
-          nbS,
-          Math.min(dS_L, dS_R),
-          Math.max(botS_SW, botS_SE),
-          x + 0.5,
-          z + 1,
-          0,
-          103
-        );
+        const minDropN = Math.min(dN_L, dN_R);
+        const minDropS = Math.min(dS_L, dS_R);
+        const minDropE = Math.min(dE_L, dE_R);
+        const minDropW = Math.min(dW_L, dW_R);
+
+        pushInteriorCandidate(nbN, minDropN, Math.max(botN_NE, botN_NW), x + 0.5, z, Math.PI, 101);
+        pushInteriorCandidate(nbS, minDropS, Math.max(botS_SW, botS_SE), x + 0.5, z + 1, 0, 103);
         pushInteriorCandidate(
           nbE,
-          Math.min(dE_L, dE_R),
+          minDropE,
           Math.max(botE_SE, botE_NE),
           x + 1,
           z + 0.5,
@@ -4384,12 +4759,148 @@ totalEmissiveRadiance += terrainEmissive;`
         );
         pushInteriorCandidate(
           nbW,
-          Math.min(dW_L, dW_R),
+          minDropW,
           Math.max(botW_NW, botW_SW),
           x,
           z + 0.5,
           -Math.PI * 0.5,
           109
+        );
+
+        // 45°-rotated diagonal rock buttresses & talus across 90° OUTER convex cliff corners
+        const pushOuterCornerChamfer = (
+          nIdxA: number,
+          dropA: number,
+          nIdxB: number,
+          dropB: number,
+          botY: number,
+          vx: number,
+          vz: number,
+          diagYaw: number,
+          salt: number
+        ): void => {
+          if (!isInteriorCliffDrop(nIdxA, dropA) || !isInteriorCliffDrop(nIdxB, dropB)) return;
+          if (isNearNest(vx, vz, 2.3)) return;
+          const clearToe =
+            state.resources[nIdxA] === 'none' && state.resources[nIdxB] === 'none';
+          interiorSegs.push({
+            wx: vx,
+            wz: vz,
+            yaw: diagYaw,
+            drop: Math.min(dropA, dropB),
+            botY,
+            elev,
+            nbClearForTalus: clearToe,
+            hash: tileHash2(x, z, salt),
+            hash2: tileHash2(x, z, salt + 53),
+            isCornerChamfer: true,
+          });
+        };
+
+        pushOuterCornerChamfer(
+          nbN,
+          minDropN,
+          nbE,
+          minDropE,
+          Math.max(botN_NE, botE_NE),
+          x + 1 + 0.03,
+          z - 0.03,
+          Math.PI * 0.75,
+          211
+        );
+        pushOuterCornerChamfer(
+          nbN,
+          minDropN,
+          nbW,
+          minDropW,
+          Math.max(botN_NW, botW_NW),
+          x - 0.03,
+          z - 0.03,
+          -Math.PI * 0.75,
+          223
+        );
+        pushOuterCornerChamfer(
+          nbS,
+          minDropS,
+          nbW,
+          minDropW,
+          Math.max(botS_SW, botW_SW),
+          x - 0.03,
+          z + 1 + 0.03,
+          -Math.PI * 0.25,
+          227
+        );
+        pushOuterCornerChamfer(
+          nbS,
+          minDropS,
+          nbE,
+          minDropE,
+          Math.max(botS_SE, botE_SE),
+          x + 1 + 0.03,
+          z + 1 + 0.03,
+          Math.PI * 0.25,
+          229
+        );
+
+        // 45°-rotated diagonal rock wedges across 90° INNER concave cliff nooks
+        const isHigherCliffWall = (nIdx: number): number => {
+          if (nIdx < 0 || state.ramps[nIdx] === 1) return 0;
+          const nElev = state.elevations[nIdx];
+          return nElev > elev ? (nElev - elev) * ELEVATION_HEIGHT : 0;
+        };
+        const riseN = isHigherCliffWall(nbN);
+        const riseS = isHigherCliffWall(nbS);
+        const riseE = isHigherCliffWall(nbE);
+        const riseW = isHigherCliffWall(nbW);
+        const selfClear = state.resources[idx] === 'none';
+
+        const pushInnerCornerChamfer = (
+          riseA: number,
+          riseB: number,
+          nIdxHi: number,
+          myBotY: number,
+          vx: number,
+          vz: number,
+          diagYaw: number,
+          salt: number
+        ): void => {
+          if (riseA < 0.95 || riseB < 0.95 || nIdxHi < 0) return;
+          if (isNearNest(vx, vz, 2.3)) return;
+          interiorSegs.push({
+            wx: vx,
+            wz: vz,
+            yaw: diagYaw,
+            drop: Math.min(riseA, riseB),
+            botY: myBotY,
+            elev: state.elevations[nIdxHi],
+            nbClearForTalus: selfClear,
+            hash: tileHash2(x, z, salt),
+            hash2: tileHash2(x, z, salt + 59),
+            isCornerChamfer: true,
+          });
+        };
+
+        pushInnerCornerChamfer(riseN, riseE, nbN, hNE, x + 1 - 0.1, z + 0.1, -Math.PI * 0.25, 241);
+        pushInnerCornerChamfer(riseN, riseW, nbN, hNW, x + 0.1, z + 0.1, Math.PI * 0.25, 251);
+        pushInnerCornerChamfer(
+          riseS,
+          riseW,
+          nbS,
+          hSW,
+          x + 0.1,
+          z + 1 - 0.1,
+          Math.PI * 0.75,
+          257
+        );
+        pushInnerCornerChamfer(
+          riseS,
+          riseE,
+          nbS,
+          hSE,
+          x + 1 - 0.1,
+          z + 1 - 0.1,
+          -Math.PI * 0.75,
+          263
         );
       }
     }
@@ -4423,8 +4934,8 @@ totalEmissiveRadiance += terrainEmissive;`
       this.staticGroup.add(rimMesh);
     }
 
-    // 2. Faceted Columnar Basalt Buttresses along interior cliff walls
-    const buttressCandidates = interiorSegs.filter((e) => e.hash < 0.62);
+    // 2. Faceted Columnar Basalt Buttresses along interior cliff walls + 45° diagonal corner chamfers
+    const buttressCandidates = interiorSegs.filter((e) => e.isCornerChamfer || e.hash < 0.62);
     if (buttressCandidates.length > 0) {
       const buttressGeo = createBasaltButtressGeometry();
       const buttressMat = createToroidalAtlasMaterial(
@@ -4450,15 +4961,18 @@ totalEmissiveRadiance += terrainEmissive;`
 
       for (let i = 0; i < buttressCandidates.length; i++) {
         const e = buttressCandidates[i];
-        const alongShift = (e.hash2 - 0.5) * 0.24;
+        const alongShift = e.isCornerChamfer ? 0 : (e.hash2 - 0.5) * 0.24;
         const tx = e.wx + Math.cos(e.yaw) * alongShift;
         const tz = e.wz - Math.sin(e.yaw) * alongShift;
 
         this.dummyObj.position.set(tx, e.botY, tz);
         this.dummyObj.rotation.set(0, e.yaw, 0);
-        const hScale = e.drop * (0.76 + e.hash * 0.18);
-        const wScale = 0.86 + e.hash2 * 0.3;
-        this.dummyObj.scale.set(wScale, hScale, 0.88 + e.hash * 0.2);
+        const hScale = e.isCornerChamfer
+          ? e.drop * (0.86 + e.hash * 0.12)
+          : e.drop * (0.76 + e.hash * 0.18);
+        const wScale = e.isCornerChamfer ? 1.32 + e.hash2 * 0.28 : 0.86 + e.hash2 * 0.3;
+        const zScale = e.isCornerChamfer ? 1.12 + e.hash * 0.16 : 0.88 + e.hash * 0.2;
+        this.dummyObj.scale.set(wScale, hScale, zScale);
         this.dummyObj.updateMatrix();
         buttressInst.setMatrixAt(i, this.dummyObj.matrix);
 
@@ -4474,8 +4988,10 @@ totalEmissiveRadiance += terrainEmissive;`
       this.staticGroup.add(buttressInst);
     }
 
-    // 3. Broad-base Cliff-Toe Talus Boulders tucked within 0.13m cliff toes
-    const talusCandidates = interiorSegs.filter((e) => e.nbClearForTalus && e.hash2 < 0.5);
+    // 3. Broad-base Cliff-Toe Talus Boulders + 45° Corner Talus Slabs
+    const talusCandidates = interiorSegs.filter(
+      (e) => e.nbClearForTalus && (e.isCornerChamfer || e.hash2 < 0.5)
+    );
     if (talusCandidates.length > 0) {
       const talusGeo = createTalusScatterGeometry();
       const talusMat = createToroidalAtlasMaterial(
@@ -4494,20 +5010,27 @@ totalEmissiveRadiance += terrainEmissive;`
       talusInst.castShadow = true;
       talusInst.receiveShadow = true;
       talusInst.setColorAt(0, new THREE.Color(0xffffff));
+      const talusClearable: ClearablePropInstance[] = [];
 
       for (let i = 0; i < talusCandidates.length; i++) {
         const e = talusCandidates[i];
-        const outDist = 0.115 + e.hash * 0.025;
-        const alongShift = (e.hash - 0.5) * 0.3;
+        const outDist = e.isCornerChamfer ? 0.16 + e.hash * 0.04 : 0.115 + e.hash * 0.025;
+        const alongShift = e.isCornerChamfer ? 0 : (e.hash - 0.5) * 0.3;
         const bx = e.wx + Math.sin(e.yaw) * outDist + Math.cos(e.yaw) * alongShift;
         const bz = e.wz + Math.cos(e.yaw) * outDist - Math.sin(e.yaw) * alongShift;
 
         this.dummyObj.position.set(bx, e.botY, bz);
-        this.dummyObj.rotation.set(0, e.yaw + (e.hash2 - 0.5) * 0.45, 0);
-        const s = 0.8 + e.hash2 * 0.38;
-        this.dummyObj.scale.set(s, s * (0.85 + e.hash * 0.25), s * 0.82);
+        const yawJitter = e.isCornerChamfer ? (e.hash2 - 0.5) * 0.2 : (e.hash2 - 0.5) * 0.45;
+        this.dummyObj.rotation.set(0, e.yaw + yawJitter, 0);
+        const s = (e.isCornerChamfer ? 1.05 : 0.8) + e.hash2 * 0.36;
+        this.dummyObj.scale.set(
+          e.isCornerChamfer ? s * 1.24 : s,
+          s * (0.85 + e.hash * 0.25),
+          e.isCornerChamfer ? s * 0.96 : s * 0.82
+        );
         this.dummyObj.updateMatrix();
         talusInst.setMatrixAt(i, this.dummyObj.matrix);
+        talusClearable.push({ wx: bx, wz: bz, baseMatrix: this.dummyObj.matrix.clone() });
 
         if (e.elev >= 2) {
           this.scratchColor.setRGB(0.86, 0.76, 0.72);
@@ -4518,13 +5041,14 @@ totalEmissiveRadiance += terrainEmissive;`
       }
       talusInst.instanceMatrix.needsUpdate = true;
       if (talusInst.instanceColor) talusInst.instanceColor.needsUpdate = true;
+      this.clearableResourceGroups.push({ mesh: talusInst, instances: talusClearable });
       this.staticGroup.add(talusInst);
     }
   }
 
   /**
-   * Builds per-face atlas-mapped 3D Endfield industrial ramp retaining curbs,
-   * corner guide bollards, and brass-edged anti-slip steel deck tread ribs.
+   * Builds per-face atlas-mapped 3D industrial ramp retaining walls, corner guide bollards,
+   * and heavy weathered timber/dark-iron railroad cross-ties visible even beside conveyor belts.
    */
   private buildRampArchitecture(
     state: WorldState,
@@ -4555,6 +5079,7 @@ totalEmissiveRadiance += terrainEmissive;`
 
     const curbs: CurbPlacement[] = [];
     const treads: TreadPlacement[] = [];
+    const stringers: CurbPlacement[] = [];
     const bollards: BollardPlacement[] = [];
 
     for (let z = 0; z < MAP_SIZE; z++) {
@@ -4571,7 +5096,7 @@ totalEmissiveRadiance += terrainEmissive;`
 
         if (spanInfo.axis === 'ns') {
           const pitch = Math.atan2(hNW - hSW, 1.0);
-          const slopeLen = Math.hypot(1.0, hNW - hSW) + 0.025;
+          const slopeLen = Math.hypot(1.0, hNW - hSW) + 0.03;
           const westOuter = x === spanInfo.xStart;
           const eastOuter = x === spanInfo.xEnd;
           const northEnd = z === spanInfo.zStart;
@@ -4579,40 +5104,56 @@ totalEmissiveRadiance += terrainEmissive;`
 
           if (westOuter) {
             curbs.push({
-              wx: x + 0.095,
+              wx: x + 0.035,
               wy: (hNW + hSW) * 0.5,
               wz: z + 0.5,
               yaw: 0,
               pitch,
               slopeLen,
             });
-            if (northEnd) bollards.push({ wx: x + 0.095, wy: hNW, wz: z + 0.06 });
-            if (southEnd) bollards.push({ wx: x + 0.095, wy: hSW, wz: z + 0.94 });
+            stringers.push({
+              wx: x + 0.19,
+              wy: (hNW + hSW) * 0.5 + 0.018,
+              wz: z + 0.5,
+              yaw: 0,
+              pitch,
+              slopeLen,
+            });
+            if (northEnd) bollards.push({ wx: x + 0.035, wy: hNW, wz: z + 0.05 });
+            if (southEnd) bollards.push({ wx: x + 0.035, wy: hSW, wz: z + 0.95 });
           }
 
           if (eastOuter) {
             curbs.push({
-              wx: x + 0.905,
+              wx: x + 0.965,
               wy: (hNE + hSE) * 0.5,
               wz: z + 0.5,
               yaw: 0,
               pitch,
               slopeLen,
             });
-            if (northEnd) bollards.push({ wx: x + 0.905, wy: hNE, wz: z + 0.06 });
-            if (southEnd) bollards.push({ wx: x + 0.905, wy: hSE, wz: z + 0.94 });
+            stringers.push({
+              wx: x + 0.81,
+              wy: (hNE + hSE) * 0.5 + 0.018,
+              wz: z + 0.5,
+              yaw: 0,
+              pitch,
+              slopeLen,
+            });
+            if (northEnd) bollards.push({ wx: x + 0.965, wy: hNE, wz: z + 0.05 });
+            if (southEnd) bollards.push({ wx: x + 0.965, wy: hSE, wz: z + 0.95 });
           }
 
-          const xLeft = westOuter ? 0.22 : 0.04;
-          const xRight = eastOuter ? 0.78 : 0.96;
+          const xLeft = westOuter ? 0.12 : 0.0;
+          const xRight = eastOuter ? 0.88 : 1.0;
           const treadWidth = xRight - xLeft;
           const treadCx = x + (xLeft + xRight) * 0.5;
 
-          for (const fz of [0.2, 0.5, 0.8]) {
+          for (const fz of [0.18, 0.5, 0.82]) {
             const ty = THREE.MathUtils.lerp(hNW, hSW, fz);
             treads.push({
               wx: treadCx,
-              wy: ty + 0.012,
+              wy: ty + 0.016,
               wz: z + fz,
               yaw: 0,
               pitch,
@@ -4621,7 +5162,7 @@ totalEmissiveRadiance += terrainEmissive;`
           }
         } else if (spanInfo.axis === 'ew') {
           const pitch = Math.atan2(hNW - hNE, 1.0);
-          const slopeLen = Math.hypot(1.0, hNW - hNE) + 0.025;
+          const slopeLen = Math.hypot(1.0, hNW - hNE) + 0.03;
           const northOuter = z === spanInfo.zStart;
           const southOuter = z === spanInfo.zEnd;
           const westEnd = x === spanInfo.xStart;
@@ -4631,38 +5172,54 @@ totalEmissiveRadiance += terrainEmissive;`
             curbs.push({
               wx: x + 0.5,
               wy: (hNW + hNE) * 0.5,
-              wz: z + 0.095,
+              wz: z + 0.035,
               yaw: Math.PI * 0.5,
               pitch,
               slopeLen,
             });
-            if (westEnd) bollards.push({ wx: x + 0.06, wy: hNW, wz: z + 0.095 });
-            if (eastEnd) bollards.push({ wx: x + 0.94, wy: hNE, wz: z + 0.095 });
+            stringers.push({
+              wx: x + 0.5,
+              wy: (hNW + hNE) * 0.5 + 0.018,
+              wz: z + 0.19,
+              yaw: Math.PI * 0.5,
+              pitch,
+              slopeLen,
+            });
+            if (westEnd) bollards.push({ wx: x + 0.05, wy: hNW, wz: z + 0.035 });
+            if (eastEnd) bollards.push({ wx: x + 0.95, wy: hNE, wz: z + 0.035 });
           }
 
           if (southOuter) {
             curbs.push({
               wx: x + 0.5,
               wy: (hSW + hSE) * 0.5,
-              wz: z + 0.905,
+              wz: z + 0.965,
               yaw: Math.PI * 0.5,
               pitch,
               slopeLen,
             });
-            if (westEnd) bollards.push({ wx: x + 0.06, wy: hSW, wz: z + 0.905 });
-            if (eastEnd) bollards.push({ wx: x + 0.94, wy: hSE, wz: z + 0.905 });
+            stringers.push({
+              wx: x + 0.5,
+              wy: (hSW + hSE) * 0.5 + 0.018,
+              wz: z + 0.81,
+              yaw: Math.PI * 0.5,
+              pitch,
+              slopeLen,
+            });
+            if (westEnd) bollards.push({ wx: x + 0.05, wy: hSW, wz: z + 0.965 });
+            if (eastEnd) bollards.push({ wx: x + 0.95, wy: hSE, wz: z + 0.965 });
           }
 
-          const zTop = northOuter ? 0.22 : 0.04;
-          const zBot = southOuter ? 0.78 : 0.96;
+          const zTop = northOuter ? 0.12 : 0.0;
+          const zBot = southOuter ? 0.88 : 1.0;
           const treadWidth = zBot - zTop;
           const treadCz = z + (zTop + zBot) * 0.5;
 
-          for (const fx of [0.2, 0.5, 0.8]) {
+          for (const fx of [0.18, 0.5, 0.82]) {
             const ty = THREE.MathUtils.lerp(hNW, hNE, fx);
             treads.push({
               wx: x + fx,
-              wy: ty + 0.012,
+              wy: ty + 0.016,
               wz: treadCz,
               yaw: Math.PI * 0.5,
               pitch,
@@ -4693,14 +5250,42 @@ totalEmissiveRadiance += terrainEmissive;`
       this.staticGroup.add(curbInst);
     }
 
-    if (treads.length > 0) {
-      const treadGeo = createUvBoxGeometry(1.0, 0.024, 0.11, {
-        py: 'steel_ribbing',
-        pz: 'brass_instrument_trim',
-        nz: 'brass_instrument_trim',
+    if (stringers.length > 0) {
+      const stringerGeo = createUvBoxGeometry(0.068, 0.036, 1.0, {
+        py: 'brass_instrument_trim',
         all: 'highvolt_carbon',
       });
+      const stringerInst = new THREE.InstancedMesh(
+        stringerGeo,
+        facilityAtlasMat,
+        stringers.length
+      );
+      stringerInst.castShadow = true;
+      stringerInst.receiveShadow = true;
+
+      for (let i = 0; i < stringers.length; i++) {
+        const st = stringers[i];
+        this.dummyObj.position.set(st.wx, st.wy, st.wz);
+        this.dummyObj.rotation.set(st.pitch, st.yaw, 0);
+        this.dummyObj.scale.set(1, 1, st.slopeLen);
+        this.dummyObj.updateMatrix();
+        stringerInst.setMatrixAt(i, this.dummyObj.matrix);
+      }
+      stringerInst.instanceMatrix.needsUpdate = true;
+      this.staticGroup.add(stringerInst);
+    }
+
+    if (treads.length > 0) {
+      const treadGeo = createUvBoxGeometry(1.0, 0.044, 0.155, {
+        py: 'foundry_corten',
+        pz: 'highvolt_carbon',
+        nz: 'highvolt_carbon',
+        px: 'brass_instrument_trim',
+        nx: 'brass_instrument_trim',
+        all: 'slate_armor',
+      });
       const treadInst = new THREE.InstancedMesh(treadGeo, facilityAtlasMat, treads.length);
+      treadInst.castShadow = true;
       treadInst.receiveShadow = true;
 
       for (let i = 0; i < treads.length; i++) {
@@ -4814,7 +5399,7 @@ totalEmissiveRadiance += terrainEmissive;`
     const quartzPatches = this.extractResourcePatches(state, 'quartz', quartzTiles);
     const vitaPatches = this.extractResourcePatches(state, 'vita_patch', vitaTiles);
 
-    // 1. Broad-Base Angular Basalt Escarpment Ridges grouped into 3 natural overlapping arcs per crater
+    // 1. Low-Profile Asymmetric Perimeter Rock Crags hugging actual resource seam contours (ZERO circles!)
     interface EscarpmentInstance {
       wx: number;
       wy: number;
@@ -4831,51 +5416,94 @@ totalEmissiveRadiance += terrainEmissive;`
     const allOrePatches = [...ferriumPatches, ...quartzPatches];
     for (let pIdx = 0; pIdx < allOrePatches.length; pIdx++) {
       const patch = allOrePatches[pIdx];
-      const arcCount = 3;
-      const basePhase = tileHash2(pIdx, 13, 311) * Math.PI * 2;
+      // Leave one whole side of the seam open so mining rigs & conveyor belts have clean natural entry
+      const openAngle = tileHash2(pIdx, 17, 311) * Math.PI * 2;
+      const openDirX = Math.cos(openAngle);
+      const openDirZ = Math.sin(openAngle);
 
-      for (let arc = 0; arc < arcCount; arc++) {
-        const arcCenterAngle = basePhase + (arc / arcCount) * Math.PI * 2;
-        // 5 overlapping wedges per ridge arc: low tail -> medium shoulder -> main crest -> shoulder -> tail
-        const offsets: Array<[number, number, number]> = [
-          [-0.42, 0.52, 0.56],
-          [-0.21, 0.88, 0.86],
-          [0.0, 1.18, 1.12],
-          [0.21, 0.85, 0.82],
-          [0.41, 0.5, 0.54],
-        ];
+      interface BoundaryTile {
+        tx: number;
+        tz: number;
+        gxOut: number;
+        gzOut: number;
+        perimOrder: number;
+      }
+      const boundaryTiles: BoundaryTile[] = [];
 
-        for (let k = 0; k < offsets.length; k++) {
-          const [angOff, wScale, hScale] = offsets[k];
-          const hJitter = tileHash2(pIdx * 29 + arc * 7 + k, k, 503);
-          const angle = arcCenterAngle + angOff + (hJitter - 0.5) * 0.05;
-          const rimR = patch.radius + 0.14 + (hJitter - 0.5) * 0.16;
-          const rx = patch.cx + Math.cos(angle) * rimR;
-          const rz = patch.cz + Math.sin(angle) * rimR;
-          const ix = Math.floor(rx);
-          const iz = Math.floor(rz);
-          if (!inBounds(ix, iz)) continue;
+      for (let i = 0; i < patch.tiles.length; i++) {
+        const [tx, tz] = patch.tiles[i];
+        let outX = 0;
+        let outZ = 0;
+        let hasEmptyNeighbor = false;
 
-          const rIdx = tileIdx(ix, iz);
-          if (state.elevations[rIdx] !== patch.elev || state.ramps[rIdx] !== 0) continue;
-          if (state.buildingGrid[rIdx] > 0 || isNearNest(rx, rz)) continue;
-
-          const ry = this.sampleSurfaceHeight(state, rx, rz);
-          // Orient local +Z radially outward so steep escarpment faces inward (-Z) toward crater pit
-          const tangentOutYaw = Math.atan2(Math.cos(angle), Math.sin(angle));
-
-          escarpments.push({
-            wx: rx,
-            wy: ry,
-            wz: rz,
-            yaw: tangentOutYaw + (hJitter - 0.5) * 0.16,
-            sx: wScale * (0.95 + hJitter * 0.22),
-            sy: hScale * (0.9 + hJitter * 0.25),
-            sz: wScale * (0.92 + hJitter * 0.18),
-            isQuartz: patch.kind === 'quartz',
-            elev: patch.elev,
-          });
+        for (let d = 0; d < 4; d++) {
+          const nx = tx + DIR_DX[d];
+          const nz = tz + DIR_DZ[d];
+          if (!inBounds(nx, nz) || state.resources[tileIdx(nx, nz)] === 'none') {
+            hasEmptyNeighbor = true;
+            outX += DIR_DX[d];
+            outZ += DIR_DZ[d];
+          }
         }
+        if (!hasEmptyNeighbor) continue;
+
+        const relX = tx + 0.5 - patch.cx;
+        const relZ = tz + 0.5 - patch.cz;
+        const relLen = Math.max(0.5, Math.hypot(relX, relZ));
+        if ((relX * openDirX + relZ * openDirZ) / relLen > 0.14) {
+          // Skip this entire open side of the seam
+          continue;
+        }
+
+        const outLen = Math.hypot(outX, outZ);
+        const gxOut = outLen > 1e-4 ? outX / outLen : relX / relLen;
+        const gzOut = outLen > 1e-4 ? outZ / outLen : relZ / relLen;
+
+        boundaryTiles.push({
+          tx,
+          tz,
+          gxOut,
+          gzOut,
+          perimOrder: Math.atan2(relZ, relX),
+        });
+      }
+
+      boundaryTiles.sort((a, b) => a.perimOrder - b.perimOrder);
+
+      // Irregularly subsample every 3rd-4th actual perimeter tile along the contour
+      let bCursor = Math.floor(tileHash2(pIdx, 23, 401) * 2);
+      while (bCursor < boundaryTiles.length) {
+        const bt = boundaryTiles[bCursor];
+        const hJitter = tileHash2(bt.tx, bt.tz, 503);
+        const hJitter2 = tileHash2(bt.tx, bt.tz, 619);
+        bCursor += hJitter > 0.48 ? 4 : 3;
+
+        const outShift = 0.44 + (hJitter - 0.5) * 0.22;
+        const tangShift = (hJitter2 - 0.5) * 0.34;
+        const rx = bt.tx + 0.5 + bt.gxOut * outShift - bt.gzOut * tangShift;
+        const rz = bt.tz + 0.5 + bt.gzOut * outShift + bt.gxOut * tangShift;
+        const ix = Math.floor(rx);
+        const iz = Math.floor(rz);
+        if (!inBounds(ix, iz)) continue;
+
+        const rIdx = tileIdx(ix, iz);
+        if (state.elevations[rIdx] !== patch.elev || state.ramps[rIdx] !== 0) continue;
+        if (isNearNest(rx, rz)) continue;
+
+        const ry = this.sampleSurfaceHeight(state, rx, rz);
+        const outYaw = Math.atan2(bt.gxOut, bt.gzOut) + (hJitter - 0.5) * 0.38;
+
+        escarpments.push({
+          wx: rx,
+          wy: ry,
+          wz: rz,
+          yaw: outYaw,
+          sx: (0.72 + hJitter * 0.36) * 0.9,
+          sy: (0.82 + hJitter2 * 0.34) * 0.55,
+          sz: (0.68 + hJitter * 0.28) * 0.88,
+          isQuartz: patch.kind === 'quartz',
+          elev: patch.elev,
+        });
       }
     }
 
@@ -4897,6 +5525,7 @@ totalEmissiveRadiance += terrainEmissive;`
       escInst.castShadow = true;
       escInst.receiveShadow = true;
       escInst.setColorAt(0, new THREE.Color(0xffffff));
+      const escClearable: ClearablePropInstance[] = [];
 
       for (let i = 0; i < escarpments.length; i++) {
         const esc = escarpments[i];
@@ -4905,6 +5534,7 @@ totalEmissiveRadiance += terrainEmissive;`
         this.dummyObj.scale.set(esc.sx, esc.sy, esc.sz);
         this.dummyObj.updateMatrix();
         escInst.setMatrixAt(i, this.dummyObj.matrix);
+        escClearable.push({ wx: esc.wx, wz: esc.wz, baseMatrix: this.dummyObj.matrix.clone() });
 
         if (esc.isQuartz) {
           this.scratchColor.setRGB(0.74, 0.86, 0.96);
@@ -4917,77 +5547,113 @@ totalEmissiveRadiance += terrainEmissive;`
       }
       escInst.instanceMatrix.needsUpdate = true;
       if (escInst.instanceColor) escInst.instanceColor.needsUpdate = true;
+      this.clearableResourceGroups.push({ mesh: escInst, instances: escClearable });
       this.staticGroup.add(escInst);
     }
 
-    // 2. Ferrium Ore Craters: Broad Magnetite Host Matrix + Gleaming Copper-Amber Metallic Veins
+    // 2. Ferrium Ore Seams: Low-Relief Craggy Rusty-Ironstone Matrix + Rusty-Copper Factorio Nuggets
     if (ferriumTiles.length > 0) {
+      const maxFerriumInstances = ferriumTiles.length * 2;
       const matrixGeo = createMagnetiteMatrixGeometry();
       const matrixMat = createToroidalAtlasMaterial(
         tex.overlayAtlasAlbedo,
         tex.overlayAtlasBump,
         TOROIDAL_QUAD_ORIGINS.bottomLeft,
         {
-          color: 0x8a7e78,
-          bumpScale: 0.04,
-          roughness: 0.72,
-          metalness: 0.48,
+          color: 0x6e5344,
+          bumpScale: 0.045,
+          roughness: 0.78,
+          metalness: 0.44,
           flatShading: true,
           cacheKey: 'ferrium-magnetite-matrix',
         }
       );
-      const matrixInst = new THREE.InstancedMesh(matrixGeo, matrixMat, ferriumTiles.length);
+      const matrixInst = new THREE.InstancedMesh(matrixGeo, matrixMat, maxFerriumInstances);
       matrixInst.castShadow = true;
       matrixInst.receiveShadow = true;
 
       const ferriumGeo = createFerriumClusterGeometry();
       const ferriumMat = new THREE.MeshStandardMaterial({
-        color: 0xea8b1e,
-        emissive: 0x7c2d12,
-        emissiveIntensity: 0.3,
-        metalness: 0.85,
-        roughness: 0.22,
+        color: 0xd97228,
+        emissive: 0x5c2008,
+        emissiveIntensity: 0.16,
+        metalness: 0.78,
+        roughness: 0.28,
         flatShading: true,
       });
-      const ferriumInst = new THREE.InstancedMesh(ferriumGeo, ferriumMat, ferriumTiles.length);
+      const ferriumInst = new THREE.InstancedMesh(ferriumGeo, ferriumMat, maxFerriumInstances);
       ferriumInst.castShadow = true;
       ferriumInst.receiveShadow = true;
       ferriumInst.setColorAt(0, new THREE.Color(0xffffff));
+
+      const matrixClearable: ClearablePropInstance[] = [];
+      const ferriumClearable: ClearablePropInstance[] = [];
 
       let writeIdx = 0;
       for (const patch of ferriumPatches) {
         for (const [tx, tz] of patch.tiles) {
           const h1 = tileHash(tx, tz);
           const h2 = tileHash2(tx, tz, 31);
-          const wx = tx + 0.5 + (h1 - 0.5) * 0.52;
-          const wz = tz + 0.5 + (h2 - 0.5) * 0.52;
-          if (isNearNest(wx, wz)) continue;
+          const wx = tx + 0.5 + (h1 - 0.5) * 0.54;
+          const wz = tz + 0.5 + (h2 - 0.5) * 0.54;
+          if (!isNearNest(wx, wz)) {
+            const wy = this.sampleSurfaceHeight(state, wx, wz);
+            const distRatio = Math.min(
+              1,
+              Math.hypot(wx - patch.cx, wz - patch.cz) / Math.max(1, patch.radius)
+            );
+            const richness = 1.26 - distRatio * 0.4;
 
-          const wy = this.sampleSurfaceHeight(state, wx, wz);
-          const distRatio = Math.min(
-            1,
-            Math.hypot(wx - patch.cx, wz - patch.cz) / Math.max(1, patch.radius)
-          );
-          const richness = 1.24 - distRatio * 0.42;
+            this.dummyObj.position.set(wx, wy, wz);
+            this.dummyObj.rotation.set(0, h1 * Math.PI * 2, 0);
+            const ms = (0.88 + h2 * 0.34) * richness;
+            this.dummyObj.scale.set(ms * 0.82, ms * 0.9 * 0.52, ms * 0.82);
+            this.dummyObj.updateMatrix();
+            matrixInst.setMatrixAt(writeIdx, this.dummyObj.matrix);
+            matrixClearable.push({ wx, wz, baseMatrix: this.dummyObj.matrix.clone() });
 
-          this.dummyObj.position.set(wx, wy, wz);
-          this.dummyObj.rotation.set(0, h1 * Math.PI * 2, 0);
-          const ms = (0.85 + h2 * 0.32) * richness;
-          this.dummyObj.scale.set(ms, ms * 0.9, ms);
-          this.dummyObj.updateMatrix();
-          matrixInst.setMatrixAt(writeIdx, this.dummyObj.matrix);
+            this.dummyObj.rotation.set(0, h2 * Math.PI * 2, 0);
+            const vs = (0.82 + h1 * 0.4) * richness;
+            this.dummyObj.scale.set(vs * 0.82, vs * (0.95 + h2 * 0.32) * 0.52, vs * 0.82);
+            this.dummyObj.updateMatrix();
+            ferriumInst.setMatrixAt(writeIdx, this.dummyObj.matrix);
+            ferriumClearable.push({ wx, wz, baseMatrix: this.dummyObj.matrix.clone() });
 
-          this.dummyObj.rotation.set(0, h2 * Math.PI * 2, 0);
-          const vs = (0.78 + h1 * 0.38) * richness;
-          this.dummyObj.scale.set(vs, vs * (0.95 + h2 * 0.32), vs);
-          this.dummyObj.updateMatrix();
-          ferriumInst.setMatrixAt(writeIdx, this.dummyObj.matrix);
+            this.scratchColor
+              .setHex(0xffffff)
+              .offsetHSL((h1 - 0.5) * 0.035, 0, (h2 - 0.5) * 0.12);
+            ferriumInst.setColorAt(writeIdx, this.scratchColor);
+            writeIdx++;
+          }
 
-          this.scratchColor
-            .setHex(0xffffff)
-            .offsetHSL((h1 - 0.5) * 0.03, 0, (h2 - 0.5) * 0.1);
-          ferriumInst.setColorAt(writeIdx, this.scratchColor);
-          writeIdx++;
+          // Secondary interstitial rusty-copper ore cluster across tile seams for organic Factorio vein density!
+          const h3 = tileHash2(tx, tz, 137);
+          if (h3 < 0.54 && writeIdx < maxFerriumInstances) {
+            const sx = tx + 0.94 + (h2 - 0.5) * 0.28;
+            const sz = tz + 0.92 + (h1 - 0.5) * 0.28;
+            const six = Math.floor(sx);
+            const siz = Math.floor(sz);
+            if (
+              inBounds(six, siz) &&
+              state.resources[tileIdx(six, siz)] === 'ferrium' &&
+              !isNearNest(sx, sz)
+            ) {
+              const sy = this.sampleSurfaceHeight(state, sx, sz);
+              const subS = 0.56 + h3 * 0.34;
+              this.dummyObj.position.set(sx, sy, sz);
+              this.dummyObj.rotation.set(0, h3 * Math.PI * 2, 0);
+              this.dummyObj.scale.set(subS * 0.82, subS * 0.86 * 0.52, subS * 0.82);
+              this.dummyObj.updateMatrix();
+              const subBaseMat = this.dummyObj.matrix.clone();
+              matrixInst.setMatrixAt(writeIdx, subBaseMat);
+              ferriumInst.setMatrixAt(writeIdx, subBaseMat);
+              matrixClearable.push({ wx: sx, wz: sz, baseMatrix: subBaseMat });
+              ferriumClearable.push({ wx: sx, wz: sz, baseMatrix: subBaseMat.clone() });
+              this.scratchColor.setHex(0xfbbf77);
+              ferriumInst.setColorAt(writeIdx, this.scratchColor);
+              writeIdx++;
+            }
+          }
         }
       }
 
@@ -4996,18 +5662,24 @@ totalEmissiveRadiance += terrainEmissive;`
       matrixInst.instanceMatrix.needsUpdate = true;
       ferriumInst.instanceMatrix.needsUpdate = true;
       if (ferriumInst.instanceColor) ferriumInst.instanceColor.needsUpdate = true;
+      if (writeIdx > 0) {
+        this.clearableResourceGroups.push(
+          { mesh: matrixInst, instances: matrixClearable },
+          { mesh: ferriumInst, instances: ferriumClearable }
+        );
+      }
       this.staticGroup.add(matrixInst);
       this.staticGroup.add(ferriumInst);
     }
 
-    // 3. Aether Quartz Craters: Opaque Deep Sapphire-Cyan Prisms (gleaming sunlit facets + jewel-teal shadows!)
+    // 3. Crystalline Blue Quartz Seams: Low-Relief Craggy Sapphire-Sky Prisms
     if (quartzTiles.length > 0) {
       const maxQuartzInstances = quartzTiles.length * 2;
       const geodeGeo = createMagnetiteMatrixGeometry();
       const geodeMat = new THREE.MeshStandardMaterial({
-        color: 0x243b4d,
-        roughness: 0.72,
-        metalness: 0.26,
+        color: 0x1e3244,
+        roughness: 0.74,
+        metalness: 0.28,
         flatShading: true,
       });
       const geodeInst = new THREE.InstancedMesh(geodeGeo, geodeMat, maxQuartzInstances);
@@ -5016,11 +5688,11 @@ totalEmissiveRadiance += terrainEmissive;`
 
       const quartzGeo = createQuartzClusterGeometry();
       this.quartzSpireMat = new THREE.MeshStandardMaterial({
-        color: 0x2294c7,
-        emissive: 0x0369a1,
-        emissiveIntensity: 0.34,
-        metalness: 0.15,
-        roughness: 0.16,
+        color: 0x38bdf8,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.28,
+        metalness: 0.18,
+        roughness: 0.18,
         transparent: false,
         flatShading: true,
       });
@@ -5032,6 +5704,9 @@ totalEmissiveRadiance += terrainEmissive;`
       quartzInst.castShadow = true;
       quartzInst.receiveShadow = true;
       quartzInst.setColorAt(0, new THREE.Color(0xffffff));
+
+      const geodeClearable: ClearablePropInstance[] = [];
+      const quartzClearable: ClearablePropInstance[] = [];
 
       let writeIdx = 0;
       for (const patch of quartzPatches) {
@@ -5051,15 +5726,17 @@ totalEmissiveRadiance += terrainEmissive;`
             this.dummyObj.position.set(wx, wy, wz);
             this.dummyObj.rotation.set(0, h2 * Math.PI * 2, 0);
             const gs = (0.8 + h1 * 0.28) * richness;
-            this.dummyObj.scale.set(gs, gs * 0.8, gs);
+            this.dummyObj.scale.set(gs * 0.82, gs * 0.8 * 0.52, gs * 0.82);
             this.dummyObj.updateMatrix();
             geodeInst.setMatrixAt(writeIdx, this.dummyObj.matrix);
+            geodeClearable.push({ wx, wz, baseMatrix: this.dummyObj.matrix.clone() });
 
             this.dummyObj.rotation.set(0, h1 * Math.PI * 2, 0);
             const qs = (0.8 + h2 * 0.42) * richness;
-            this.dummyObj.scale.set(qs, qs * (0.94 + h1 * 0.34), qs);
+            this.dummyObj.scale.set(qs * 0.82, qs * (0.94 + h1 * 0.34) * 0.52, qs * 0.82);
             this.dummyObj.updateMatrix();
             quartzInst.setMatrixAt(writeIdx, this.dummyObj.matrix);
+            quartzClearable.push({ wx, wz, baseMatrix: this.dummyObj.matrix.clone() });
 
             this.scratchColor
               .setHex(0xffffff)
@@ -5084,10 +5761,13 @@ totalEmissiveRadiance += terrainEmissive;`
               const subS = 0.52 + h3 * 0.32;
               this.dummyObj.position.set(sx, sy, sz);
               this.dummyObj.rotation.set(0, h3 * Math.PI * 2, 0);
-              this.dummyObj.scale.set(subS, subS * 0.85, subS);
+              this.dummyObj.scale.set(subS * 0.82, subS * 0.85 * 0.52, subS * 0.82);
               this.dummyObj.updateMatrix();
-              geodeInst.setMatrixAt(writeIdx, this.dummyObj.matrix);
-              quartzInst.setMatrixAt(writeIdx, this.dummyObj.matrix);
+              const subBaseMat = this.dummyObj.matrix.clone();
+              geodeInst.setMatrixAt(writeIdx, subBaseMat);
+              quartzInst.setMatrixAt(writeIdx, subBaseMat);
+              geodeClearable.push({ wx: sx, wz: sz, baseMatrix: subBaseMat });
+              quartzClearable.push({ wx: sx, wz: sz, baseMatrix: subBaseMat.clone() });
               this.scratchColor.setHex(0xe0f7ff);
               quartzInst.setColorAt(writeIdx, this.scratchColor);
               writeIdx++;
@@ -5101,6 +5781,12 @@ totalEmissiveRadiance += terrainEmissive;`
       geodeInst.instanceMatrix.needsUpdate = true;
       quartzInst.instanceMatrix.needsUpdate = true;
       if (quartzInst.instanceColor) quartzInst.instanceColor.needsUpdate = true;
+      if (writeIdx > 0) {
+        this.clearableResourceGroups.push(
+          { mesh: geodeInst, instances: geodeClearable },
+          { mesh: quartzInst, instances: quartzClearable }
+        );
+      }
       this.staticGroup.add(geodeInst);
       this.staticGroup.add(quartzInst);
     }
@@ -5159,6 +5845,11 @@ totalEmissiveRadiance += terrainEmissive;`
       bulbInst.receiveShadow = true;
       bulbInst.setColorAt(0, new THREE.Color(0xffffff));
 
+      const padClearable: ClearablePropInstance[] = [];
+      const frondClearable: ClearablePropInstance[] = [];
+      const calyxClearable: ClearablePropInstance[] = [];
+      const bulbClearable: ClearablePropInstance[] = [];
+
       let padWrite = 0;
       let bulbWrite = 0;
 
@@ -5182,11 +5873,13 @@ totalEmissiveRadiance += terrainEmissive;`
             this.dummyObj.scale.set(lushScale * 1.12, lushScale, lushScale * 1.12);
             this.dummyObj.updateMatrix();
             padInst.setMatrixAt(padWrite, this.dummyObj.matrix);
+            padClearable.push({ wx, wz, baseMatrix: this.dummyObj.matrix.clone() });
 
             this.dummyObj.rotation.set(0, h2 * Math.PI * 2, 0);
             this.dummyObj.scale.set(lushScale * 1.06, lushScale * (0.95 + h1 * 0.28), lushScale * 1.06);
             this.dummyObj.updateMatrix();
             frondInst.setMatrixAt(padWrite, this.dummyObj.matrix);
+            frondClearable.push({ wx, wz, baseMatrix: this.dummyObj.matrix.clone() });
             this.scratchColor
               .setHex(0xffffff)
               .offsetHSL((h1 - 0.5) * 0.05, 0, (h2 - 0.5) * 0.12);
@@ -5197,8 +5890,11 @@ totalEmissiveRadiance += terrainEmissive;`
             this.dummyObj.rotation.set(0, h1 * Math.PI * 2, 0);
             this.dummyObj.scale.set(lushScale, lushScale, lushScale);
             this.dummyObj.updateMatrix();
-            calyxInst.setMatrixAt(bulbWrite, this.dummyObj.matrix);
-            bulbInst.setMatrixAt(bulbWrite, this.dummyObj.matrix);
+            const bulbBaseMat = this.dummyObj.matrix.clone();
+            calyxInst.setMatrixAt(bulbWrite, bulbBaseMat);
+            bulbInst.setMatrixAt(bulbWrite, bulbBaseMat);
+            calyxClearable.push({ wx, wz, baseMatrix: bulbBaseMat });
+            bulbClearable.push({ wx, wz, baseMatrix: bulbBaseMat.clone() });
             bulbInst.setColorAt(bulbWrite, this.scratchColor);
             bulbWrite++;
 
@@ -5215,6 +5911,7 @@ totalEmissiveRadiance += terrainEmissive;`
                 amp: 0.08 + hm1 * 0.08,
                 orbit: 0.05 + hm2 * 0.07,
                 scale: 0.025 + hm1 * 0.018,
+                occluded: false,
               });
             }
           }
@@ -5238,8 +5935,11 @@ totalEmissiveRadiance += terrainEmissive;`
               this.dummyObj.rotation.set(0, h3 * Math.PI * 2, 0);
               this.dummyObj.scale.set(subS * 1.15, subS * 0.85, subS * 1.15);
               this.dummyObj.updateMatrix();
-              padInst.setMatrixAt(padWrite, this.dummyObj.matrix);
-              frondInst.setMatrixAt(padWrite, this.dummyObj.matrix);
+              const subPadMat = this.dummyObj.matrix.clone();
+              padInst.setMatrixAt(padWrite, subPadMat);
+              frondInst.setMatrixAt(padWrite, subPadMat);
+              padClearable.push({ wx: ixPos, wz: izPos, baseMatrix: subPadMat });
+              frondClearable.push({ wx: ixPos, wz: izPos, baseMatrix: subPadMat.clone() });
               this.scratchColor.setHex(0xd1fae5).offsetHSL(-0.02, 0, -0.06);
               frondInst.setColorAt(padWrite, this.scratchColor);
               padWrite++;
@@ -5247,8 +5947,11 @@ totalEmissiveRadiance += terrainEmissive;`
               if (h3 < 0.32 && bulbWrite < maxVitaInstances) {
                 this.dummyObj.scale.set(subS * 0.78, subS * 0.78, subS * 0.78);
                 this.dummyObj.updateMatrix();
-                calyxInst.setMatrixAt(bulbWrite, this.dummyObj.matrix);
-                bulbInst.setMatrixAt(bulbWrite, this.dummyObj.matrix);
+                const subBulbMat = this.dummyObj.matrix.clone();
+                calyxInst.setMatrixAt(bulbWrite, subBulbMat);
+                bulbInst.setMatrixAt(bulbWrite, subBulbMat);
+                calyxClearable.push({ wx: ixPos, wz: izPos, baseMatrix: subBulbMat });
+                bulbClearable.push({ wx: ixPos, wz: izPos, baseMatrix: subBulbMat.clone() });
                 bulbInst.setColorAt(bulbWrite, this.scratchColor);
                 bulbWrite++;
               }
@@ -5267,6 +5970,19 @@ totalEmissiveRadiance += terrainEmissive;`
       bulbInst.instanceMatrix.needsUpdate = true;
       if (frondInst.instanceColor) frondInst.instanceColor.needsUpdate = true;
       if (bulbInst.instanceColor) bulbInst.instanceColor.needsUpdate = true;
+
+      if (padWrite > 0) {
+        this.clearableResourceGroups.push(
+          { mesh: padInst, instances: padClearable },
+          { mesh: frondInst, instances: frondClearable }
+        );
+      }
+      if (bulbWrite > 0) {
+        this.clearableResourceGroups.push(
+          { mesh: calyxInst, instances: calyxClearable },
+          { mesh: bulbInst, instances: bulbClearable }
+        );
+      }
 
       this.staticGroup.add(padInst);
       this.staticGroup.add(frondInst);
@@ -5329,8 +6045,8 @@ totalEmissiveRadiance += terrainEmissive;`
     }
     const ridgeSprouts: SproutSeed[] = [];
 
-    let spireCx = 76.0;
-    let spireCz = 18.0;
+    let spireCx = SPIRE_TILE_X + 2.0;
+    let spireCz = SPIRE_TILE_Z + 2.0;
     for (const b of Object.values(state.buildings)) {
       if (b.type === 'orbital_spire') {
         spireCx = b.x + b.w * 0.5;
@@ -5358,7 +6074,7 @@ totalEmissiveRadiance += terrainEmissive;`
     for (let z = 1; z < MAP_SIZE - 1; z++) {
       for (let x = 1; x < MAP_SIZE - 1; x++) {
         const idx = tileIdx(x, z);
-        if (state.ramps[idx] === 1 || state.buildingGrid[idx] > 0) continue;
+        if (state.ramps[idx] === 1) continue;
         if (state.resources[idx] !== 'none') continue;
         if (isTileInLandmarkPad(x, z)) continue;
 
@@ -5385,7 +6101,7 @@ totalEmissiveRadiance += terrainEmissive;`
         const wy = this.sampleSurfaceHeight(state, wx, wz);
 
         if (elev === 0) {
-          // Keep smooth_silt open buildable Basin flats calm & clean; cluster moss tufts along cliff toes & Vita groves
+          // Keep open buildable Lowland flats calm & clean; cluster olive/sedge tufts along cliff toes & Biomass groves
           const chance = nearCliffOrVita ? 0.155 : clusterWave > 0.48 ? 0.022 : 0.003;
           if (h1 < chance) {
             this.floraSeeds.push({
@@ -5397,10 +6113,11 @@ totalEmissiveRadiance += terrainEmissive;`
               scaleXZ: 0.78 + h2 * 0.45,
               scaleY: 0.8 + h1 * 0.55,
               phase: h2 * Math.PI * 2,
+              occluded: false,
             });
-            // Emerald-teal & mossy olive hues matching terrain_basin.jpg crevice moss
+            // Sun-weathered Factorio olive-sedge & mossy green hues
             this.scratchColor
-              .setHex(h2 > 0.45 ? 0x16785a : 0x2f7d4e)
+              .setHex(h2 > 0.45 ? 0x3b6e44 : 0x5c6f3a)
               .offsetHSL((h1 - 0.5) * 0.05, 0, (h2 - 0.5) * 0.1);
             floraColors.push(this.scratchColor.r, this.scratchColor.g, this.scratchColor.b);
           }
@@ -5425,6 +6142,7 @@ totalEmissiveRadiance += terrainEmissive;`
               scaleXZ: 0.72 + h2 * 0.42,
               scaleY: 0.68 + h1 * 0.42,
               phase: h2 * Math.PI * 2,
+              occluded: false,
             });
             // Sun-cured canyon sage, dry olive & warm golden ochre sedge
             this.scratchColor
@@ -5433,16 +6151,16 @@ totalEmissiveRadiance += terrainEmissive;`
             floraColors.push(this.scratchColor.r, this.scratchColor.g, this.scratchColor.b);
           }
         } else if (elev >= 2) {
-          // Channel 3D Aether crystal sprouts along the 4 converging tectonic ley-lines feeding Orbital Spire
+          // Channel 3D Quartz crystal sprouts along the 4 converging tectonic ley-lines feeding Rocket Silo on 160x160
           const warpX = wx + Math.sin(wx * 0.16 + wz * 0.13) * 1.4;
           const warpZ = wz + Math.cos(wx * 0.14 - wz * 0.17) * 1.4;
           const dLey = Math.min(
-            distToSeg(warpX, warpZ, 65.5, 24.5, spireCx, spireCz),
-            distToSeg(warpX, warpZ, 58.5, 24.2, 65.5, 24.5),
-            distToSeg(warpX, warpZ, 85.5, 25.5, spireCx, spireCz),
-            distToSeg(warpX, warpZ, 92.5, 28.5, 85.5, 25.5),
-            distToSeg(warpX, warpZ, 65.5, 6.5, spireCx, spireCz),
-            distToSeg(warpX, warpZ, 88.5, 5.5, spireCx, spireCz),
+            distToSeg(warpX, warpZ, 110.5, 48.0, spireCx, spireCz),
+            distToSeg(warpX, warpZ, 101.5, 54.0, 110.5, 48.0),
+            distToSeg(warpX, warpZ, 145.0, 40.0, spireCx, spireCz),
+            distToSeg(warpX, warpZ, 153.5, 46.5, 145.0, 40.0),
+            distToSeg(warpX, warpZ, 116.0, 14.0, spireCx, spireCz),
+            distToSeg(warpX, warpZ, 146.5, 11.5, spireCx, spireCz),
             Math.max(0, Math.hypot(warpX - spireCx, warpZ - spireCz) - 5.2)
           );
           const onLeyLine = dLey < 2.6;
@@ -5499,37 +6217,40 @@ totalEmissiveRadiance += terrainEmissive;`
     if (ridgeSprouts.length > 0) {
       const sproutGeo = createAmbientCrystalSproutGeometry();
       const sproutMat = new THREE.MeshStandardMaterial({
-        color: 0x268ab8,
-        emissive: 0x0369a1,
-        emissiveIntensity: 0.28,
+        color: 0x38bdf8,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.25,
         roughness: 0.2,
-        metalness: 0.14,
+        metalness: 0.16,
         flatShading: true,
       });
       const sproutInst = new THREE.InstancedMesh(sproutGeo, sproutMat, ridgeSprouts.length);
       sproutInst.castShadow = true;
       sproutInst.receiveShadow = true;
       sproutInst.setColorAt(0, new THREE.Color(0xffffff));
+      const sproutClearable: ClearablePropInstance[] = [];
 
       for (let i = 0; i < ridgeSprouts.length; i++) {
         const sp = ridgeSprouts[i];
         this.dummyObj.position.set(sp.wx, sp.wy, sp.wz);
         this.dummyObj.rotation.set(0, sp.yaw, 0);
-        this.dummyObj.scale.setScalar(sp.scale);
+        this.dummyObj.scale.set(sp.scale * 0.85, sp.scale * 0.62, sp.scale * 0.85);
         this.dummyObj.updateMatrix();
         sproutInst.setMatrixAt(i, this.dummyObj.matrix);
+        sproutClearable.push({ wx: sp.wx, wz: sp.wz, baseMatrix: this.dummyObj.matrix.clone() });
 
         this.scratchColor.setHex(0xffffff).offsetHSL((sp.tint - 0.5) * 0.04, 0, (sp.tint - 0.5) * 0.1);
         sproutInst.setColorAt(i, this.scratchColor);
       }
       sproutInst.instanceMatrix.needsUpdate = true;
       if (sproutInst.instanceColor) sproutInst.instanceColor.needsUpdate = true;
+      this.clearableResourceGroups.push({ mesh: sproutInst, instances: sproutClearable });
       this.staticGroup.add(sproutInst);
     }
 
-    // Drifting Atmospheric Dust (Safe Basin & Canyon) & Sky-Cyan Aether Motes (Anomaly Ridge)
+    // Drifting Atmospheric Dust (Lowlands & Badlands) & Sky-Cyan Quartz Motes (High Crater Rim)
     this.atmoMoteSeeds = [];
-    const moteCount = 140;
+    const moteCount = 260;
     const moteGeo = new THREE.OctahedronGeometry(1, 0);
     this.atmoMoteMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
@@ -6126,14 +6847,30 @@ totalEmissiveRadiance += terrainEmissive;`
         const hSW = corners[cBase + 3] + lift;
 
         const hereBlocked = isTileBlocked(tx, tz);
+        const insideMultiFootprintNorth =
+          (footW > 1 || footH > 1) &&
+          tx >= hx &&
+          tx < hx + footW &&
+          tz > hz &&
+          tz < hz + footH;
+        const insideMultiFootprintWest =
+          (footW > 1 || footH > 1) &&
+          tz >= hz &&
+          tz < hz + footH &&
+          tx > hx &&
+          tx < hx + footW;
 
-        // Always emit North edge (deduplicated with tz - 1's South edge unless height steps!)
-        const northBlocked = hereBlocked || (tz > minTileZ && isTileBlocked(tx, tz - 1));
-        pushSeg(tx, hNW, tz, tx + 1, hNE, tz, northBlocked);
+        // Always emit North edge (unless strictly interior to a multi-tile building hover footprint)
+        if (!insideMultiFootprintNorth) {
+          const northBlocked = hereBlocked || (tz > minTileZ && isTileBlocked(tx, tz - 1));
+          pushSeg(tx, hNW, tz, tx + 1, hNE, tz, northBlocked);
+        }
 
-        // Always emit West edge
-        const westBlocked = hereBlocked || (tx > minTileX && isTileBlocked(tx - 1, tz));
-        pushSeg(tx, hNW, tz, tx, hSW, tz + 1, westBlocked);
+        // Always emit West edge (unless strictly interior to a multi-tile building hover footprint)
+        if (!insideMultiFootprintWest) {
+          const westBlocked = hereBlocked || (tx > minTileX && isTileBlocked(tx - 1, tz));
+          pushSeg(tx, hNW, tz, tx, hSW, tz + 1, westBlocked);
+        }
 
         // Emit South edge ONLY on outer row OR across a cliff height step
         if (tz === maxTileZ) {
@@ -6392,6 +7129,9 @@ totalEmissiveRadiance += terrainEmissive;`
   }
 
   private clearStaticGroup(): void {
+    this.clearableResourceGroups = [];
+    this.lastOccupancyChecksum = -1;
+
     this.quartzSpireMat = null;
     this.vitaBulbMat = null;
     this.vitaSporeMat = null;
@@ -6441,6 +7181,22 @@ totalEmissiveRadiance += terrainEmissive;`
     this.beltPreviewGeoCache.clear();
     this.beltPreviewSlots.length = 0;
     this.activeBeltPreviewCount = 0;
+
+    for (const geo of this.hoverSpriteGeoCache.values()) {
+      geo.dispose();
+    }
+    this.hoverSpriteGeoCache.clear();
+    this.hoverSpriteMat.dispose();
+    this.hoverPylonGeo.dispose();
+    this.hoverPylonFillMat.dispose();
+    this.hoverPylonWireMat.dispose();
+
+    for (const geo of this.hoverLogisticsGeoCache.values()) {
+      geo.dispose();
+    }
+    this.hoverLogisticsGeoCache.clear();
+    this.hoverLogisticsFillMat.dispose();
+    this.hoverLogisticsWireMat.dispose();
 
     this.beltPreviewValidTreadMat.dispose();
     this.beltPreviewInvalidTreadMat.dispose();

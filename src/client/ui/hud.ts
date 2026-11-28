@@ -40,6 +40,7 @@ import {
   type ThumbnailId,
   areThumbnailsBaked,
   bakeInventoryThumbnails,
+  getThumbnailBakeRevision,
   renderTexturedIconHtml,
 } from './texturedThumbnails.ts';
 
@@ -51,8 +52,8 @@ const BUILDABLE_KIT_ORDER: readonly BuildingType[] = [
   'belt_bridge',
   'mining_rig',
   'refiner',
-  'relay_pylon',
   'assembler',
+  'relay_pylon',
   'thermal_bank',
   'planter',
   'pulse_turret',
@@ -67,21 +68,21 @@ const HANDHELD_TOOLS: ReadonlyArray<{
 }> = [
   {
     entry: 'inspect',
-    name: 'Omni-Scanner & Blaster',
-    badge: 'TOOL',
-    summary: 'Inspect facilities, configure recipes/spouts, harvest ore, or fire pulse blaster.',
+    name: 'Field Scanner',
+    badge: 'RIFLE',
+    summary: 'Inspect machines, set recipes & spouts, hand-mine [F], or engage biters.',
   },
   {
     entry: 'demolish',
-    name: 'Plasma Deconstructor',
-    badge: '100% REFUND',
-    summary: 'Dismantle built structures with full material refund or clear ghosts [X].',
+    name: 'Deconstructor',
+    badge: 'REFUND',
+    summary: 'Dismantle machines for full material refund or clear ghosts [X / R-Click].',
   },
   {
     entry: 'copy_bp',
-    name: 'Blueprint Holo-Slate',
-    badge: 'MODULE [C]',
-    summary: 'Drag a selection box over built facilities to save a Shared Team Blueprint.',
+    name: 'Blueprint Book',
+    badge: 'COPY [C]',
+    summary: 'Drag a box over built factory lines to save a Shared Team Blueprint.',
   },
 ];
 
@@ -145,11 +146,11 @@ function quickbarThumbId(entry: QuickbarEntry): ThumbnailId {
 function entryDisplayName(entry: QuickbarEntry): string {
   switch (entry) {
     case 'inspect':
-      return 'Omni-Scanner';
+      return 'Field Scanner';
     case 'demolish':
       return 'Deconstructor';
     case 'copy_bp':
-      return 'Holo-Slate [C]';
+      return 'Blueprints [C]';
     default:
       return shortBuildingName(BUILDINGS[entry]);
   }
@@ -158,31 +159,31 @@ function entryDisplayName(entry: QuickbarEntry): string {
 function shortBuildingName(def: BuildingDef): string {
   switch (def.type) {
     case 'anchor_core':
-      return 'Anchor Core';
+      return 'Command Hub';
     case 'belt':
-      return 'Conveyor Belt';
+      return 'Transport Belt';
     case 'splitter':
       return 'Splitter';
     case 'merger':
-      return 'Merger';
+      return 'Belt Merger';
     case 'belt_bridge':
-      return 'Cross-Bridge';
+      return 'Overpass';
     case 'mining_rig':
-      return 'Mining Rig';
+      return 'Mining Drill';
     case 'refiner':
-      return 'Refiner';
+      return 'Blast Smelter';
     case 'relay_pylon':
-      return 'Relay Pylon';
+      return 'Power Pole';
     case 'assembler':
       return 'Assembler';
     case 'thermal_bank':
-      return 'Thermal Bank';
+      return 'Steam Turbine';
     case 'planter':
-      return 'Planter Dome';
+      return 'Bio-Greenhouse';
     case 'pulse_turret':
-      return 'Pulse Turret';
+      return 'Autocannon';
     case 'stash_port':
-      return 'Stash Port';
+      return 'Logistics Chest';
     default:
       return def.name;
   }
@@ -206,11 +207,27 @@ function computeCraftableCount(state: WorldState, type: BuildingType): number {
   return Number.isFinite(minCount) ? Math.max(0, minCount) : 0;
 }
 
+function compactItemShortLabel(itemId: ItemId): string {
+  switch (itemId) {
+    case 'mech_frame':
+      return 'Gear';
+    case 'ferrium_ore':
+      return 'Ore';
+    case 'stabilizer_core':
+      return 'Core';
+    case 'vita_pod':
+      return 'Bio';
+    default:
+      return ITEMS[itemId].short;
+  }
+}
+
 function renderTexturedCostChips(
   cost: Partial<Record<ItemId, number>>,
   depot?: Record<ItemId, number>,
   iconSize = 18,
-  includeShortName = true
+  includeShortName = true,
+  compactLabels = false
 ): string {
   const entries = Object.entries(cost).filter(([, qty]) => Boolean(qty)) as Array<[ItemId, number]>;
   if (entries.length === 0) {
@@ -221,7 +238,8 @@ function renderTexturedCostChips(
       const def = ITEMS[itemId];
       const have = depot ? (depot[itemId] ?? 0) : qty;
       const shortClass = depot && have < qty ? ' is-short' : '';
-      return `<span class="cost-chip${shortClass}" title="${escapeHtml(def.name)}: ${have} / ${qty}">${renderTexturedIconHtml(`item:${itemId}`, iconSize, def.name)}<strong class="tabular">${qty}</strong>${includeShortName ? `<span>${escapeHtml(def.short)}</span>` : ''}</span>`;
+      const labelText = compactLabels ? compactItemShortLabel(itemId) : def.short;
+      return `<span class="cost-chip${shortClass}" title="${escapeHtml(def.name)}: ${have} / ${qty}">${renderTexturedIconHtml(`item:${itemId}`, iconSize, def.name)}<strong class="tabular">${qty}</strong>${includeShortName ? `<span>${escapeHtml(labelText)}</span>` : ''}</span>`;
     })
     .join('');
 }
@@ -295,6 +313,7 @@ export class HudController {
   private readonly projVec = new THREE.Vector3();
   private readonly activeToasts: ActiveToast[] = [];
   private readonly hudObstacleRects: DOMRect[] = [];
+  private readonly placedLabelRects: Array<{ x: number; y: number; w: number; h: number }> = [];
 
   constructor(net: NetClient, tools: ClientToolState, onToggleCamera: () => void) {
     this.net = net;
@@ -324,6 +343,9 @@ export class HudController {
     this.inventoryTierBadgeEl = this.mustEl('inventory-tier-badge');
     this.inventoryTabsEl = this.mustEl('inventory-tabs');
     this.inventoryBodyEl = this.mustEl('inventory-body');
+
+    this.lastInvOpen = Boolean(this.tools.inventoryOpen);
+    document.body.classList.toggle('inventory-open', this.lastInvOpen);
 
     this.bindDelegatedListeners();
   }
@@ -389,7 +411,7 @@ export class HudController {
     }
 
     if (entry === 'anchor_core' && hasAnchorCoreDeployedOrQueued(state)) {
-      this.pushMilestoneToast('Anchor Core (PAC) is already deployed in Sector 01');
+      this.pushMilestoneToast('Command Hub is already deployed in Sector 01');
       return;
     }
 
@@ -414,7 +436,7 @@ export class HudController {
   }
 
   private bindDelegatedListeners(): void {
-    // Status Pill: Power Overlay, Camera Mode, ADA-7 Bot, Room Invite
+    // Status Pill: Power Overlay, Camera Mode, COMP-7 Bot, Room Invite
     this.powerReadoutEl.addEventListener('click', () => {
       this.tools.showPowerOverlay = !this.tools.showPowerOverlay;
       this.pushMilestoneToast(
@@ -434,8 +456,8 @@ export class HudController {
       sfx.playPlaceGhost();
       this.pushMilestoneToast(
         botActive
-          ? 'ADA-7 Co-op Companion dismissed'
-          : 'ADA-7 Co-op Companion deployed!'
+          ? 'COMP-7 Construction Bot recalled'
+          : 'COMP-7 Construction Bot deployed!'
       );
     });
 
@@ -609,7 +631,7 @@ export class HudController {
         const entry = target.dataset.kitEntry as QuickbarEntry | undefined;
         if (!entry) return;
         if (entry === 'anchor_core' && hasAnchorCoreDeployedOrQueued(this.net.state)) {
-          this.pushMilestoneToast('Anchor Core (PAC) is already deployed in Sector 01');
+          this.pushMilestoneToast('Command Hub is already deployed in Sector 01');
           return;
         }
         this.equipEntry(entry, true);
@@ -652,7 +674,7 @@ export class HudController {
         this.equipEntry('copy_bp', true);
         this.tools.inventoryOpen = false;
         this.pushMilestoneToast(
-          'Blueprint Holo-Slate [C]: Drag a box over built facilities to save for the squad!'
+          'Blueprint Book [C]: Drag a box over built factory lines to save for the squad!'
         );
       }
     });
@@ -666,7 +688,7 @@ export class HudController {
       this.hoveredInventoryEntry = null;
     });
 
-    // Capture-phase [1-8] Quick-Belt binding while hovering a Kit/Tool inside Inventory
+    // Capture-phase [1-8] Toolbelt binding while hovering a Kit/Tool inside Inventory
     window.addEventListener(
       'keydown',
       (e) => {
@@ -695,7 +717,7 @@ export class HudController {
           this.lastQuickbeltSig = '';
           sfx.playPlaceGhost();
           this.pushMilestoneToast(
-            `Bound ${entryDisplayName(entry)} to Quick-Belt Slot [${e.key}]`
+            `Bound ${entryDisplayName(entry)} to Toolbelt Slot [${e.key}]`
           );
         }
       },
@@ -728,7 +750,7 @@ export class HudController {
   }
 
   private iconStateToken(): string {
-    return `${areThumbnailsBaked() ? 1 : 0}:${getTextureLoadState().done ? 1 : 0}`;
+    return `${areThumbnailsBaked() ? 1 : 0}:${getThumbnailBakeRevision()}:${getTextureLoadState().done ? 1 : 0}`;
   }
 
   private updateObjectivePill(state: WorldState): void {
@@ -745,7 +767,7 @@ export class HudController {
         Math.min(100, Math.round((state.wave.timer / Math.max(1, state.wave.duration)) * 100))
       );
       const waveTitle =
-        state.wave.kind === 'spire' ? 'SPIRE FINALE WAVE' : 'OUTPOST DEFENSE WAVE';
+        state.wave.kind === 'spire' ? 'SILO LAUNCH SWARM' : 'OUTPOST BITER WAVE';
       waveHtml = `
         <div class="obj-wave-strip">
           <div class="obj-wave-row">
@@ -757,7 +779,7 @@ export class HudController {
       `;
     }
 
-    // Phase 0: Before Anchor Core (PAC) is solid in world
+    // Phase 0: Before Command Hub is solid in world
     if (!hasAnchorCoreDeployedOrQueued(state, false)) {
       const pacGhost = Object.values(state.ghosts).find((g) => g.type === 'anchor_core') ?? null;
       const weldPct = pacGhost
@@ -771,14 +793,14 @@ export class HudController {
         ${waveHtml}
         <div class="obj-kicker">OBJECTIVE &middot; PHASE 0</div>
         <div class="obj-header-row">
-          ${renderTexturedIconHtml('building:anchor_core', 28, 'Anchor Core (PAC)')}
-          <div class="obj-title">Deploy Anchor Core (PAC)</div>
+          ${renderTexturedIconHtml('building:anchor_core', 28, 'Command Hub')}
+          <div class="obj-title">Deploy Command Hub</div>
         </div>
         ${
           pacGhost
-            ? `<div class="obj-hint">Deploying Orbital PAC... <strong class="tabular">${weldPct}%</strong></div>
+            ? `<div class="obj-hint">Welding Command Hub Foundation... <strong class="tabular">${weldPct}%</strong></div>
                <div class="obj-weld-track"><div class="obj-weld-fill" style="width:${weldPct}%"></div></div>`
-            : '<div class="obj-hint">Select Slot [1] and place your 4&times;4 Hub on flat ground.</div>'
+            : '<div class="obj-hint">Scout the landing clearing and place your 4&times;4 Command Hub [1] near the western Iron Seam to establish power &amp; depot.</div>'
         }
       `;
       return;
@@ -792,12 +814,12 @@ export class HudController {
 
       this.objectivePillEl.innerHTML = `
         ${waveHtml}
-        <div class="obj-kicker">SECTOR 01 &middot; RECLAIMED</div>
-        <div class="obj-title">Orbital Spire Stabilized</div>
+        <div class="obj-kicker">SECTOR 01 &middot; LAUNCH COMPLETE</div>
+        <div class="obj-title">Rocket Stabilizer Silo Active</div>
         <div class="obj-req-chips">
           <span class="obj-req-chip is-met">
-            ${renderTexturedIconHtml('item:stabilizer_core', 20, 'Stabilizer Core')}
-            <span>Endless Sandbox Active</span>
+            ${renderTexturedIconHtml('item:stabilizer_core', 20, 'Rocket Control Core')}
+            <span>Endless Megabase Active</span>
           </span>
         </div>
       `;
@@ -852,8 +874,8 @@ export class HudController {
       if (!spirePowered) allMet = false;
       chips.push(`
         <span class="obj-req-chip ${spirePowered ? 'is-met' : ''}">
-          ${renderTexturedIconHtml('building:orbital_spire', 20, 'Spire Power')}
-          <span>${spirePowered ? 'Spire Linked' : 'Power Spire'}</span>
+          ${renderTexturedIconHtml('building:orbital_spire', 20, 'Silo Power')}
+          <span>${spirePowered ? 'Silo Linked' : 'Power Silo'}</span>
         </span>
       `);
     }
@@ -935,10 +957,10 @@ export class HudController {
     this.powerMeterFillEl.style.background = barColor;
     this.powerNumbersEl.style.color = overloaded ? barColor : 'var(--signal-cyan)';
 
-    this.cameraBadgeEl.textContent = isArch ? 'Architect [Tab]' : 'Pioneer [Tab]';
+    this.cameraBadgeEl.textContent = isArch ? 'Map View [Tab]' : 'Engineer [Tab]';
     this.cameraBadgeEl.classList.toggle('architect', isArch);
 
-    this.btnToggleBotEl.textContent = 'ADA-7 [B]';
+    this.btnToggleBotEl.textContent = 'COMP-7 [B]';
     this.btnToggleBotEl.classList.toggle('active', botActive);
 
     this.roomCodeTextEl.textContent = roomCode;
@@ -1224,7 +1246,7 @@ export class HudController {
             class="qbelt-slot is-empty"
             data-action="quickbelt-slot"
             data-slot-index="${idx}"
-            title="Empty Quick-Belt Slot [${keyNum}] — Click to assign from Inventory"
+            title="Empty Toolbelt Slot [${keyNum}] — Click to assign from Inventory"
           >
             <span class="qbelt-key">${keyNum}</span>
             <span class="qbelt-caption">Empty [${keyNum}]</span>
@@ -1273,7 +1295,7 @@ export class HudController {
         >
           <span class="qbelt-key">${keyNum}</span>
           ${rotBadge}
-          <span class="qbelt-art">${renderTexturedIconHtml(quickbarThumbId(entry), 46, label)}</span>
+          <span class="qbelt-art">${renderTexturedIconHtml(quickbarThumbId(entry), 58, label)}</span>
           ${qtyBadge}
           <span class="qbelt-caption">${escapeHtml(label)}</span>
         </button>
@@ -1288,13 +1310,13 @@ export class HudController {
         type="button"
         class="qbelt-backpack-btn ${this.tools.inventoryOpen ? 'active' : ''}"
         data-action="toggle-inventory"
-        title="Open Pioneer Inventory &amp; Fabrication Satchel [I]"
+        title="Open Engineer Inventory &amp; Fabrication [I]"
       >
         <span class="backpack-top">
           <span class="backpack-key">I</span>
           <span class="backpack-stock tabular">${totalStock}</span>
         </span>
-        <span class="backpack-art">${renderTexturedIconHtml('tool:inventory', 30, 'Inventory')}</span>
+        <span class="backpack-art">${renderTexturedIconHtml('tool:inventory', 40, 'Inventory')}</span>
         <span class="backpack-label">INVENTORY</span>
       </button>
     `;
@@ -1305,6 +1327,7 @@ export class HudController {
     if (isOpen !== this.lastInvOpen) {
       this.lastInvOpen = isOpen;
       this.inventoryModalEl.classList.toggle('hidden', !isOpen);
+      document.body.classList.toggle('inventory-open', isOpen);
       if (!isOpen) {
         this.hoveredInventoryEntry = null;
         return;
@@ -1350,8 +1373,9 @@ export class HudController {
     const countsSig = unlockedBuildings
       .map((t) => `${t}:${computeCraftableCount(state, t)}`)
       .join(',');
+    const stockSig = ALL_ITEM_IDS.map((id) => state.depot[id] ?? 0).join(',');
 
-    const sig = `kits|${this.iconStateToken()}|${pacDeployed ? 1 : 0}|${qbSig}|${activeSig}|${countsSig}`;
+    const sig = `kits|${this.iconStateToken()}|${pacDeployed ? 1 : 0}|${qbSig}|${activeSig}|${countsSig}|${stockSig}`;
     if (sig === this.lastInvBodySig) return;
     this.lastInvBodySig = sig;
 
@@ -1367,11 +1391,10 @@ export class HudController {
           data-action="equip-kit"
           data-kit-entry="${tool.entry}"
         >
-          ${slotBadge}
           <div class="kit-portrait">${renderTexturedIconHtml(quickbarThumbId(tool.entry), 64, tool.name)}</div>
           <div class="kit-info">
             <div class="kit-top-row">
-              <span class="kit-name">${escapeHtml(tool.name)}</span>
+              <span class="kit-title-group">${slotBadge}<span class="kit-name">${escapeHtml(tool.name)}</span></span>
               <span class="kit-dim-badge">${escapeHtml(tool.badge)}</span>
             </div>
             <div class="kit-desc">${escapeHtml(tool.summary)}</div>
@@ -1396,10 +1419,10 @@ export class HudController {
             craftBadge = '<span class="kit-craft-badge is-deployed">DEPLOYED</span>';
             disabledClass = 'is-disabled';
           } else {
-            craftBadge = '<span class="kit-craft-badge">&times;1 KIT READY</span>';
+            craftBadge = '<span class="kit-craft-badge">&times;1 READY</span>';
           }
         } else {
-          craftBadge = `<span class="kit-craft-badge tabular ${count === 0 ? 'is-zero' : ''}">Craftable: &times;${count}</span>`;
+          craftBadge = `<span class="kit-craft-badge tabular ${count === 0 ? 'is-zero' : ''}" title="Craftable from Shared Depot: &times;${count}">&times;${count}</span>`;
         }
 
         return `
@@ -1409,15 +1432,14 @@ export class HudController {
             data-action="equip-kit"
             data-kit-entry="${type}"
           >
-            ${slotBadge}
             <div class="kit-portrait">${renderTexturedIconHtml(`building:${type}`, 64, def.name)}</div>
             <div class="kit-info">
               <div class="kit-top-row">
-                <span class="kit-name">${escapeHtml(def.name)}</span>
+                <span class="kit-title-group">${slotBadge}<span class="kit-name">${escapeHtml(def.name)}</span></span>
                 <span class="kit-dim-badge tabular">${def.w}&times;${def.h}</span>
               </div>
               <div class="kit-meta-row">
-                <div class="cost-chip-group">${renderTexturedCostChips(def.cost, state.depot, 16, true)}</div>
+                <div class="cost-chip-group">${renderTexturedCostChips(def.cost, state.depot, 15, true, true)}</div>
                 ${craftBadge}
               </div>
             </div>
@@ -1429,14 +1451,14 @@ export class HudController {
     this.inventoryBodyEl.innerHTML = `
       <section>
         <div class="inv-section-title">
-          <span>HANDHELD PIONEER TOOLS</span>
-          <span>Hover + [1–8] Bind Slot</span>
+          <span>ENGINEER FIELD TOOLS</span>
+          <span>Hover + [1–8] Bind Toolbelt</span>
         </div>
         <div class="kits-grid">${toolCardsHtml}</div>
       </section>
       <section>
         <div class="inv-section-title">
-          <span>AVAILABLE FABRICATION KITS (${unlockedBuildings.length})</span>
+          <span>AUTOMATED FACTORY MACHINES (${unlockedBuildings.length})</span>
           <span>Click to Equip &amp; Place</span>
         </div>
         <div class="kits-grid">${kitCardsHtml}</div>
@@ -1484,7 +1506,7 @@ export class HudController {
     this.inventoryBodyEl.innerHTML = `
       <section>
         <div class="inv-section-title">
-          <span>SHARED EXPEDITION DEPOT SPECIMENS (11)</span>
+          <span>SHARED FACTORY DEPOT STOCKPILE (11)</span>
           <span>Live Rolling Throughput</span>
         </div>
         <div class="materials-grid">${cardsHtml}</div>
@@ -1537,7 +1559,7 @@ export class HudController {
                   data-gear-id="${g.id}"
                   ${affordable ? '' : 'disabled'}
                 >
-                  Equip / Craft for Squad
+                  Forge &amp; Equip for Squad
                 </button>
               </div>
             `;
@@ -1587,8 +1609,8 @@ export class HudController {
     this.inventoryBodyEl.innerHTML = `
       <section>
         <div class="inv-section-title">
-          <span>SQUAD EXOSUIT &amp; DRONE UPGRADES</span>
-          <span>Shared Across All Pioneers</span>
+          <span>ENGINEER EXOSUIT &amp; COMP-7 UPGRADES</span>
+          <span>Shared Across All Engineers</span>
         </div>
         <div class="armory-grid">${gearCardsHtml}</div>
       </section>
@@ -1625,7 +1647,7 @@ export class HudController {
 
         const outDef = ITEMS[r.output];
         const outPerMin = Math.round((60 / r.craftTime) * r.outputCount);
-        const machineName = r.machine === 'refiner' ? 'Refiner' : 'Assembler';
+        const machineName = r.machine === 'refiner' ? 'Blast Smelter' : 'Assembler';
         const tierBadge = unlocked
           ? `<span class="codex-rate-tag tabular">${outPerMin}/m &middot; ${machineName} &middot; Tier ${r.unlockTier}</span>`
           : `<span class="badge-locked">Locked &middot; ${r.requireBootstrap && !state.bootstrapDone ? 'Phase 1' : `Tier ${r.unlockTier}`}</span>`;
@@ -1652,10 +1674,27 @@ export class HudController {
     this.inventoryBodyEl.innerHTML = `
       <section>
         <div class="inv-section-title">
-          <span>AIC INDUSTRIAL RECIPE CODEX</span>
-          <span>2 Miners (60/m) = 1 Belt = 2 Refiners</span>
+          <span>FACTORY PRODUCTION RATIOS &amp; CODEX</span>
+          <span>2 Drills (60/m) = 1 Belt = 2 Smelters</span>
         </div>
         <div class="codex-grid">${cardsHtml}</div>
+      </section>
+      <section>
+        <div class="inv-section-title">
+          <span>FIELD MOVEMENT &amp; LOGISTICS CONTROLS</span>
+          <span>Sector 01 Standard Issue</span>
+        </div>
+        <div class="codex-controls-strip">
+          <span><kbd>WASD</kbd> Move</span>
+          <span><kbd>Space</kbd> Jump / Ledge Drop</span>
+          <span><kbd>1&ndash;8</kbd> Toolbelt</span>
+          <span><kbd>I</kbd> Inventory</span>
+          <span><kbd>R</kbd> Rotate</span>
+          <span><kbd>E</kbd> Ride Pole Cable</span>
+          <span><kbd>Tab</kbd> Map View</span>
+          <span><kbd>F</kbd> Hand-Mine</span>
+          <span><kbd>R-Click</kbd> Demolish</span>
+        </div>
       </section>
     `;
   }
@@ -1697,6 +1736,7 @@ export class HudController {
 
   private updateWorldLabels(camera: THREE.Camera, labels: WorldLabelItem[]): void {
     this.seenLabelIds.clear();
+    this.placedLabelRects.length = 0;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const centerX = vw * 0.5;
@@ -1766,7 +1806,7 @@ export class HudController {
           lastDir: '',
           lastTransform: '',
           lastOpacity: '1',
-          cachedW: el.offsetWidth || 140,
+          cachedW: el.offsetWidth || Math.round(item.text.length * 6.8 + 28),
           cachedH: el.offsetHeight || 24,
           visible: true,
         };
@@ -1775,6 +1815,8 @@ export class HudController {
         if (!entry.visible) {
           entry.visible = true;
           entry.el.style.display = 'inline-flex';
+          if (entry.el.offsetWidth > 0) entry.cachedW = entry.el.offsetWidth;
+          if (entry.el.offsetHeight > 0) entry.cachedH = entry.el.offsetHeight;
         }
         if (entry.lastColor !== accentColor) {
           entry.lastColor = accentColor;
@@ -1783,20 +1825,28 @@ export class HudController {
         if (entry.lastText !== item.text) {
           entry.lastText = item.text;
           entry.textEl.textContent = item.text;
-          entry.cachedW = entry.el.offsetWidth || 140;
+          entry.cachedW = entry.el.offsetWidth || Math.round(item.text.length * 6.8 + 28);
           entry.cachedH = entry.el.offsetHeight || 24;
         }
+      }
+
+      if (entry.el.offsetWidth > 0 && entry.el.offsetWidth !== entry.cachedW) {
+        entry.cachedW = entry.el.offsetWidth;
+      }
+      if (entry.el.offsetHeight > 0 && entry.el.offsetHeight !== entry.cachedH) {
+        entry.cachedH = entry.el.offsetHeight;
       }
 
       let dirIndicator = '';
       let isClamped = false;
       let opacityStr = '1';
 
+      const w = Math.max(entry.cachedW || 0, Math.round(item.text.length * 6.8 + 26));
+      const h = Math.max(entry.cachedH || 0, 24);
+
       if (isPing) {
-        const baseW = entry.cachedW || entry.el.offsetWidth || 140;
-        const baseH = entry.cachedH || entry.el.offsetHeight || 24;
-        const halfW = (baseW + 16) * 0.5;
-        const halfH = baseH * 0.5;
+        const halfW = (w + 16) * 0.5;
+        const halfH = h * 0.5;
 
         const minX = 20 + halfW;
         const maxX = Math.max(minX, vw - (inspectorOpen ? 328 : 20) - halfW);
@@ -1840,14 +1890,33 @@ export class HudController {
             dirIndicator = dy < 0 ? '\u25B2' : '\u25BC';
           }
         }
-      } else {
-        const fullW = entry.cachedW || entry.el.offsetWidth || 110;
-        const fullH = entry.cachedH || entry.el.offsetHeight || 22;
-        const halfW = fullW * 0.5;
-        const tagLeft = px - halfW;
-        const tagRight = px + halfW;
-        const tagTop = py - fullH;
-        const tagBottom = py;
+      }
+
+      // Pairwise screen-space nameplate repulsion so overlapping tags nudge cleanly upward
+      const cx = px;
+      let cy = isClamped ? py : py - h * 0.5;
+      for (let pass = 0; pass < 8; pass++) {
+        let nudged = false;
+        for (let i = 0; i < this.placedLabelRects.length; i++) {
+          const other = this.placedLabelRects[i];
+          if (
+            Math.abs(cx - other.x) < (w + other.w) * 0.5 + 6 &&
+            Math.abs(cy - other.y) < (h + other.h) * 0.5 + 5
+          ) {
+            cy = other.y - h * 0.5 - other.h * 0.5 - 5;
+            nudged = true;
+          }
+        }
+        if (!nudged) break;
+      }
+      py = isClamped ? cy : cy + h * 0.5;
+
+      if (!isPing) {
+        const halfW = w * 0.5;
+        const tagLeft = cx - halfW;
+        const tagRight = cx + halfW;
+        const tagTop = cy - h * 0.5;
+        const tagBottom = cy + h * 0.5;
 
         const outOfEdges =
           tagLeft < 6 || tagRight > vw - 6 || tagTop < 6 || tagBottom > vh - 6;
@@ -1858,6 +1927,10 @@ export class HudController {
         ) {
           opacityStr = '0';
         }
+      }
+
+      if (opacityStr !== '0') {
+        this.placedLabelRects.push({ x: cx, y: cy, w, h });
       }
 
       const className = isPing

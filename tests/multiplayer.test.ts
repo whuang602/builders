@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { attachRoomServer } from '../src/server/roomManager.ts';
+import { STARTER_SPAWN_X, STARTER_SPAWN_Z } from '../src/shared/constants.ts';
 import type { ServerMessage } from '../src/shared/types.ts';
 
 function waitForMessage(
@@ -66,13 +67,16 @@ describe('Anchorworks WebSocket Multiplayer Room Sync', () => {
       expect(names).toContain('Bob');
     }
 
-    // Alice places a Relay Pylon ghost at (50, 72) near both players
+    const pylonX = STARTER_SPAWN_X + 2;
+    const pylonZ = STARTER_SPAWN_Z;
+
+    // Alice places a Relay Pylon ghost near both players
     alice.send(
       JSON.stringify({
         type: 'place_ghost',
         buildingType: 'relay_pylon',
-        x: 50,
-        z: 72,
+        x: pylonX,
+        z: pylonZ,
         dir: 0,
       })
     );
@@ -81,9 +85,9 @@ describe('Anchorworks WebSocket Multiplayer Room Sync', () => {
     bob.send(
       JSON.stringify({
         type: 'add_ping',
-        x: 35,
-        z: 68,
-        label: 'Tap Ferrium Crater here!',
+        x: 59,
+        z: 120,
+        label: 'Tap Ferrium Seam here!',
       })
     );
     bob.send(
@@ -103,7 +107,7 @@ describe('Anchorworks WebSocket Multiplayer Room Sync', () => {
       (m) =>
         m.type === 'snapshot' &&
         Object.values(m.state.buildings).some(
-          (b) => b.type === 'relay_pylon' && b.x === 50 && b.z === 72
+          (b) => b.type === 'relay_pylon' && b.x === pylonX && b.z === pylonZ
         ) &&
         m.state.pings.some((p) => p.label.includes('Ferrium')) &&
         m.state.blueprints.some((bp) => bp.name === 'Bob Fast Belt'),

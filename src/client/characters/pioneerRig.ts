@@ -40,6 +40,8 @@ export interface PioneerRigInstance {
   legR: THREE.Group;
   kneeL: THREE.Group;
   kneeR: THREE.Group;
+  ankleL: THREE.Group;
+  ankleR: THREE.Group;
   armL: PioneerIkArm;
   armR: PioneerIkArm;
   coatTailL: TwoSegmentClothChain;
@@ -50,6 +52,7 @@ export interface PioneerRigInstance {
   rangerCape: TwoSegmentClothChain | null;
   harnessGroup: THREE.Group;
   bootThrusters: THREE.Mesh[];
+  bootSoleJets: THREE.Mesh[];
   carbineGroup: THREE.Group;
   carbineTip: THREE.Mesh;
   arcUpgradeGroup: THREE.Group;
@@ -82,6 +85,8 @@ interface SharedPioneerGeometries {
   bootHeelBlockGeo: THREE.BufferGeometry;
   bootHeelHousingGeo: THREE.BufferGeometry;
   bootThrusterVentGeo: THREE.BufferGeometry;
+  bootSoleNozzleGeo: THREE.BufferGeometry;
+  bootSoleJetGeo: THREE.BufferGeometry;
 
   // Pelvis, Belt, Pouches & Torso
   pelvisGeo: THREE.BufferGeometry;
@@ -356,6 +361,9 @@ function getSharedPioneerGeometries(): SharedPioneerGeometries {
 
   const bootHeelHousingGeo = createCharUvBox(0.088, 0.052, 0.048, 'pioneer_boot_greave');
   const bootThrusterVentGeo = createCharUvBox(0.068, 0.032, 0.032, 'pioneer_boot_greave');
+  const bootSoleNozzleGeo = createCharUvBox(0.056, 0.016, 0.054, 'pioneer_boot_greave');
+  const bootSoleJetGeo = new THREE.ConeGeometry(0.026, 0.1, 8);
+  bootSoleJetGeo.rotateX(Math.PI);
 
   // 2. Pelvis, Expedition Leather Belt, Satchels & Canteen
   const pelvisGeo = createSculptedLoftGeometry(
@@ -1207,6 +1215,8 @@ function getSharedPioneerGeometries(): SharedPioneerGeometries {
     bootHeelBlockGeo,
     bootHeelHousingGeo,
     bootThrusterVentGeo,
+    bootSoleNozzleGeo,
+    bootSoleJetGeo,
     pelvisGeo,
     beltRingGeo,
     beltBuckleGeo,
@@ -1500,9 +1510,12 @@ export function createPioneerRig(
   const pelvisGroup = new THREE.Group();
   bodyRig.add(pelvisGroup);
 
-  // 1. Sculpted Anatomical Legs (hip at ±0.115, 0.84, 0 -> knee at -0.40 -> outsole flush at y = 0.000)
+  // 1. Sculpted Anatomical Legs (hip at ±0.115, 0.84, 0 -> knee at -0.40 -> ankle at -0.31 -> outsole flush at y = 0.000)
   const bootThrusters: THREE.Mesh[] = [];
-  const makeLeg = (xOff: number): { hip: THREE.Group; knee: THREE.Group } => {
+  const bootSoleJets: THREE.Mesh[] = [];
+  const makeLeg = (
+    xOff: number
+  ): { hip: THREE.Group; knee: THREE.Group; ankle: THREE.Group } => {
     const side = xOff < 0 ? -1 : 1;
     const hip = new THREE.Group();
     hip.position.set(xOff, 0.84, 0);
@@ -1535,35 +1548,54 @@ export function createPioneerRig(
     shinMesh.castShadow = true;
     knee.add(shinMesh);
 
+    const ankle = new THREE.Group();
+    ankle.position.set(0, -0.31, 0);
+    knee.add(ankle);
+
+    const footOffset = new THREE.Group();
+    footOffset.position.set(0, 0.31, 0);
+    ankle.add(footOffset);
+
     const ankleCollar = new THREE.Mesh(geos.ankleCollarGeo, charMats.charSuitMat);
-    knee.add(ankleCollar);
+    footOffset.add(ankleCollar);
 
     const bootUpper = new THREE.Mesh(geos.bootUpperGeo, charMats.charSuitMat);
     bootUpper.castShadow = true;
-    knee.add(bootUpper);
+    footOffset.add(bootUpper);
 
     const bootToeCap = new THREE.Mesh(geos.bootToeCapGeo, charMats.charSuitMat);
-    knee.add(bootToeCap);
+    footOffset.add(bootToeCap);
 
     const bootForeSole = new THREE.Mesh(geos.bootForeSoleGeo, charMats.charSuitMat);
-    knee.add(bootForeSole);
+    footOffset.add(bootForeSole);
 
     const bootHeelBlock = new THREE.Mesh(geos.bootHeelBlockGeo, charMats.charSuitMat);
-    knee.add(bootHeelBlock);
+    footOffset.add(bootHeelBlock);
 
     const heelHousing = new THREE.Mesh(geos.bootHeelHousingGeo, charMats.charSuitMat);
     heelHousing.position.set(0, -0.358, -0.068);
     heelHousing.rotation.x = 0.16;
-    knee.add(heelHousing);
+    footOffset.add(heelHousing);
 
     const thrusterVent = new THREE.Mesh(geos.bootThrusterVentGeo, charMats.charSuitMat);
     thrusterVent.position.set(0, -0.358, -0.088);
     thrusterVent.rotation.x = 0.16;
-    knee.add(thrusterVent);
+    footOffset.add(thrusterVent);
     bootThrusters.push(thrusterVent);
 
+    const soleNozzle = new THREE.Mesh(geos.bootSoleNozzleGeo, charMats.charSuitMat);
+    soleNozzle.position.set(0, -0.418, 0.018);
+    footOffset.add(soleNozzle);
+    bootThrusters.push(soleNozzle);
+
+    const soleJet = new THREE.Mesh(geos.bootSoleJetGeo, geos.cyanAccentMat);
+    soleJet.position.set(0, -0.155, 0.018);
+    soleJet.visible = false;
+    ankle.add(soleJet);
+    bootSoleJets.push(soleJet);
+
     bodyRig.add(hip);
-    return { hip, knee };
+    return { hip, knee, ankle };
   };
 
   const leftLeg = makeLeg(-0.115);
@@ -2033,6 +2065,8 @@ export function createPioneerRig(
     legR: rightLeg.hip,
     kneeL: leftLeg.knee,
     kneeR: rightLeg.knee,
+    ankleL: leftLeg.ankle,
+    ankleR: rightLeg.ankle,
     armL,
     armR,
     coatTailL,
@@ -2043,6 +2077,7 @@ export function createPioneerRig(
     rangerCape,
     harnessGroup,
     bootThrusters,
+    bootSoleJets,
     carbineGroup,
     carbineTip,
     arcUpgradeGroup,
@@ -2059,7 +2094,7 @@ export function createPioneerRig(
     idleLookPhase: (archetypeIndex * 1.57) % (Math.PI * 2),
   };
 
-  posePioneerRigGround(rig, 0, 0, false, 0, 0, 1 / 60, 0, 0);
+  posePioneerRigGround(rig, 0, 0, false, 0, 0, 1 / 60, 0, 0, 0, 0);
   return rig;
 }
 
@@ -2173,10 +2208,12 @@ function poseCarbineAndGroundArms(
   rig: PioneerRigInstance,
   sprintSway: number,
   moveBlend: number,
-  recoilKick: number
+  recoilKick: number,
+  jumpBlend = 0
 ): void {
   // Snap immediately to straight forward aim whenever firing (recoilKick > 0.01)
-  const idleBlend = recoilKick > 0.01 ? 0 : 1 - moveBlend;
+  const firing = recoilKick > 0.01;
+  const idleBlend = firing ? 0 : (1 - moveBlend) * (1 - jumpBlend);
 
   let restOffX = 0;
   let restOffY = 0;
@@ -2203,20 +2240,34 @@ function poseCarbineAndGroundArms(
   }
 
   // Positive restYaw angles muzzle across chest (-Y rotation); positive restPitch elevates muzzle (-X rotation)
-  const swayYaw =
-    recoilKick > 0.01 ? 0 : -sprintSway * 0.13 * moveBlend - restYaw * idleBlend;
-  const swayPitch =
-    recoilKick > 0.01
-      ? -recoilKick * 0.18
-      : Math.abs(sprintSway) * 0.055 * moveBlend - restPitch * idleBlend;
+  const groundYaw = firing ? 0 : -sprintSway * 0.13 * moveBlend - restYaw * idleBlend;
+  const groundPitch = firing
+    ? -recoilKick * 0.18
+    : Math.abs(sprintSway) * 0.055 * moveBlend - restPitch * idleBlend;
+  const groundRoll = -0.04 - restYaw * 0.18 * idleBlend;
 
-  const gunX = 0.14 + restOffX * idleBlend + sprintSway * 0.018 * moveBlend;
-  const gunY =
+  const groundX = 0.14 + restOffX * idleBlend + sprintSway * 0.018 * moveBlend;
+  const groundY =
     1.02 + restOffY * idleBlend - Math.abs(sprintSway) * 0.016 * moveBlend + recoilKick * 0.02;
-  const gunZ = 0.215 - recoilKick * 0.068;
+  const groundZ = 0.215 - recoilKick * 0.068;
+
+  // Airborne cliff-vault cradle: carbine braced high across chest at crisp tactical ready angle
+  const airYaw = firing ? 0 : -0.32;
+  const airPitch = firing ? -recoilKick * 0.18 : -0.14;
+  const airRoll = -0.1;
+  const airX = 0.115;
+  const airY = 1.07 + recoilKick * 0.02;
+  const airZ = 0.245 - recoilKick * 0.065;
+
+  const gunX = groundX + (airX - groundX) * jumpBlend;
+  const gunY = groundY + (airY - groundY) * jumpBlend;
+  const gunZ = groundZ + (airZ - groundZ) * jumpBlend;
+  const swayPitch = groundPitch + (airPitch - groundPitch) * jumpBlend;
+  const swayYaw = groundYaw + (airYaw - groundYaw) * jumpBlend;
+  const swayRoll = groundRoll + (airRoll - groundRoll) * jumpBlend;
 
   rig.carbineGroup.position.set(gunX, gunY, gunZ);
-  rig.carbineGroup.rotation.set(swayPitch, swayYaw, -0.04 - restYaw * 0.18 * idleBlend, 'YXZ');
+  rig.carbineGroup.rotation.set(swayPitch, swayYaw, swayRoll, 'YXZ');
 
   // Right hand on raked pistol grip
   SCRATCH_HAND_R.set(0, -0.058, -0.022)
@@ -2240,13 +2291,25 @@ export function posePioneerRigGround(
   elapsedSec: number,
   dt: number,
   playerOrder: number,
-  recoilKick: number
+  recoilKick: number,
+  airHeight = 0,
+  vy = 0
 ): void {
   const safeDt = Math.min(0.05, Math.max(0.001, dt));
   const moving = moveMag > 0.05;
   const blend = 1 - Math.exp(-14 * safeDt);
+  const jumpBlend =
+    airHeight > 0.16
+      ? THREE.MathUtils.clamp((airHeight - 0.12) / 0.35, 0, 1)
+      : 0;
 
   let sprintSway = 0;
+  let groundCoatBend = 0.18;
+  let groundCoatFlare = 0;
+  let groundScarfPitch = 0.48;
+  let groundFlutterAmp = 0.035;
+  let groundFlutterFreq = 3.4;
+
   if (moving) {
     const p = walkPhase;
     const stride = exoUnlocked ? 0.66 : 0.52;
@@ -2279,6 +2342,7 @@ export function posePioneerRigGround(
       -0.028
     );
     rig.kneeL.rotation.x = kneeAngleL;
+    rig.ankleL.rotation.set(0, 0, 0);
 
     const swingR = Math.sin(p + Math.PI);
     const liftR = Math.max(0, Math.cos(p + Math.PI));
@@ -2289,6 +2353,7 @@ export function posePioneerRigGround(
       0.028
     );
     rig.kneeR.rotation.x = kneeAngleR;
+    rig.ankleR.rotation.set(0, 0, 0);
 
     rig.idleLookYaw += (0 - rig.idleLookYaw) * blend;
     rig.idleLookPitch += (0 - rig.idleLookPitch) * blend;
@@ -2300,23 +2365,17 @@ export function posePioneerRigGround(
       -rig.bodyRig.rotation.z * 0.5
     );
 
-    poseCarbineAndGroundArms(rig, sprintSway, 1, recoilKick);
-
     const speedFactor = exoUnlocked ? 1.25 : 1.0;
-    stepClothSprings(
-      rig,
-      0.48 * speedFactor,
-      THREE.MathUtils.clamp(-turnRate * 0.09, -0.36, 0.36),
-      0.8 * speedFactor,
-      0.11 * speedFactor,
-      exoUnlocked ? 15 : 11.5,
-      elapsedSec,
-      safeDt
-    );
+    groundCoatBend = 0.48 * speedFactor;
+    groundCoatFlare = THREE.MathUtils.clamp(-turnRate * 0.09, -0.36, 0.36);
+    groundScarfPitch = 0.8 * speedFactor;
+    groundFlutterAmp = 0.11 * speedFactor;
+    groundFlutterFreq = exoUnlocked ? 15 : 11.5;
   } else {
     // Distinct per-archetype grounded heroic stance: wider A-stance + subtle Z-foot stagger + class poise
     const breath = Math.sin(elapsedSec * 2.3 + playerOrder * 1.3);
     const firing = recoilKick > 0.01;
+    sprintSway = breath * 0.25;
 
     let hipXLeft = -0.05;
     let hipXRight = 0.05;
@@ -2375,11 +2434,13 @@ export function posePioneerRigGround(
     rig.legL.rotation.y += (0.08 - rig.legL.rotation.y) * blend;
     rig.legL.rotation.z += (-stanceZ - rig.legL.rotation.z) * blend;
     rig.kneeL.rotation.x += (kneeTargetL - rig.kneeL.rotation.x) * blend;
+    rig.ankleL.rotation.x *= 1 - blend;
 
     rig.legR.rotation.x += (hipXRight - rig.legR.rotation.x) * blend;
     rig.legR.rotation.y += (-0.08 - rig.legR.rotation.y) * blend;
     rig.legR.rotation.z += (stanceZ - rig.legR.rotation.z) * blend;
     rig.kneeR.rotation.x += (kneeTargetR - rig.kneeR.rotation.x) * blend;
+    rig.ankleR.rotation.x *= 1 - blend;
 
     // Subtle idle curiosity head-turn (counter-rotating torsoYaw so head faces forward, suppressed when firing)
     const curiosityWindow = Math.sin(elapsedSec * 0.62 + playerOrder * 2.1 + rig.idleLookPhase);
@@ -2401,19 +2462,99 @@ export function posePioneerRigGround(
       rig.idleLookYaw,
       rig.idleLookYaw * 0.12
     );
+  }
 
-    poseCarbineAndGroundArms(rig, breath * 0.25, 0, recoilKick);
+  // Blend into dynamic airborne cliff-vault / exo-jump posture when airHeight > 0.16
+  if (jumpBlend > 0) {
+    const vyClamped = THREE.MathUtils.clamp(vy, -8, 6);
+    const arcTilt = THREE.MathUtils.clamp(-vyClamped * 0.012, -0.045, 0.065);
 
-    stepClothSprings(
-      rig,
-      0.18,
-      0,
-      0.48,
-      0.035,
-      3.4,
-      elapsedSec,
-      safeDt
-    );
+    // Forward athletic torso pitch (~0.26 rad total across bodyRig + spineGroup), keeping hip center aligned
+    const jumpBodyPitch = 0.155 + arcTilt * 0.5;
+    const jumpBodyYaw = -0.08;
+    const jumpBodyRoll = THREE.MathUtils.clamp(-turnRate * 0.05, -0.15, 0.15) - 0.025;
+
+    rig.bodyRig.position.x *= 1 - jumpBlend;
+    rig.bodyRig.position.y = rig.bodyRig.position.y * (1 - jumpBlend) + 0.03 * jumpBlend;
+    rig.bodyRig.position.z = -0.125 * jumpBlend;
+    rig.bodyRig.rotation.x += (jumpBodyPitch - rig.bodyRig.rotation.x) * jumpBlend;
+    rig.bodyRig.rotation.y += (jumpBodyYaw - rig.bodyRig.rotation.y) * jumpBlend;
+    rig.bodyRig.rotation.z += (jumpBodyRoll - rig.bodyRig.rotation.z) * jumpBlend;
+
+    rig.pelvisGroup.rotation.y += (0.1 - rig.pelvisGroup.rotation.y) * jumpBlend;
+    rig.pelvisGroup.rotation.z += (-0.04 - rig.pelvisGroup.rotation.z) * jumpBlend;
+
+    const jumpSpinePitch = 0.11 + arcTilt * 0.5 - recoilKick * 0.05;
+    const jumpSpineYaw = -0.11 - recoilKick * 0.08;
+    rig.spineGroup.position.set(0, 0.88, 0);
+    rig.spineGroup.rotation.x += (jumpSpinePitch - rig.spineGroup.rotation.x) * jumpBlend;
+    rig.spineGroup.rotation.y += (jumpSpineYaw - rig.spineGroup.rotation.y) * jumpBlend;
+    rig.spineGroup.rotation.z += (0.03 - rig.spineGroup.rotation.z) * jumpBlend;
+
+    // Asymmetric parkour/exo-jump legs: high tucked left lead leg + cleanly extended trailing right leg
+    rig.legL.rotation.x += (-0.95 - rig.legL.rotation.x) * jumpBlend;
+    rig.legL.rotation.y += (0.06 - rig.legL.rotation.y) * jumpBlend;
+    rig.legL.rotation.z += (-0.05 - rig.legL.rotation.z) * jumpBlend;
+    rig.kneeL.rotation.x += (1.28 - rig.kneeL.rotation.x) * jumpBlend;
+    rig.ankleL.rotation.x += (-0.25 - rig.ankleL.rotation.x) * jumpBlend;
+
+    rig.legR.rotation.x += (0.56 - rig.legR.rotation.x) * jumpBlend;
+    rig.legR.rotation.y += (-0.06 - rig.legR.rotation.y) * jumpBlend;
+    rig.legR.rotation.z += (0.05 - rig.legR.rotation.z) * jumpBlend;
+    rig.kneeR.rotation.x += (0.36 - rig.kneeR.rotation.x) * jumpBlend;
+    rig.ankleR.rotation.x += (0.32 - rig.ankleR.rotation.x) * jumpBlend;
+
+    // Head stabilized looking ahead toward landing zone
+    const jumpHeadPitch =
+      -(jumpBodyPitch + jumpSpinePitch) * 0.76 + (vyClamped < -0.5 ? 0.055 : 0) - recoilKick * 0.05;
+    const jumpHeadYaw = -(jumpBodyYaw + jumpSpineYaw) * 0.88;
+    rig.headGroup.rotation.x += (jumpHeadPitch - rig.headGroup.rotation.x) * jumpBlend;
+    rig.headGroup.rotation.y += (jumpHeadYaw - rig.headGroup.rotation.y) * jumpBlend;
+    rig.headGroup.rotation.z *= 1 - jumpBlend;
+  }
+
+  poseCarbineAndGroundArms(rig, sprintSway, moving ? 1 : 0, recoilKick, jumpBlend);
+
+  // Stream twin scarf tails & coat-tails strictly behind dorsal backpack (z < packBackZ - 0.03)
+  rig.scarfTailL.root.position.z = -0.205 - 0.075 * jumpBlend;
+  rig.scarfTailR.root.position.z = -0.212 - 0.07 * jumpBlend;
+  rig.coatTailL.root.position.z = -0.105 - 0.045 * jumpBlend;
+  rig.coatTailR.root.position.z = -0.105 - 0.045 * jumpBlend;
+  rig.coatCenterTabard.root.position.z = -0.122 - 0.045 * jumpBlend;
+
+  const targetCoatBend = groundCoatBend + (0.8 - groundCoatBend) * jumpBlend;
+  const targetCoatFlare = groundCoatFlare + (0.14 - groundCoatFlare) * jumpBlend;
+  const targetScarfPitch = groundScarfPitch + (0.98 - groundScarfPitch) * jumpBlend;
+  const targetFlutterAmp = groundFlutterAmp + (0.14 - groundFlutterAmp) * jumpBlend;
+  const targetFlutterFreq = groundFlutterFreq + (17.5 - groundFlutterFreq) * jumpBlend;
+
+  if (jumpBlend > 0) {
+    rig.coatBend = Math.max(rig.coatBend, 0.78 * jumpBlend);
+    rig.scarfPitch = Math.max(rig.scarfPitch, 0.94 * jumpBlend);
+  }
+
+  stepClothSprings(
+    rig,
+    targetCoatBend,
+    targetCoatFlare,
+    targetScarfPitch,
+    targetFlutterAmp,
+    targetFlutterFreq,
+    elapsedSec,
+    safeDt
+  );
+
+  // Subtle cyan/amber exo-boot sole thruster jet glow when airborne
+  const showSoleJets = jumpBlend > 0.05;
+  for (let i = 0; i < rig.bootSoleJets.length; i++) {
+    const jet = rig.bootSoleJets[i];
+    jet.visible = showSoleJets;
+    if (showSoleJets) {
+      const flicker = 0.88 + Math.sin(elapsedSec * 38 + i * 2.1) * 0.14;
+      const jetScaleY = (0.55 + 0.65 * jumpBlend) * flicker;
+      const jetScaleXZ = 0.85 + 0.25 * jumpBlend;
+      jet.scale.set(jetScaleXZ, jetScaleY, jetScaleXZ);
+    }
   }
 }
 
@@ -2443,8 +2584,20 @@ export function posePioneerRigZipline(
   // Asymmetric bent knees tucked dynamically against the rushing slipstream
   rig.legL.rotation.set(-0.48 + windRipple * 0.5, 0.06, -0.04);
   rig.kneeL.rotation.x = 0.88;
+  rig.ankleL.rotation.set(0.1, 0, 0);
   rig.legR.rotation.set(-0.22 - windRipple * 0.4, -0.06, 0.04);
   rig.kneeR.rotation.x = 0.58;
+  rig.ankleR.rotation.set(0.16, 0, 0);
+
+  for (const jet of rig.bootSoleJets) {
+    jet.visible = false;
+  }
+
+  rig.scarfTailL.root.position.z = -0.205;
+  rig.scarfTailR.root.position.z = -0.212;
+  rig.coatTailL.root.position.z = -0.105;
+  rig.coatTailR.root.position.z = -0.105;
+  rig.coatCenterTabard.root.position.z = -0.122;
 
   rig.headGroup.rotation.set(0.05 - recoilKick * 0.05, -0.08, 0);
 
