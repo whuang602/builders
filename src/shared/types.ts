@@ -232,6 +232,11 @@ export interface WorldState {
   depotRates: Partial<Record<ItemId, number>>;
   depotHistory: Array<{ tick: number; item: ItemId; count: number }>;
 
+  /** Industrial smog accumulation (0..100%); triggers a Biter Raid from nearest Nest at 100% */
+  pollutionLevel?: number;
+  /** Net industrial emissions per minute (+machines, -Bio-Greenhouses & terrain sink) */
+  pollutionRate?: number;
+
   techTier: 1 | 2 | 3;
   bootstrapDone: boolean;
   outpostReclaimed: boolean;
@@ -279,6 +284,7 @@ export type GameCommand =
       filterItem?: ItemId | null;
       coreSlot?: { dir: Dir; item: ItemId | null };
     }
+  | { type: 'repair_building'; playerId: string; buildingId: number }
   | { type: 'harvest_node'; playerId: string; x: number; z: number }
   | { type: 'ride_zipline'; playerId: string; targetX?: number; targetZ?: number }
   | { type: 'fire_weapon'; playerId: string; targetX: number; targetZ: number }
@@ -301,6 +307,8 @@ export interface SyncSnapshot {
   powerStats: PowerStats;
   depot: Record<ItemId, number>;
   depotRates: Partial<Record<ItemId, number>>;
+  pollutionLevel?: number;
+  pollutionRate?: number;
   techTier: 1 | 2 | 3;
   bootstrapDone: boolean;
   outpostReclaimed: boolean;

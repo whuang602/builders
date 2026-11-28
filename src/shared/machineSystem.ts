@@ -284,7 +284,38 @@ export function tickMachines(state: WorldState, dt: number): void {
   }
   state.depotRates = rates;
 
-  // Auto-complete Phase 1 Bootstrap as soon as players accumulate/produce 25+ Ferrium Plates after placing a Rig or Refiner!
+  // Industrial Emissions & Bio-Greenhouse Smog Scrubbing (Factorio Pollution -> Raid Loop)
+  let rawEmissionsPerMin = 0;
+  for (const b of Object.values(state.buildings)) {
+    if (b.status !== 'working') continue;
+    switch (b.type) {
+      case 'mining_rig':
+        rawEmissionsPerMin += 5;
+        break;
+      case 'refiner':
+        rawEmissionsPerMin += 9;
+        break;
+      case 'assembler':
+        rawEmissionsPerMin += 6;
+        break;
+      case 'thermal_bank':
+        rawEmissionsPerMin += b.fuelKind === 'power_cell' ? 2 : 12;
+        break;
+      case 'planter':
+        rawEmissionsPerMin -= 11;
+        break;
+    }
+  }
+  const curPoll = state.pollutionLevel ?? 0;
+  const passiveSink = rawEmissionsPerMin > 0 || curPoll > 0 ? 3 : 0;
+  const netEmissionsPerMin = rawEmissionsPerMin - passiveSink;
+  state.pollutionRate = Math.round(netEmissionsPerMin);
+  state.pollutionLevel = Math.max(
+    0,
+    Math.min(100, curPoll + (netEmissionsPerMin / 60) * dt)
+  );
+
+  // Auto-complete Phase 1 Bootstrap as soon as players accumulate/produce Ferrium Plates after placing a Rig or Refiner!
   if (!state.bootstrapDone) {
     let hasIndustry = false;
     for (const b of Object.values(state.buildings)) {
@@ -300,7 +331,7 @@ export function tickMachines(state: WorldState, dt: number): void {
         kind: 'milestone',
         x: 48,
         z: 68,
-        text: 'Bootstrap Complete! Unlocked Assembler, Thermal Bank & Cross-Bridge.',
+        text: 'Bootstrap Complete! Unlocked Assembler, Autocannon Turret, Steam Boiler & Overpass.',
       });
     }
   }

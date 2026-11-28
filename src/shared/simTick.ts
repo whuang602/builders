@@ -239,12 +239,26 @@ export function applyCommand(state: WorldState, cmd: GameCommand): void {
         b.outputItem = null;
         b.outputCount = 0;
       }
-      if (cmd.filterItem !== undefined && b.type === 'stash_port') {
+      if (cmd.filterItem !== undefined && (b.type === 'stash_port' || b.type === 'splitter')) {
         b.filterItem = cmd.filterItem;
       }
       if (cmd.coreSlot && b.coreOutFilters) {
         b.coreOutFilters[cmd.coreSlot.dir] = cmd.coreSlot.item;
       }
+      break;
+    }
+
+    case 'repair_building': {
+      const b = state.buildings[cmd.buildingId];
+      if (!b || b.hp >= b.maxHp) break;
+      const cx = b.x + b.w * 0.5;
+      const cz = b.z + b.h * 0.5;
+      if ((cx - player.x) ** 2 + (cz - player.z) ** 2 > 14 * 14) break;
+      if (b.hp < b.maxHp * 0.5 && (state.depot.ferrium_plate ?? 0) > 0) {
+        state.depot.ferrium_plate--;
+      }
+      b.hp = Math.min(b.maxHp, b.hp + 80);
+      state.events.push({ kind: 'weld', x: cx, z: cz, color: player.color });
       break;
     }
 
@@ -258,7 +272,7 @@ export function applyCommand(state: WorldState, cmd: GameCommand): void {
         state.events.push({ kind: 'harvest', x: cmd.x + 0.5, z: cmd.z + 0.5, color: '#fbbf24' });
       } else if (res === 'quartz') {
         recordDepotDeposit(state, 'aether_quartz', 4);
-        state.events.push({ kind: 'harvest', x: cmd.x + 0.5, z: cmd.z + 0.5, color: '#38bdf8' });
+        state.events.push({ kind: 'harvest', x: cmd.x + 0.5, z: cmd.z + 0.5, color: '#e2e8f0' });
       } else if (res === 'vita_patch') {
         recordDepotDeposit(state, 'vita_pod', 4);
         state.events.push({ kind: 'harvest', x: cmd.x + 0.5, z: cmd.z + 0.5, color: '#34d399' });
@@ -314,7 +328,7 @@ export function applyCommand(state: WorldState, cmd: GameCommand): void {
           kind: 'milestone',
           x: 48,
           z: 68,
-          text: 'Phase 1 Complete! Unlocked Assembler, Thermal Bank & Cross-Bridge.',
+          text: 'Phase 1 Complete! Unlocked Assembler, Autocannon Turret, Steam Boiler & Overpass.',
         });
       } else if (cmd.contractId === 'tier3_logistics_grid') {
         state.techTier = 3;
@@ -422,6 +436,8 @@ export function extractSnapshot(state: WorldState): SyncSnapshot {
     powerStats: state.powerStats,
     depot: state.depot,
     depotRates: state.depotRates,
+    pollutionLevel: state.pollutionLevel ?? 0,
+    pollutionRate: state.pollutionRate ?? 0,
     techTier: state.techTier,
     bootstrapDone: state.bootstrapDone,
     outpostReclaimed: state.outpostReclaimed,

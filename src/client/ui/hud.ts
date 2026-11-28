@@ -278,6 +278,9 @@ export class HudController {
   private readonly powerReadoutEl: HTMLElement;
   private readonly powerNumbersEl: HTMLElement;
   private readonly powerMeterFillEl: HTMLElement;
+  private readonly pollutionReadoutEl: HTMLElement | null;
+  private readonly pollutionNumbersEl: HTMLElement | null;
+  private readonly pollutionMeterFillEl: HTMLElement | null;
   private readonly cameraBadgeEl: HTMLElement;
   private readonly btnToggleBotEl: HTMLButtonElement;
   private readonly btnCopyRoomEl: HTMLButtonElement;
@@ -328,6 +331,9 @@ export class HudController {
     this.powerReadoutEl = this.mustEl('power-readout');
     this.powerNumbersEl = this.mustEl('power-numbers');
     this.powerMeterFillEl = this.mustEl('power-meter-fill');
+    this.pollutionReadoutEl = document.getElementById('pollution-readout');
+    this.pollutionNumbersEl = document.getElementById('pollution-numbers');
+    this.pollutionMeterFillEl = document.getElementById('pollution-meter-fill');
     this.cameraBadgeEl = this.mustEl('camera-mode-badge');
     this.btnToggleBotEl = this.mustEl('btn-toggle-bot') as HTMLButtonElement;
     this.btnCopyRoomEl = this.mustEl('btn-copy-room') as HTMLButtonElement;
@@ -551,6 +557,19 @@ export class HudController {
         return;
       }
 
+      if (action === 'repair-inspected') {
+        const bId = Number(target.dataset.buildingId);
+        if (Number.isFinite(bId) && bId > 0) {
+          this.net.send({
+            type: 'repair_building',
+            playerId: this.net.playerId,
+            buildingId: bId,
+          });
+          sfx.playPlaceGhost();
+        }
+        return;
+      }
+
       if (action === 'pick-recipe') {
         const bId = Number(target.dataset.buildingId);
         const machine = target.dataset.machine as BuildingType | undefined;
@@ -576,10 +595,12 @@ export class HudController {
       if (!(sel instanceof HTMLSelectElement)) return;
       const action = sel.dataset.action;
 
-      if (action === 'config-stash') {
+      if (action === 'config-stash' || action === 'config-splitter') {
         const bId = Number(sel.dataset.buildingId);
         const filterItem = sel.value ? (sel.value as ItemId) : null;
-        this.tools.selectedStashFilter = filterItem;
+        if (action === 'config-stash') {
+          this.tools.selectedStashFilter = filterItem;
+        }
         if (Number.isFinite(bId) && bId > 0) {
           this.net.send({
             type: 'configure_building',
@@ -755,9 +776,14 @@ export class HudController {
 
   private updateObjectivePill(state: WorldState): void {
     const iconTok = this.iconStateToken();
+    const raidBiters = !state.wave.active
+      ? Object.values(state.enemies).filter((e) => e.kind !== 'nest').length
+      : 0;
     const wavePart = state.wave.active
       ? `w:${state.wave.kind}:${Math.max(0, Math.ceil(state.wave.timer))}`
-      : 'calm';
+      : raidBiters > 0
+        ? `raid:${raidBiters}`
+        : 'calm';
 
     let waveHtml = '';
     if (state.wave.active) {
@@ -775,6 +801,15 @@ export class HudController {
             <strong class="tabular">${secs}s</strong>
           </div>
           <div class="obj-wave-bar"><div class="obj-wave-fill" style="width:${pct}%"></div></div>
+        </div>
+      `;
+    } else if (raidBiters > 0) {
+      waveHtml = `
+        <div class="obj-wave-strip">
+          <div class="obj-wave-row">
+            <span class="obj-wave-label"><span class="obj-wave-pip"></span><span>BITER RAID ACTIVE</span></span>
+            <strong class="tabular">${raidBiters} Hostiles</strong>
+          </div>
         </div>
       `;
     }
@@ -933,11 +968,13 @@ export class HudController {
   private updateStatusPill(state: WorldState): void {
     const gen = Math.round(state.powerStats.generatedKw);
     const load = Math.round(state.powerStats.consumedKw);
+    const pollPct = Math.max(0, Math.min(100, Math.round(state.pollutionLevel ?? 0)));
+    const pollRate = Math.round(state.pollutionRate ?? 0);
     const isArch = this.tools.cameraMode === 'architect';
     const botActive = Object.values(state.players).some((p) => p.isBot);
     const roomCode = state.roomCode || this.net.roomCode;
 
-    const sig = `${gen}:${load}:${this.tools.showPowerOverlay ? 1 : 0}:${isArch ? 1 : 0}:${botActive ? 1 : 0}:${roomCode}`;
+    const sig = `${gen}:${load}:${pollPct}:${pollRate}:${this.tools.showPowerOverlay ? 1 : 0}:${isArch ? 1 : 0}:${botActive ? 1 : 0}:${roomCode}`;
     if (sig === this.lastStatusSig) return;
     this.lastStatusSig = sig;
 
@@ -956,6 +993,21 @@ export class HudController {
     this.powerMeterFillEl.style.width = `${pct}%`;
     this.powerMeterFillEl.style.background = barColor;
     this.powerNumbersEl.style.color = overloaded ? barColor : 'var(--signal-emerald)';
+
+    if (this.pollutionNumbersEl && this.pollutionMeterFillEl && this.pollutionReadoutEl) {
+      const smogColor =
+        pollPct >= 75
+          ? 'var(--signal-danger)'
+          : pollPct >= 40
+            ? 'var(--signal-amber)'
+            : 'var(--signal-emerald)';
+      const rateLabel = pollRate > 0 ? `+${pollRate}/m` : `${pollRate}/m`;
+      this.pollutionNumbersEl.textContent = `${pollPct}%`;
+      this.pollutionNumbersEl.style.color = smogColor;
+      this.pollutionMeterFillEl.style.width = `${pollPct}%`;
+      this.pollutionMeterFillEl.style.background = smogColor;
+      this.pollutionReadoutEl.title = `Industrial Smog: ${pollPct}% (${rateLabel}) — 100% triggers a Biter Raid! Bio-Greenhouses scrub -11/m.`;
+    }
 
     this.cameraBadgeEl.textContent = isArch ? 'Map View [Tab]' : 'Engineer [Tab]';
     this.cameraBadgeEl.classList.toggle('architect', isArch);
@@ -990,8 +1042,9 @@ export class HudController {
 
     const def = BUILDINGS[b.type];
     const coreSig = b.coreOutFilters ? b.coreOutFilters.map((x) => x ?? '').join(',') : '';
+    const isDamaged = b.hp < b.maxHp ? 1 : 0;
     const iconTok = this.iconStateToken();
-    const structSig = `b:${b.id}:${b.type}:${b.recipeId ?? ''}:${b.filterItem ?? ''}:${coreSig}:${state.techTier}:${state.bootstrapDone ? 1 : 0}:${iconTok}`;
+    const structSig = `b:${b.id}:${b.type}:${b.recipeId ?? ''}:${b.filterItem ?? ''}:${coreSig}:${isDamaged}:${state.techTier}:${state.bootstrapDone ? 1 : 0}:${iconTok}`;
 
     if (structSig !== this.lastInspectorSig) {
       this.lastInspectorSig = structSig;
@@ -1036,6 +1089,29 @@ export class HudController {
           <div class="inspector-row">
             <div class="insp-section-label">SELECT RECIPE</div>
             <div class="insp-recipe-list">${recipeRows}</div>
+          </div>
+        `;
+      } else if (b.type === 'splitter') {
+        const curFilter = b.filterItem ?? '';
+        const itemOptions = ALL_ITEM_IDS.map(
+          (id) =>
+            `<option value="${id}" ${curFilter === id ? 'selected' : ''}>Priority Front &rarr; ${escapeHtml(ITEMS[id].name)}</option>`
+        ).join('');
+        const activeIcon =
+          curFilter && ITEMS[curFilter]
+            ? `<span class="spout-active-item">${renderTexturedIconHtml(`item:${curFilter}`, 18, ITEMS[curFilter].name)}<span>${escapeHtml(ITEMS[curFilter].short)}</span></span>`
+            : '<span class="spout-closed-tag">3-WAY BALANCED</span>';
+
+        controlsHtml = `
+          <div class="inspector-row">
+            <div class="spout-label-row">
+              <span class="insp-section-label">SPLITTER LANE FILTER</span>
+              ${activeIcon}
+            </div>
+            <select class="inspector-select" data-action="config-splitter" data-building-id="${b.id}">
+              <option value="" ${curFilter === '' ? 'selected' : ''}>Balanced &rarr; Even 3-Way Round-Robin</option>
+              ${itemOptions}
+            </select>
           </div>
         `;
       } else if (b.type === 'stash_port') {
@@ -1101,6 +1177,10 @@ export class HudController {
         `;
       }
 
+      const repairBtn =
+        b.hp < b.maxHp
+          ? `<button type="button" class="hud-btn primary" data-action="repair-inspected" data-building-id="${b.id}">Repair [F]</button>`
+          : '';
       const demolishBtn = def.buildable
         ? `<button type="button" class="hud-btn danger" data-action="demolish-inspected" data-building-id="${b.id}">Demolish</button>`
         : '';
@@ -1117,6 +1197,7 @@ export class HudController {
         <div data-insp-buffers class="insp-buffers-box"></div>
         ${controlsHtml}
         <div class="insp-actions-row">
+          ${repairBtn}
           ${demolishBtn}
           <button type="button" class="hud-btn subtle" data-action="close-inspector">Close [Esc]</button>
         </div>
@@ -1135,7 +1216,8 @@ export class HudController {
           : null;
     const outCount = b.outputItem && b.outputCount > 0 ? b.outputCount : b.beltItem ? 1 : 0;
     const pct = Math.round(b.progress * 100);
-    const liveSig = `${b.status}:${b.powered ? 1 : 0}:${Math.ceil(b.hp)}:${inSig}:${outItem ?? 'none'}:${outCount}:${pct}:${state.spireCoresDelivered}:${iconTok}`;
+    const depotAmmo = state.depot.pulse_cartridge ?? 0;
+    const liveSig = `${b.status}:${b.powered ? 1 : 0}:${Math.ceil(b.hp)}:${inSig}:${outItem ?? 'none'}:${outCount}:${pct}:${depotAmmo}:${state.spireCoresDelivered}:${iconTok}`;
 
     if (liveSig !== this.lastInspectorLiveSig) {
       this.lastInspectorLiveSig = liveSig;
@@ -1153,6 +1235,20 @@ export class HudController {
           bufEl.innerHTML = `
             <div class="insp-io-line">
               <span class="insp-io-side">${renderTexturedIconHtml('item:stabilizer_core', 18, 'Stabilizer Core')}<strong class="tabular">${state.spireCoresDelivered} / 20</strong><span>Cores</span></span>
+              <span class="tabular">HP ${Math.ceil(b.hp)}/${b.maxHp}</span>
+            </div>
+          `;
+        } else if (b.type === 'pulse_turret') {
+          const beltMags = b.inputs.pulse_cartridge ?? 0;
+          const modeBadge =
+            beltMags > 0
+              ? `BELT OVERDRIVE (${beltMags}/16 Mags · 13.5m)`
+              : depotAmmo > 0
+                ? `DEPOT AMMO (${depotAmmo} Mags · 11.5m)`
+                : 'BACKUP CAPACITOR (11.5m)';
+          bufEl.innerHTML = `
+            <div class="insp-io-line">
+              <span class="insp-io-side">${renderTexturedIconHtml('item:pulse_cartridge', 18, 'Autocannon Mag')}<span>${modeBadge}</span></span>
               <span class="tabular">HP ${Math.ceil(b.hp)}/${b.maxHp}</span>
             </div>
           `;
@@ -1184,7 +1280,7 @@ export class HudController {
               <span class="insp-io-side"><span class="insp-io-tag">IN</span>${inMarkup}</span>
               <span class="codex-arrow">&rarr;</span>
               <span class="insp-io-side"><span class="insp-io-tag">OUT</span>${outMarkup}</span>
-              <span class="tabular">${pct}%</span>
+              <span class="tabular">HP ${Math.ceil(b.hp)}/${b.maxHp}</span>
             </div>
             <div class="insp-progress-track"><div class="insp-progress-fill" style="width:${pct}%"></div></div>
           `;

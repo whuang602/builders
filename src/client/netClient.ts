@@ -91,6 +91,8 @@ export class NetClient {
             this.state.powerStats = s.powerStats;
             this.state.depot = s.depot;
             this.state.depotRates = s.depotRates;
+            this.state.pollutionLevel = s.pollutionLevel ?? 0;
+            this.state.pollutionRate = s.pollutionRate ?? 0;
             this.state.techTier = s.techTier;
             this.state.bootstrapDone = s.bootstrapDone;
             this.state.outpostReclaimed = s.outpostReclaimed;

@@ -317,11 +317,36 @@ function getLandmarkCenter(
   return { x: fallbackX, z: fallbackZ };
 }
 
+function canBiterTraverse(
+  state: WorldState,
+  fx: number,
+  fz: number,
+  tx: number,
+  tz: number
+): boolean {
+  const ix0 = Math.floor(fx);
+  const iz0 = Math.floor(fz);
+  const ix1 = Math.floor(tx);
+  const iz1 = Math.floor(tz);
+  if (!inBounds(ix1, iz1)) return false;
+  if (ix0 === ix1 && iz0 === iz1) return true;
+  const i0 = tileIdx(ix0, iz0);
+  const i1 = tileIdx(ix1, iz1);
+  const elev0 = state.elevations[i0];
+  const elev1 = state.elevations[i1];
+  if (elev0 === elev1) return true;
+  if (state.ramps[i0] === 1 || state.ramps[i1] === 1) {
+    return Math.abs(elev0 - elev1) <= 1;
+  }
+  return false;
+}
+
 function tickBotBehavior(state: WorldState, bot: PlayerEntity, dt: number): void {
   const humans = Object.values(state.players).filter((p) => !p.isBot);
   const leader = humans[0];
   const outpostPos = getLandmarkCenter(state, 'outpost_alpha', OUTPOST_TILE_X + 1.5, OUTPOST_TILE_Z + 1.5);
   const spirePos = getLandmarkCenter(state, 'orbital_spire', SPIRE_TILE_X + 2.0, SPIRE_TILE_Z + 2.0);
+  const corePos = getLandmarkCenter(state, 'anchor_core', STARTER_SPAWN_X, STARTER_SPAWN_Z);
 
   let goalX = leader ? leader.x + 3.2 : STARTER_SPAWN_X + 3.0;
   let goalZ = leader ? leader.z + 2.2 : STARTER_SPAWN_Z;
@@ -330,11 +355,29 @@ function tickBotBehavior(state: WorldState, bot: PlayerEntity, dt: number): void
     goalX = state.wave.kind === 'outpost' ? outpostPos.x : spirePos.x;
     goalZ = (state.wave.kind === 'outpost' ? outpostPos.z : spirePos.z) + 3.0;
   } else {
-    const ghosts = Object.values(state.ghosts);
-    if (ghosts.length > 0) {
-      const g = ghosts[0];
-      goalX = g.x + g.w * 0.5 + 1.2;
-      goalZ = g.z + g.h * 0.5 + 1.2;
+    // Intercept hostile raid biters threatening the factory or leader first!
+    let raidThreat: EnemyEntity | null = null;
+    let bestThreatD2 = 24 * 24;
+    for (const e of Object.values(state.enemies)) {
+      if (e.kind === 'nest') continue;
+      const dCore2 = (e.x - corePos.x) ** 2 + (e.z - corePos.z) ** 2;
+      const dLead2 = leader ? (e.x - leader.x) ** 2 + (e.z - leader.z) ** 2 : Infinity;
+      const minD2 = Math.min(dCore2, dLead2);
+      if (minD2 < bestThreatD2) {
+        bestThreatD2 = minD2;
+        raidThreat = e;
+      }
+    }
+    if (raidThreat) {
+      goalX = raidThreat.x;
+      goalZ = raidThreat.z;
+    } else {
+      const ghosts = Object.values(state.ghosts);
+      if (ghosts.length > 0) {
+        const g = ghosts[0];
+        goalX = g.x + g.w * 0.5 + 1.2;
+        goalZ = g.z + g.h * 0.5 + 1.2;
+      }
     }
   }
 
@@ -401,15 +444,20 @@ export function firePlayerWeaponAt(
 
   const carbine = state.unlockedGear.arc_carbine;
   let target: EnemyEntity | null = null;
-  let bestD2 = (PLAYER_WEAPON_RANGE + 2) ** 2;
+  let bestScore = Infinity;
+  const maxRange2 = (PLAYER_WEAPON_RANGE + 2.5) ** 2;
 
   for (const e of Object.values(state.enemies)) {
     const dPlayer2 = (e.x - player.x) ** 2 + (e.z - player.z) ** 2;
-    if (dPlayer2 > bestD2) continue;
+    if (dPlayer2 > maxRange2) continue;
     const dAim2 = (e.x - tx) ** 2 + (e.z - tz) ** 2;
-    if (dAim2 < 16) {
-      bestD2 = dPlayer2;
-      target = e;
+    if (dAim2 < 25) {
+      const priorityBias = e.kind === 'nest' || e.kind === 'warden' ? -3.0 : 0;
+      const score = dAim2 * 0.65 + dPlayer2 * 0.15 + priorityBias;
+      if (score < bestScore) {
+        bestScore = score;
+        target = e;
+      }
     }
   }
 
@@ -420,8 +468,8 @@ export function firePlayerWeaponAt(
     state.depot.pulse_cartridge--;
   }
 
-  const dmg = carbine ? (hasAmmo ? 46 : 34) : 20;
-  player.fireCooldown = carbine ? 0.24 : 0.36;
+  const dmg = carbine ? (hasAmmo ? 48 : 35) : hasAmmo ? 24 : 20;
+  player.fireCooldown = carbine ? 0.23 : 0.34;
   player.facing = Math.atan2(target.x - player.x, target.z - player.z);
 
   const hitX = target.x;
@@ -432,7 +480,7 @@ export function firePlayerWeaponAt(
     z: player.z,
     tx: hitX,
     tz: hitZ,
-    color: carbine ? '#38bdf8' : '#fbbf24',
+    color: carbine ? '#fde047' : '#fbbf24',
   });
   damageEnemy(state, target, dmg);
 
@@ -440,14 +488,14 @@ export function firePlayerWeaponAt(
     for (const e2 of Object.values(state.enemies)) {
       if (e2.id === target.id) continue;
       const d2 = (e2.x - hitX) ** 2 + (e2.z - hitZ) ** 2;
-      if (d2 <= 30) {
+      if (d2 <= 32) {
         state.events.push({
           kind: 'laser',
           x: hitX,
           z: hitZ,
           tx: e2.x,
           tz: e2.z,
-          color: '#7dd3fc',
+          color: '#f59e0b',
         });
         damageEnemy(state, e2, Math.round(dmg * 0.65));
         break;
@@ -460,12 +508,28 @@ function spawnWaveEnemy(
   state: WorldState,
   cx: number,
   cz: number,
-  kind: 'mite' | 'stalker' | 'warden'
+  kind: 'mite' | 'stalker' | 'warden',
+  preferElev?: number
 ): void {
-  const angle = Math.random() * Math.PI * 2;
-  const radius = 13 + Math.random() * 4;
-  const x = Math.max(2, Math.min(MAP_SIZE - 3, cx + Math.cos(angle) * radius));
-  const z = Math.max(2, Math.min(MAP_SIZE - 3, cz + Math.sin(angle) * radius));
+  let x = cx;
+  let z = cz;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const angle = Math.random() * Math.PI * 2;
+    const radius = preferElev !== undefined ? 4 + Math.random() * 4 : 13 + Math.random() * 4;
+    const candX = Math.max(2, Math.min(MAP_SIZE - 3, cx + Math.cos(angle) * radius));
+    const candZ = Math.max(2, Math.min(MAP_SIZE - 3, cz + Math.sin(angle) * radius));
+    const idx = tileIdx(Math.floor(candX), Math.floor(candZ));
+    if (
+      state.buildingGrid[idx] === 0 &&
+      (preferElev === undefined || state.elevations[idx] === preferElev || state.ramps[idx] === 1)
+    ) {
+      x = candX;
+      z = candZ;
+      break;
+    }
+    x = candX;
+    z = candZ;
+  }
   const id = state.nextEntityId++;
   const stats =
     kind === 'warden'
@@ -599,11 +663,9 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
 
       const newGroundY = simGroundHeightAt(state, p.x, p.z);
       if (!isAirborneNow) {
-        // Walking smoothly along flat ground or up/down a walkable ramp
         curY = newGroundY;
         curVy = 0;
       } else if (curY <= newGroundY) {
-        // Touchdown after jump or cliff-ledge drop!
         curY = newGroundY;
         curVy = 0;
       }
@@ -628,8 +690,10 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
     }
   }
 
-  // 2. Autocannon / Pulse Turrets
-  const turretRange2 = TURRET_RANGE * TURRET_RANGE;
+  // 2. Autocannon Turrets (3-Tier Feed: Direct Belt Magazine Overdrive > Depot Reserve > Backup Capacitor)
+  const baseTurretRange2 = TURRET_RANGE * TURRET_RANGE;
+  const beltTurretRange2 = (TURRET_RANGE + 2.0) * (TURRET_RANGE + 2.0);
+
   for (const b of Object.values(state.buildings)) {
     if (b.type !== 'pulse_turret') continue;
     if (!b.powered) {
@@ -640,10 +704,16 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
     b.status = 'idle';
 
     if (b.cooldown <= 0) {
+      const beltMags = b.inputs.pulse_cartridge ?? 0;
+      const depotMags = state.depot.pulse_cartridge ?? 0;
+      // b.rrIndex > 0 = chambered belt-overdrive rounds remaining; < 0 = chambered depot-ammo rounds remaining
+      const hasBeltChamber = b.rrIndex > 0 || beltMags > 0;
+      const maxRange2 = hasBeltChamber ? beltTurretRange2 : baseTurretRange2;
+
       const tx = b.x + 0.5;
       const tz = b.z + 0.5;
       let target: EnemyEntity | null = null;
-      let bestD2 = turretRange2;
+      let bestD2 = maxRange2;
       for (const e of Object.values(state.enemies)) {
         const d2 = (e.x - tx) ** 2 + (e.z - tz) ** 2;
         if (d2 < bestD2) {
@@ -653,25 +723,60 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
       }
       if (target) {
         b.status = 'working';
-        const overcharged = (state.depot.pulse_cartridge ?? 0) > 0;
-        if (overcharged && Math.random() < 0.34) {
-          state.depot.pulse_cartridge--;
+        b.dir =
+          Math.abs(target.x - tx) >= Math.abs(target.z - tz)
+            ? target.x >= tx
+              ? 1
+              : 3
+            : target.z >= tz
+              ? 2
+              : 0;
+
+        let dmg = 24;
+        let boltColor = '#fde68a';
+        if (hasBeltChamber) {
+          if (b.rrIndex <= 0) {
+            b.inputs.pulse_cartridge = Math.max(0, beltMags - 1);
+            b.rrIndex = 3; // 3 Armor-Piercing bursts per belt-fed magazine!
+          }
+          b.rrIndex--;
+          b.cooldown = 0.3;
+          dmg = 56;
+          boltColor = '#f97316';
+        } else if (b.rrIndex < 0 || depotMags > 0) {
+          if (b.rrIndex >= 0) {
+            state.depot.pulse_cartridge = Math.max(0, depotMags - 1);
+            b.rrIndex = -3; // 3 standard bursts per depot magazine!
+          }
+          b.rrIndex++;
+          b.cooldown = 0.46;
+          dmg = 44;
+          boltColor = '#fbbf24';
+        } else {
+          b.cooldown = 0.82;
         }
-        b.cooldown = overcharged ? 0.45 : 0.8;
+
         state.events.push({
           kind: 'turret_bolt',
           x: tx,
           z: tz,
           tx: target.x,
           tz: target.z,
-          color: overcharged ? '#fb7185' : '#fbbf24',
+          color: boltColor,
         });
-        damageEnemy(state, target, overcharged ? 48 : 26);
+        damageEnemy(state, target, dmg);
       }
     }
   }
 
-  // 3. Defense Wave Spawner
+  // 3. Defense Wave Spawner & Factorio Industrial Smog Raid Trigger
+  let mobileCount = 0;
+  const nests: EnemyEntity[] = [];
+  for (const e of Object.values(state.enemies)) {
+    if (e.kind === 'nest') nests.push(e);
+    else mobileCount++;
+  }
+
   if (state.wave.active) {
     state.wave.timer -= dt;
     state.wave.spawnTimer -= dt;
@@ -713,7 +818,7 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
           kind: 'milestone',
           x: outpostPos.x,
           z: outpostPos.z,
-          text: 'Supply Outpost Reclaimed! Tier 2 Machines, Turrets & Gear Unlocked!',
+          text: 'Supply Outpost Reclaimed! Tier 2 Greenhouses, Capacitor Cells & Exo-Boots Unlocked!',
         });
       } else {
         state.spireCompleted = true;
@@ -726,32 +831,114 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
         });
       }
     }
+  } else if ((state.pollutionLevel ?? 0) >= 100) {
+    if (nests.length === 0) {
+      // Clearing every Alien Spawner Nest permanently pacifies frontier smog raids!
+      state.pollutionLevel = 99;
+    } else if (mobileCount < 14) {
+      let nearestNest = nests[0];
+      let bestNestD2 = Infinity;
+      for (const n of nests) {
+        const d2 = (n.x - corePos.x) ** 2 + (n.z - corePos.z) ** 2;
+        if (d2 < bestNestD2) {
+          bestNestD2 = d2;
+          nearestNest = n;
+        }
+      }
+      state.pollutionLevel = 12;
+      const coreElev = state.elevations[tileIdx(Math.floor(corePos.x), Math.floor(corePos.z))];
+      const vx = nearestNest.x - corePos.x;
+      const vz = nearestNest.z - corePos.z;
+      const vLen = Math.hypot(vx, vz) || 1;
+      const raidDist = Math.min(vLen, 26);
+      const raidOriginX = corePos.x + (vx / vLen) * raidDist;
+      const raidOriginZ = corePos.z + (vz / vLen) * raidDist;
+
+      const raidSize = state.techTier >= 3 ? 5 : state.techTier === 2 ? 4 : 3;
+      for (let i = 0; i < raidSize; i++) {
+        const kind =
+          state.techTier >= 3 && i === 0
+            ? 'warden'
+            : i % 2 === 1
+              ? 'stalker'
+              : 'mite';
+        spawnWaveEnemy(state, raidOriginX, raidOriginZ, kind, coreElev);
+        mobileCount++;
+      }
+      state.events.push({
+        kind: 'wave_start',
+        x: raidOriginX,
+        z: raidOriginZ,
+        text: 'SMOG RAID: Industrial emissions drew a Biter Raid toward your factory!',
+      });
+    }
   }
 
-  // 4. Enemy AI (Static Spawner Hives + Mobile Biters/Raiders)
+  // 4. Enemy AI (Static Spawner Hives + Cliff-Aware Mobile Biters targeting Polluting Industry)
   const playersList = Object.values(state.players);
-  const mobileCount = Object.values(state.enemies).filter((e) => e.kind !== 'nest').length;
+  const industryTargets: Array<{ x: number; z: number; weight: number }> = [];
+  if (!state.wave.active) {
+    for (const b of Object.values(state.buildings)) {
+      if (
+        b.type === 'mining_rig' ||
+        b.type === 'refiner' ||
+        b.type === 'assembler' ||
+        b.type === 'thermal_bank' ||
+        b.type === 'pulse_turret' ||
+        b.type === 'anchor_core'
+      ) {
+        industryTargets.push({
+          x: b.x + b.w * 0.5,
+          z: b.z + b.h * 0.5,
+          weight: b.status === 'working' ? 0.78 : 1.0,
+        });
+      }
+    }
+  }
 
   for (const e of Object.values(state.enemies)) {
     e.cooldown = Math.max(0, e.cooldown - dt);
 
     if (e.kind === 'nest') {
-      if (e.cooldown <= 0 && mobileCount < 8) {
+      if (e.cooldown <= 0 && mobileCount < 10) {
         const nearPlayer = playersList.some(
-          (p) => (p.x - e.x) ** 2 + (p.z - e.z) ** 2 <= 10.5 * 10.5
+          (p) => (p.x - e.x) ** 2 + (p.z - e.z) ** 2 <= 11.5 * 11.5
         );
         if (nearPlayer) {
-          spawnWaveEnemy(state, e.x, e.z, 'mite');
-          e.cooldown = 6.5;
+          const nestElev = state.elevations[tileIdx(Math.floor(e.x), Math.floor(e.z))];
+          spawnWaveEnemy(state, e.x, e.z, 'mite', nestElev);
+          mobileCount++;
+          e.cooldown = 6.0;
         }
       }
       continue;
     }
 
-    let goalX = state.wave.kind === 'outpost' ? outpostPos.x : spirePos.x;
-    let goalZ = state.wave.kind === 'outpost' ? outpostPos.z : spirePos.z;
+    let goalX = state.wave.active
+      ? state.wave.kind === 'outpost'
+        ? outpostPos.x
+        : spirePos.x
+      : corePos.x;
+    let goalZ = state.wave.active
+      ? state.wave.kind === 'outpost'
+        ? outpostPos.z
+        : spirePos.z
+      : corePos.z;
+
+    if (!state.wave.active && industryTargets.length > 0) {
+      let bestIndScore = Infinity;
+      for (const ind of industryTargets) {
+        const s = ((ind.x - e.x) ** 2 + (ind.z - e.z) ** 2) * ind.weight;
+        if (s < bestIndScore) {
+          bestIndScore = s;
+          goalX = ind.x;
+          goalZ = ind.z;
+        }
+      }
+    }
+
     let bestP: PlayerEntity | null = null;
-    let bestD2 = 16 * 16;
+    let bestD2 = 15 * 15;
 
     for (const p of playersList) {
       if (p.zipline) continue;
@@ -770,10 +957,20 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
     const dz = goalZ - e.z;
     const dist = Math.hypot(dx, dz) || 1;
     if (dist > 1.1) {
-      e.x += (dx / dist) * e.speed * dt;
-      e.z += (dz / dist) * e.speed * dt;
+      const stepX = (dx / dist) * e.speed * dt;
+      const stepZ = (dz / dist) * e.speed * dt;
+      const tryX = Math.max(1.2, Math.min(MAP_SIZE - 1.2, e.x + stepX));
+      const tryZ = Math.max(1.2, Math.min(MAP_SIZE - 1.2, e.z + stepZ));
+      if (canBiterTraverse(state, e.x, e.z, tryX, tryZ)) {
+        e.x = tryX;
+        e.z = tryZ;
+      } else if (canBiterTraverse(state, e.x, e.z, tryX, e.z)) {
+        e.x = tryX;
+      } else if (canBiterTraverse(state, e.x, e.z, e.x, tryZ)) {
+        e.z = tryZ;
+      }
     } else if (bestP && e.cooldown <= 0) {
-      bestP.hp -= 12;
+      bestP.hp -= e.kind === 'warden' ? 18 : 12;
       e.cooldown = 1.0;
       if (bestP.hp <= 0) {
         bestP.hp = bestP.maxHp;
@@ -790,10 +987,13 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
     if (bId > 0 && e.cooldown <= 0) {
       const b = state.buildings[bId];
       if (b && b.type !== 'anchor_core' && b.type !== 'outpost_alpha' && b.type !== 'orbital_spire') {
-        b.hp -= 18;
+        b.hp -= e.kind === 'warden' ? 28 : 18;
         e.cooldown = 1.1;
         if (b.hp <= 0) {
+          const bx = b.x + b.w * 0.5;
+          const bz = b.z + b.h * 0.5;
           removeBuilding(state, b.id, false);
+          state.events.push({ kind: 'explosion', x: bx, z: bz, color: '#ef4444' });
         }
       }
     }

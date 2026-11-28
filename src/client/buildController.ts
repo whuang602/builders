@@ -45,6 +45,8 @@ export class BuildController {
 
   private isLeftDown = false;
   private isRightDown = false;
+  private isCombatHoldDown = false;
+  private combatHoldAccum = 0;
   private beltDragStart: { x: number; z: number } | null = null;
 
   private lastSentMoveX = 0;
@@ -85,6 +87,15 @@ export class BuildController {
         this.tools.quickbar[0] = isBuildingUnlocked(this.net.state, 'assembler')
           ? 'assembler'
           : 'merger';
+      }
+    }
+
+    // Hold-Left-Click continuous combat fire while kiting biters in Field Scanner mode
+    if (this.isCombatHoldDown && this.tools.activeTool === null && !this.tools.inventoryOpen) {
+      this.combatHoldAccum += dt;
+      if (this.combatHoldAccum >= 0.16) {
+        this.combatHoldAccum = 0;
+        this.tryFireAtHoveredEnemy();
       }
     }
 
@@ -638,6 +649,11 @@ export class BuildController {
       return;
     }
 
+    if (e.button === 0) {
+      this.isCombatHoldDown = false;
+      this.combatHoldAccum = 0;
+    }
+
     if (e.button !== 0 || !this.isLeftDown) return;
     this.isLeftDown = false;
     this.demolishedTiles.clear();
@@ -676,6 +692,8 @@ export class BuildController {
   private cancelActivePointerDrags(): void {
     this.isLeftDown = false;
     this.isRightDown = false;
+    this.isCombatHoldDown = false;
+    this.combatHoldAccum = 0;
     this.demolishedTiles.clear();
     this.beltDragStart = null;
     this.tools.dragBeltPath = [];
@@ -815,14 +833,13 @@ export class BuildController {
     this.onToast(`Saved Shared Blueprint: ${name}`);
   }
 
-  private handleInspectOrCombatClick(tx: number, tz: number): void {
+  private tryFireAtHoveredEnemy(): boolean {
     const state = this.net.state;
     const wx = this.tools.hoverWorldX;
     const wz = this.tools.hoverWorldZ;
 
-    // 1. Fire weapon if an enemy is within 2.5 tiles of cursor
     let targetEnemy: EnemyEntity | null = null;
-    let bestEnemyD2 = 2.5 * 2.5;
+    let bestEnemyD2 = 4.5 * 4.5;
     for (const enemy of Object.values(state.enemies)) {
       const d2 = (enemy.x - wx) ** 2 + (enemy.z - wz) ** 2;
       if (d2 <= bestEnemyD2) {
@@ -831,17 +848,27 @@ export class BuildController {
       }
     }
 
-    if (targetEnemy) {
-      this.net.send({
-        type: 'fire_weapon',
-        playerId: this.net.playerId,
-        targetX: targetEnemy.x,
-        targetZ: targetEnemy.z,
-      });
-      sfx.playLaser();
+    if (!targetEnemy) return false;
+
+    this.net.send({
+      type: 'fire_weapon',
+      playerId: this.net.playerId,
+      targetX: targetEnemy.x,
+      targetZ: targetEnemy.z,
+    });
+    sfx.playLaser();
+    return true;
+  }
+
+  private handleInspectOrCombatClick(tx: number, tz: number): void {
+    // 1. Fire weapon (and engage continuous hold-to-fire) if an enemy is within 4.5m of cursor
+    if (this.tryFireAtHoveredEnemy()) {
+      this.isCombatHoldDown = true;
+      this.combatHoldAccum = 0;
       return;
     }
 
+    const state = this.net.state;
     if (!inBounds(tx, tz)) {
       this.tools.selectedBuildingId = null;
       return;
@@ -881,6 +908,18 @@ export class BuildController {
 
     const hx = this.tools.hoverTileX;
     const hz = this.tools.hoverTileZ;
+
+    // 1. Wrench-repair hovered or nearby damaged facility first!
+    if (inBounds(hx, hz)) {
+      const hbId = state.buildingGrid[tileIdx(hx, hz)];
+      const hb = hbId > 0 ? state.buildings[hbId] : undefined;
+      if (hb && hb.hp < hb.maxHp) {
+        this.net.send({ type: 'repair_building', playerId: this.net.playerId, buildingId: hb.id });
+        sfx.playPlaceGhost();
+        return;
+      }
+    }
+
     if (inBounds(hx, hz) && state.resources[tileIdx(hx, hz)] !== 'none') {
       const hd2 = (hx + 0.5 - px) ** 2 + (hz + 0.5 - pz) ** 2;
       if (hd2 <= maxRange2) {
@@ -893,6 +932,23 @@ export class BuildController {
         sfx.playPlaceGhost();
         return;
       }
+    }
+
+    // Check nearby damaged buildings within 8.5m before scanning distant ore
+    let damagedId = -1;
+    let bestDmgD2 = 8.5 * 8.5;
+    for (const b of Object.values(state.buildings)) {
+      if (b.hp <= 0 || b.hp >= b.maxHp) continue;
+      const d2 = (b.x + b.w * 0.5 - px) ** 2 + (b.z + b.h * 0.5 - pz) ** 2;
+      if (d2 < bestDmgD2) {
+        bestDmgD2 = d2;
+        damagedId = b.id;
+      }
+    }
+    if (damagedId > 0) {
+      this.net.send({ type: 'repair_building', playerId: this.net.playerId, buildingId: damagedId });
+      sfx.playPlaceGhost();
+      return;
     }
 
     let bestX = -1;
@@ -924,7 +980,7 @@ export class BuildController {
       });
       sfx.playPlaceGhost();
     } else {
-      this.onToast('Walk closer to an Ore Crater or Vita Patch to hand-harvest [F]');
+      this.onToast('Walk closer to an Ore Seam or damaged machine [F]');
     }
   }
 

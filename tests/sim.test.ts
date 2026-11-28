@@ -322,4 +322,122 @@ describe('Anchorworks Shared Simulation Core (160x160 Factorio Frontier)', () =>
     expect(state.outpostReclaimed).toBe(true);
     expect(state.techTier).toBe(2);
   });
+
+  it('sorts mixed cargo via Filtered Splitters directly into Belt-Fed Overdrive Turrets (+2m range)', () => {
+    const state = createInitialWorld('TURRET_BELT');
+    placeSolidBuilding(state, 'anchor_core', 72, 114, 0);
+    const p1 = ensurePlayer(state, 'p1', 'Gunner');
+    p1.x = 50;
+    p1.z = 150; // Keep player out of auto-fire range so Turret does all the work
+
+    // Mixed feeder belt (East -> Splitter at 70, 115 facing North dir = 0)
+    const inBelt = placeSolidBuilding(state, 'belt', 70, 116, 0);
+    const splitter = placeSolidBuilding(state, 'splitter', 70, 115, 0);
+    const sideBelt = placeSolidBuilding(state, 'belt', 69, 115, 3); // Left lane for non-ammo
+    const ammoBelt = placeSolidBuilding(state, 'belt', 70, 114, 0); // Front lane straight into Turret
+    const turret = placeSolidBuilding(state, 'pulse_turret', 70, 113, 0);
+
+    applyCommand(state, {
+      type: 'configure_building',
+      playerId: 'p1',
+      buildingId: splitter.id,
+      filterItem: 'pulse_cartridge',
+    });
+
+    // 1) Non-matching plate routes strictly out the side belt (69, 115)
+    inBelt.beltItem = { item: 'ferrium_plate', progress: 0.95, fromDir: 2 };
+    for (let i = 0; i < 30; i++) stepWorld(state);
+    expect(sideBelt.beltItem?.item).toBe('ferrium_plate');
+    expect(turret.inputs.pulse_cartridge ?? 0).toBe(0);
+
+    // 2) Matching Autocannon Magazine routes strictly Front into the Turret's belt buffer!
+    inBelt.beltItem = { item: 'pulse_cartridge', progress: 0.95, fromDir: 2 };
+    for (let i = 0; i < 55; i++) stepWorld(state);
+    expect(turret.inputs.pulse_cartridge).toBe(1);
+    expect(ammoBelt.beltItem).toBeNull();
+
+    // 3) Spawn a Stalker at 12.6m North of Turret (outside 11.5m base range, inside 13.5m Belt Overdrive range!)
+    const stalkerId = state.nextEntityId++;
+    state.enemies[stalkerId] = {
+      id: stalkerId,
+      kind: 'stalker',
+      x: 70.5,
+      z: 100.9, // dist = 12.6m
+      hp: 85,
+      maxHp: 85,
+      speed: 0,
+      cooldown: 10,
+    };
+
+    stepWorld(state);
+    expect(state.enemies[stalkerId].hp).toBe(85 - 56); // 56 Armor-Piercing Belt Overdrive hit!
+    for (let i = 0; i < 12; i++) stepWorld(state);
+    expect(state.enemies[stalkerId]).toBeUndefined();
+  });
+
+  it('accumulates industrial smog from machines, scrubs smog with Bio-Greenhouses, triggers raids at 100%, and pacifies when nests are cleared', () => {
+    const state = createInitialWorld('SMOG');
+    placeSolidBuilding(state, 'anchor_core', 74, 114, 0);
+    state.techTier = 2;
+
+    const smelterA = placeSolidBuilding(state, 'refiner', 70, 114, 1, 'ferrium_smelting');
+    const smelterB = placeSolidBuilding(state, 'refiner', 70, 117, 1, 'ferrium_smelting');
+    smelterA.inputs.ferrium_ore = 10;
+    smelterB.inputs.ferrium_ore = 10;
+
+    for (let i = 0; i < 10; i++) stepWorld(state);
+    expect(state.pollutionRate).toBeGreaterThan(10);
+    expect(state.pollutionLevel ?? 0).toBeGreaterThan(0);
+
+    // Add 2 working Bio-Greenhouses (-22/m) -> net pollutionRate turns negative!
+    const gh1 = placeSolidBuilding(state, 'planter', 79, 114, 1);
+    const gh2 = placeSolidBuilding(state, 'planter', 79, 117, 1);
+    gh1.inputs.vita_seed = 6;
+    gh2.inputs.vita_seed = 6;
+
+    stepWorld(state);
+    expect(state.pollutionRate).toBeLessThan(0);
+
+    // When Greenhouses run out of spores, net smog rises again and hitting 100% dispatches a Biter Raid!
+    gh1.inputs.vita_seed = 0;
+    gh1.progress = 0;
+    gh2.inputs.vita_seed = 0;
+    gh2.progress = 0;
+    const beforeMobile = Object.values(state.enemies).filter((e) => e.kind !== 'nest').length;
+    expect(beforeMobile).toBe(0);
+    state.pollutionLevel = 100;
+    stepWorld(state);
+    const raidBiters = Object.values(state.enemies).filter((e) => e.kind !== 'nest');
+    expect(raidBiters.length).toBeGreaterThanOrEqual(3);
+    expect(state.pollutionLevel).toBeLessThan(20);
+
+    // Destroying all nests permanently pacifies smog raids (caps at 99%)
+    state.enemies = {};
+    state.pollutionLevel = 100;
+    stepWorld(state);
+    expect(Object.keys(state.enemies)).toHaveLength(0);
+    expect(state.pollutionLevel).toBe(99);
+  });
+
+  it('repairs battle-damaged facilities via [F] field wrench command and idle Construction Bots', () => {
+    const state = createInitialWorld('REPAIR');
+    placeSolidBuilding(state, 'anchor_core', 72, 114, 0);
+    const p1 = ensurePlayer(state, 'p1', 'Mechanic');
+    p1.x = 70.5;
+    p1.z = 113.5;
+
+    const turret = placeSolidBuilding(state, 'pulse_turret', 70, 112, 0);
+    turret.hp = 100;
+
+    applyCommand(state, {
+      type: 'repair_building',
+      playerId: 'p1',
+      buildingId: turret.id,
+    });
+    expect(turret.hp).toBe(180);
+
+    // Idle bots weld the remaining 160 HP back to 340 maxHp
+    for (let i = 0; i < 140; i++) stepWorld(state);
+    expect(turret.hp).toBe(turret.maxHp);
+  });
 });

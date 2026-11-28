@@ -265,6 +265,8 @@ export function createInitialWorld(roomCode: string): WorldState {
     depot,
     depotRates: {},
     depotHistory: [],
+    pollutionLevel: 0,
+    pollutionRate: 0,
     techTier: 1,
     bootstrapDone: false,
     outpostReclaimed: false,
@@ -300,8 +302,9 @@ export function createInitialWorld(roomCode: string): WorldState {
   placeSolidBuilding(state, 'outpost_alpha', OUTPOST_TILE_X, OUTPOST_TILE_Z, 0);
   placeSolidBuilding(state, 'orbital_spire', SPIRE_TILE_X, SPIRE_TILE_Z, 0);
 
-  // Asymmetric Alien Biter Spawner Nests guarding rich distant veins
+  // Asymmetric Alien Biter Spawner Nests guarding lowland approaches & rich distant veins
   const nestCoords: Array<[number, number, number]> = [
+    [34, 86, 160], // NW Lowland Badlands Outrider Nest (absorbs early factory smog!)
     [18, 136, 180], // SW Mesa Quartz guard
     [25, 50, 220], // NW Canyon Quartz guard
     [56, 33, 220], // Central Canyon Quartz guard

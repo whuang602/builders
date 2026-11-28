@@ -1006,11 +1006,12 @@ kbd {
   overflow: hidden;
 }
 
-#power-meter-fill {
+#power-meter-fill,
+#pollution-meter-fill {
   display: block;
   height: 100%;
   width: 0%;
-  background: var(--signal-cyan);
+  background: var(--signal-emerald);
   transition: width 0.2s ease, background 0.2s ease;
 }
 

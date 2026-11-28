@@ -104,6 +104,13 @@ export function tryAcceptItem(
       target.inputs[item] = current + 1;
       return true;
     }
+    case 'pulse_turret': {
+      if (item !== 'pulse_cartridge') return false;
+      const current = target.inputs.pulse_cartridge ?? 0;
+      if (current >= 16) return false;
+      target.inputs.pulse_cartridge = current + 1;
+      return true;
+    }
     default:
       return false;
   }
@@ -167,19 +174,40 @@ export function tickBelts(state: WorldState, dt: number): void {
         }
       } else if (b.type === 'splitter') {
         if (b.beltItem && b.beltItem.progress >= 1) {
-          // Distribute round-robin across Front (0), Left (3), Right (1) relative to b.dir
-          const candidateDirs: Dir[] = [
-            b.dir,
-            rotateDir(b.dir, 3),
-            rotateDir(b.dir, 1),
-          ];
-          for (let attempt = 0; attempt < 3; attempt++) {
-            const outDir = candidateDirs[(b.rrIndex + attempt) % 3];
-            if (tryPushFromTile(state, b.x, b.z, outDir, b.beltItem.item, b.id)) {
-              b.rrIndex = (b.rrIndex + attempt + 1) % 3;
-              b.beltItem = null;
-              movedAny = true;
-              break;
+          if (b.filterItem) {
+            // Filtered Splitter: matching item routes strictly Front (b.dir); non-matching balances Left/Right!
+            if (b.beltItem.item === b.filterItem) {
+              if (tryPushFromTile(state, b.x, b.z, b.dir, b.beltItem.item, b.id)) {
+                b.beltItem = null;
+                movedAny = true;
+              }
+            } else {
+              const sideDirs: Dir[] = [rotateDir(b.dir, 3), rotateDir(b.dir, 1)];
+              for (let attempt = 0; attempt < 2; attempt++) {
+                const outDir = sideDirs[(b.rrIndex + attempt) % 2];
+                if (tryPushFromTile(state, b.x, b.z, outDir, b.beltItem.item, b.id)) {
+                  b.rrIndex = (b.rrIndex + attempt + 1) % 2;
+                  b.beltItem = null;
+                  movedAny = true;
+                  break;
+                }
+              }
+            }
+          } else {
+            // Unfiltered Splitter: distribute round-robin across Front (0), Left (3), Right (1)
+            const candidateDirs: Dir[] = [
+              b.dir,
+              rotateDir(b.dir, 3),
+              rotateDir(b.dir, 1),
+            ];
+            for (let attempt = 0; attempt < 3; attempt++) {
+              const outDir = candidateDirs[(b.rrIndex + attempt) % 3];
+              if (tryPushFromTile(state, b.x, b.z, outDir, b.beltItem.item, b.id)) {
+                b.rrIndex = (b.rrIndex + attempt + 1) % 3;
+                b.beltItem = null;
+                movedAny = true;
+                break;
+              }
             }
           }
         }

@@ -85,21 +85,16 @@ function finalizeGhost(state: WorldState, g: GhostEntity): void {
 
 export function tickDrones(state: WorldState, dt: number): void {
   const ghostList = Object.values(state.ghosts);
-  if (ghostList.length === 0) {
-    for (const p of Object.values(state.players)) {
-      p.droneTargetGhostId = null;
-    }
-    return;
-  }
-
   const mk2 = state.unlockedGear.build_drone_mk2;
   const buildRate = mk2 ? DRONE_MK2_BUILD_RATE : DRONE_BASE_BUILD_RATE;
   const playerRadius = mk2 ? PLAYER_MK2_DRONE_RADIUS : PLAYER_DRONE_RADIUS;
   const playerRadius2 = playerRadius * playerRadius;
+  const repairRateHpPerSec = mk2 ? 56 : 28;
 
   const workedThisTick = new Set<number>();
+  const repairedBuildings = new Set<number>();
 
-  // 1. Player Personal Build Drones (work anywhere near players, including unpowered frontiers!)
+  // 1. Player Personal Build Drones (construct ghosts first, then auto-weld damaged facilities nearby!)
   for (const p of Object.values(state.players)) {
     let best: GhostEntity | null = null;
     let bestD2 = Infinity;
@@ -128,13 +123,40 @@ export function tickDrones(state: WorldState, dt: number): void {
         finalizeGhost(state, best);
         p.droneTargetGhostId = null;
       }
-    } else {
-      p.droneTargetGhostId = null;
+      continue;
+    }
+
+    p.droneTargetGhostId = null;
+
+    // Auto-repair nearest damaged building within bot radius
+    let damagedTargetId = -1;
+    let bestDmgD2 = playerRadius2;
+    for (const b of Object.values(state.buildings)) {
+      if (b.hp <= 0 || b.hp >= b.maxHp || repairedBuildings.has(b.id)) continue;
+      const bx = b.x + b.w * 0.5;
+      const bz = b.z + b.h * 0.5;
+      const d2 = (bx - p.x) ** 2 + (bz - p.z) ** 2;
+      if (d2 <= bestDmgD2) {
+        bestDmgD2 = d2;
+        damagedTargetId = b.id;
+      }
+    }
+    if (damagedTargetId > 0) {
+      const b = state.buildings[damagedTargetId];
+      repairedBuildings.add(b.id);
+      b.hp = Math.min(b.maxHp, b.hp + repairRateHpPerSec * dt);
+      if (state.tick % 10 === 0) {
+        state.events.push({
+          kind: 'weld',
+          x: b.x + b.w * 0.5,
+          z: b.z + b.h * 0.5,
+          color: p.color,
+        });
+      }
     }
   }
 
-  // 2. Base AIC Grid Drones (auto-construct Ghosts inside powered Relay/Core coverage,
-  // plus autonomous PAC drop-pod deployment for `anchor_core` anywhere!)
+  // 2. Base AIC Grid Drones (auto-construct Ghosts & auto-repair damaged structures inside powered coverage)
   const maxGridDrones = mk2 ? 6 : 3;
   let usedGridDrones = 0;
 
@@ -163,6 +185,17 @@ export function tickDrones(state: WorldState, dt: number): void {
     g.buildProgress += buildRate * speedMult * dt;
     if (g.buildProgress >= 1) {
       finalizeGhost(state, g);
+    }
+  }
+
+  // Idle Grid Drones weld damaged powered buildings back to full integrity
+  if (usedGridDrones < maxGridDrones) {
+    for (const b of Object.values(state.buildings)) {
+      if (usedGridDrones >= maxGridDrones) break;
+      if (!b.powered || b.hp <= 0 || b.hp >= b.maxHp || repairedBuildings.has(b.id)) continue;
+      usedGridDrones++;
+      repairedBuildings.add(b.id);
+      b.hp = Math.min(b.maxHp, b.hp + repairRateHpPerSec * 0.75 * dt);
     }
   }
 }
