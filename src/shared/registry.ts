@@ -28,7 +28,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     id: 'aether_quartz',
     name: 'Raw Quartz Ore',
     short: 'Quartz',
-    color: '#38bdf8',
+    color: '#cbd5e1',
     category: 'raw',
   },
   vita_pod: {
@@ -56,7 +56,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     id: 'quartz_powder',
     name: 'Crushed Silica',
     short: 'Silica',
-    color: '#7dd3fc',
+    color: '#e2e8f0',
     category: 'processed',
   },
   bio_fiber: {

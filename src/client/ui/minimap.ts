@@ -312,7 +312,7 @@ export class TacticalMinimap {
         if (res === 'ferrium') {
           bctx.fillStyle = '#e07c24'; // Rich copper-amber Ferrium Iron seam
         } else if (res === 'quartz') {
-          bctx.fillStyle = '#38bdf8'; // Bright cyan Quartz vein
+          bctx.fillStyle = '#cbd5e1'; // Pale smoky silicate Quartz vein
         } else {
           bctx.fillStyle = '#34d399'; // Lush green Biomass patch
         }
@@ -333,7 +333,7 @@ export class TacticalMinimap {
     actx.setTransform(1, 0, 0, 1, 0, 0);
     actx.clearRect(0, 0, this.auraCanvas.width, this.auraCanvas.height);
     actx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    actx.fillStyle = '#38bdf8';
+    actx.fillStyle = '#f59e0b';
 
     const poweredCircles: Array<{ cx: number; cz: number; r: number }> = [];
 
@@ -373,15 +373,15 @@ export class TacticalMinimap {
       actx.fill();
     }
 
-    // Uniform non-stacking cyan coverage tint
+    // Uniform non-stacking warm copper-amber coverage tint
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = 0.11;
+    ctx.globalAlpha = 0.1;
     ctx.drawImage(this.auraCanvas, 0, 0);
     ctx.restore();
 
     // Subtle coverage boundary rings
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.18)';
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.2)';
     ctx.lineWidth = 0.65;
     for (const c of poweredCircles) {
       ctx.beginPath();
@@ -524,7 +524,7 @@ export class TacticalMinimap {
     // Switch to logical 164x164 vector space scaled by native devicePixelRatio
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // 1. Subtle Electric-Blue Power-Coverage Tint
+    // 1. Subtle Warm Amber Power-Coverage Tint
     this.renderPowerCoverage(ctx, state, scale, dpr);
 
     // 2. Power & Zipline Pole Cables
@@ -542,7 +542,7 @@ export class TacticalMinimap {
         ctx.lineTo(bx, bz);
         ctx.stroke();
 
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.88)';
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.9)';
         ctx.lineWidth = 1.05;
         ctx.beginPath();
         ctx.moveTo(ax, az);
@@ -567,9 +567,9 @@ export class TacticalMinimap {
       const gz = g.z * scale;
       const gw = Math.max(1.6, g.w * scale);
       const gh = Math.max(1.6, g.h * scale);
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.32)';
       ctx.fillRect(gx, gz, gw, gh);
-      ctx.strokeStyle = 'rgba(125, 211, 252, 0.8)';
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.78)';
       ctx.lineWidth = 0.7;
       ctx.strokeRect(gx, gz, gw, gh);
     }
@@ -595,7 +595,7 @@ export class TacticalMinimap {
         ctx.strokeRect(bx - 0.15, bz - 0.15, bw + 0.3, bh + 0.3);
       } else if (b.type === 'relay_pylon') {
         const r = 2.0;
-        ctx.fillStyle = b.powered ? '#38bdf8' : '#78716c';
+        ctx.fillStyle = b.powered ? '#f59e0b' : '#78716c';
         ctx.strokeStyle = '#111317';
         ctx.lineWidth = 0.85;
         ctx.beginPath();
@@ -642,7 +642,7 @@ export class TacticalMinimap {
         ctx.closePath();
         ctx.fill();
       } else if (b.type === 'outpost_alpha') {
-        const col = state.outpostReclaimed ? '#38bdf8' : '#d97706';
+        const col = state.outpostReclaimed ? '#22c55e' : '#d97706';
         ctx.fillStyle = '#111317';
         ctx.fillRect(bx - 1.1, bz - 1.1, bw + 2.2, bh + 2.2);
         ctx.fillStyle = col;
@@ -651,7 +651,7 @@ export class TacticalMinimap {
         ctx.beginPath();
         ctx.arc(cx, cz, 1.4, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = state.outpostReclaimed ? '#e0f2fe' : '#fef3c7';
+        ctx.fillStyle = state.outpostReclaimed ? '#dcfce7' : '#fef3c7';
         ctx.beginPath();
         ctx.arc(cx, cz, 0.75, 0, Math.PI * 2);
         ctx.fill();
@@ -676,8 +676,8 @@ export class TacticalMinimap {
         ctx.closePath();
         ctx.fill();
       } else {
-        // Factorio blueprint steel-blue powered machines pop cleanly over copper-amber ore & yellow belts
-        ctx.fillStyle = b.powered ? '#5294cf' : '#ef4444';
+        // Warm Factorio brass-ochre powered machines pop cleanly over dark terrain & yellow belts
+        ctx.fillStyle = b.powered ? '#b4823c' : '#ef4444';
         ctx.fillRect(bx, bz, bw, bh);
         ctx.strokeStyle = '#111317';
         ctx.lineWidth = 0.65;
@@ -780,7 +780,7 @@ export class TacticalMinimap {
       ctx.lineWidth = 1.15;
       ctx.stroke();
 
-      ctx.fillStyle = p.color || '#38bdf8';
+      ctx.fillStyle = p.color || '#f59e0b';
       ctx.fill();
 
       ctx.restore();

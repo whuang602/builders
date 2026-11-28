@@ -64,7 +64,7 @@ export function tileIdx(x: number, z: number): number {
 
 export const PLAYER_PALETTE = [
   '#f59e0b', // Factorio Industrial Amber
-  '#38bdf8', // Signal Cyan
+  '#eab308', // Brushed Brass Gold
   '#34d399', // Bio Emerald
   '#fb7185', // Hazard Coral
 ] as const;

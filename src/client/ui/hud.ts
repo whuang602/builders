@@ -951,11 +951,11 @@ export class HudController {
       ? 'var(--signal-danger)'
       : highLoad
         ? 'var(--signal-amber)'
-        : 'var(--signal-cyan)';
+        : 'var(--signal-emerald)';
 
     this.powerMeterFillEl.style.width = `${pct}%`;
     this.powerMeterFillEl.style.background = barColor;
-    this.powerNumbersEl.style.color = overloaded ? barColor : 'var(--signal-cyan)';
+    this.powerNumbersEl.style.color = overloaded ? barColor : 'var(--signal-emerald)';
 
     this.cameraBadgeEl.textContent = isArch ? 'Map View [Tab]' : 'Engineer [Tab]';
     this.cameraBadgeEl.classList.toggle('architect', isArch);
@@ -1775,7 +1775,7 @@ export class HudController {
         continue;
       }
 
-      const accentColor = item.color || (isPing ? '#f59e0b' : '#38bdf8');
+      const accentColor = item.color || (isPing ? '#f59e0b' : '#eab308');
 
       if (!entry) {
         const el = document.createElement('div');

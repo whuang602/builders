@@ -74,10 +74,49 @@ export const FACTORIO_ICON_CELLS: Readonly<Record<string, { col: number; row: nu
   'building:orbital_spire': { col: 3, row: 5 },
 };
 
+/** 8x8 (2048x2048, 256px/cell) 8-Frame Stepped Factorio Building Mechanical Animation Flipbook */
+export const FACTORIO_ANIM_ROWS: Readonly<Record<string, number>> = {
+  mining_rig: 0,
+  refiner: 1,
+  assembler: 2,
+  thermal_bank: 3,
+  planter: 4,
+  anchor_core: 5,
+  pulse_turret: 6,
+  outpost_alpha: 7,
+  orbital_spire: 7,
+};
+
+/** 16x8 (4096x2048, 256px/cell) 8-Directional x 16-Frame Animated Factorio Engineer Sprite Sheet */
+export const FACTORIO_ENGINEER_GRID = { cols: 16, rows: 8 } as const;
+
+/** 4x3 (2048x1536, 512px/cell) Halo-Free Factorio World Mined Resource Outcrop Atlas */
+export const FACTORIO_WORLD_GOODS_ROWS = {
+  ferrium: 0,
+  quartz: 1,
+  vita_patch: 2,
+} as const;
+
 export interface WorldTextureSet {
-  // Dedicated 2560x2560 4x4 Halo-Free RGBA Factorio 2.5D Isometric Machine & Nest Sprite Atlas
+  // Dedicated 2560x2560 4x4 Halo-Free RGBA Factorio 2.5D Isometric Machine & Nest Sprite Atlas + 3D Relief & Upper Parallax
   factorioSpritesAtlas: THREE.Texture;
   factorioSpritesEmissive: THREE.Texture;
+  factorioSpritesDepth: THREE.Texture;
+  factorioSpritesBump: THREE.Texture;
+  factorioUpperLayersAtlas: THREE.Texture;
+
+  // Dedicated 2048x2048 8x8 (8-Frame x 8-Machine) Stepped Mechanical Working Animation Flipbook
+  factorioAnimAtlas: THREE.Texture;
+  factorioAnimEmissive: THREE.Texture;
+
+  // Dedicated 4096x2048 16x8 (128-Frame) 8-Directional Animated Factorio Engineer Sprite Sheet
+  factorioEngineerSheet: THREE.Texture;
+  factorioEngineerEmissive: THREE.Texture;
+  factorioEngineerDepth: THREE.Texture;
+
+  // Dedicated 2048x1536 4x3 Halo-Free Factorio World Mined Resource Outcrop Atlas
+  factorioWorldGoodsAtlas: THREE.Texture;
+  factorioWorldGoodsBump: THREE.Texture;
 
   // Dedicated 1536x1536 6x6 Halo-Free RGBA Factorio 2D Painted Item, Tool & Kit Icon Atlas
   factorioIconsAtlas: THREE.Texture;
@@ -327,9 +366,23 @@ export function getWorldTextures(): WorldTextureSet {
     loadState.done = true;
   }
 
-  // Load ONLY the 19 active compiled atlases & belt treads (zero wasted legacy single-tile HTTP downloads!)
+  // Load active compiled atlases & belt treads (zero wasted legacy single-tile HTTP downloads!)
   const factorioSpritesAtlas = loadTextureAsset(loader, 'atlases/factorio_sprites_atlas.png', true, THREE.ClampToEdgeWrapping);
   const factorioSpritesEmissive = loadTextureAsset(loader, 'atlases/factorio_sprites_emissive.jpg', true, THREE.ClampToEdgeWrapping);
+  const factorioSpritesDepth = loadTextureAsset(loader, 'atlases/factorio_sprites_depth.jpg', false, THREE.ClampToEdgeWrapping);
+  const factorioSpritesBump = loadTextureAsset(loader, 'atlases/factorio_sprites_bump.jpg', false, THREE.ClampToEdgeWrapping);
+  const factorioUpperLayersAtlas = loadTextureAsset(loader, 'atlases/factorio_upper_layers_atlas.png', true, THREE.ClampToEdgeWrapping);
+
+  const factorioAnimAtlas = loadTextureAsset(loader, 'atlases/factorio_anim_atlas.png', true, THREE.ClampToEdgeWrapping);
+  const factorioAnimEmissive = loadTextureAsset(loader, 'atlases/factorio_anim_emissive.jpg', true, THREE.ClampToEdgeWrapping);
+
+  const factorioEngineerSheet = loadTextureAsset(loader, 'atlases/factorio_engineer_sheet.png', true, THREE.ClampToEdgeWrapping);
+  const factorioEngineerEmissive = loadTextureAsset(loader, 'atlases/factorio_engineer_emissive.jpg', true, THREE.ClampToEdgeWrapping);
+  const factorioEngineerDepth = loadTextureAsset(loader, 'atlases/factorio_engineer_depth.jpg', false, THREE.ClampToEdgeWrapping);
+
+  const factorioWorldGoodsAtlas = loadTextureAsset(loader, 'atlases/factorio_world_goods_atlas.png', true, THREE.ClampToEdgeWrapping);
+  const factorioWorldGoodsBump = loadTextureAsset(loader, 'atlases/factorio_world_goods_bump.jpg', false, THREE.ClampToEdgeWrapping);
+
   const factorioIconsAtlas = loadTextureAsset(loader, 'atlases/factorio_icons_atlas.png', true, THREE.ClampToEdgeWrapping);
 
   const facilityAtlasAlbedo = loadTextureAsset(loader, 'atlases/facility_atlas_albedo.jpg', true, THREE.ClampToEdgeWrapping);
@@ -357,6 +410,16 @@ export function getWorldTextures(): WorldTextureSet {
   cachedTextures = {
     factorioSpritesAtlas,
     factorioSpritesEmissive,
+    factorioSpritesDepth,
+    factorioSpritesBump,
+    factorioUpperLayersAtlas,
+    factorioAnimAtlas,
+    factorioAnimEmissive,
+    factorioEngineerSheet,
+    factorioEngineerEmissive,
+    factorioEngineerDepth,
+    factorioWorldGoodsAtlas,
+    factorioWorldGoodsBump,
     factorioIconsAtlas,
     facilityAtlasAlbedo,
     facilityAtlasBump,

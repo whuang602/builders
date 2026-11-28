@@ -29,16 +29,9 @@ import {
   createCorruptionVisual,
   updateCorruptionVisualPose,
 } from './characters/corruptionRigs.ts';
-import {
-  type PioneerRigInstance,
-  createPioneerRig,
-  posePioneerRigGround,
-  posePioneerRigZipline,
-  resolvePioneerArchetype,
-} from './characters/pioneerRig.ts';
 import { terrainHeightAt } from './clientTypes.ts';
 import type { WorldLabelItem } from './clientTypes.ts';
-import { getWorldTextures } from './textureLibrary.ts';
+import { FACTORIO_ENGINEER_GRID, getWorldTextures } from './textureLibrary.ts';
 import {
   createUvBoxGeometry,
   createUvCylinderGeometry,
@@ -48,6 +41,112 @@ const MAX_PULSE_BEADS = 256;
 const GRID_DRONE_POOL_SIZE = 6;
 const INITIAL_VFX_MAT_POOL = 40;
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
+
+const ENGINEER_SEG_X = 10;
+const ENGINEER_SEG_Y = 12;
+const ENGINEER_QUAD_W = 1.56;
+const ENGINEER_QUAD_H = 2.0;
+const ENGINEER_PX0 = 40;
+const ENGINEER_PX1 = 216;
+const ENGINEER_PY0 = 10;
+const ENGINEER_PY1 = 236;
+const ENGINEER_CELL_PX = 256;
+const SUN_PERP_YAW = Math.atan2(56, 42);
+
+function computeEngineerDirRow(smoothYaw: number): number {
+  const twoPi = Math.PI * 2;
+  const normYaw = ((smoothYaw % twoPi) + twoPi) % twoPi;
+  return Math.round(normYaw / (Math.PI / 4)) % FACTORIO_ENGINEER_GRID.rows;
+}
+
+function updateEngineerSpriteUvs(
+  geo: THREE.BufferGeometry,
+  frameCol: number,
+  dirRow: number
+): void {
+  const uvAttr = geo.getAttribute('uv') as THREE.BufferAttribute | undefined;
+  if (!uvAttr) return;
+
+  const u0 =
+    (frameCol + ENGINEER_PX0 / ENGINEER_CELL_PX) / FACTORIO_ENGINEER_GRID.cols;
+  const u1 =
+    (frameCol + ENGINEER_PX1 / ENGINEER_CELL_PX) / FACTORIO_ENGINEER_GRID.cols;
+  const v1 =
+    1 - (dirRow + ENGINEER_PY0 / ENGINEER_CELL_PX) / FACTORIO_ENGINEER_GRID.rows;
+  const v0 =
+    1 - (dirRow + ENGINEER_PY1 / ENGINEER_CELL_PX) / FACTORIO_ENGINEER_GRID.rows;
+  const du = u1 - u0;
+  const dv = v1 - v0;
+
+  let vIdx = 0;
+  for (let iy = 0; iy <= ENGINEER_SEG_Y; iy++) {
+    const fy = iy / ENGINEER_SEG_Y;
+    const v = v0 + fy * dv;
+    for (let ix = 0; ix <= ENGINEER_SEG_X; ix++) {
+      const fx = ix / ENGINEER_SEG_X;
+      uvAttr.setXY(vIdx++, u0 + fx * du, v);
+    }
+  }
+  uvAttr.needsUpdate = true;
+}
+
+function createEngineerReliefGeometry(): THREE.BufferGeometry {
+  const cols = ENGINEER_SEG_X + 1;
+  const rows = ENGINEER_SEG_Y + 1;
+  const vertCount = cols * rows;
+
+  const positions = new Float32Array(vertCount * 3);
+  const normals = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+  const indices: number[] = [];
+
+  let pIdx = 0;
+  let nIdx = 0;
+  for (let iy = 0; iy < rows; iy++) {
+    const fy = iy / ENGINEER_SEG_Y;
+    const y = fy * ENGINEER_QUAD_H;
+    const archY = Math.sin(fy * Math.PI * 0.9);
+    for (let ix = 0; ix < cols; ix++) {
+      const fx = ix / ENGINEER_SEG_X;
+      const x = (fx - 0.5) * ENGINEER_QUAD_W;
+      const z = 0.14 * (1 - Math.pow(Math.abs(fx * 2 - 1), 1.4)) * archY;
+
+      positions[pIdx++] = x;
+      positions[pIdx++] = y;
+      positions[pIdx++] = z;
+
+      // Sky-tilted smooth 3D cylindrical normal so tiltX = -0.70 catches warm NW->SE sunlight cleanly
+      const rawNx = (fx * 2 - 1) * 0.22;
+      const rawNy = 0.765;
+      const rawNz = 0.644;
+      const invLen = 1 / Math.hypot(rawNx, rawNy, rawNz);
+      normals[nIdx++] = rawNx * invLen;
+      normals[nIdx++] = rawNy * invLen;
+      normals[nIdx++] = rawNz * invLen;
+    }
+  }
+
+  for (let iy = 0; iy < ENGINEER_SEG_Y; iy++) {
+    for (let ix = 0; ix < ENGINEER_SEG_X; ix++) {
+      const a = iy * cols + ix;
+      const b = a + 1;
+      const c = a + cols + 1;
+      const d = a + cols;
+      indices.push(a, b, c, a, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  const uvBuffer = new THREE.BufferAttribute(uvs, 2);
+  uvBuffer.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('uv', uvBuffer);
+  geo.setIndex(indices);
+  updateEngineerSpriteUvs(geo, 0, 0);
+  geo.computeBoundingSphere();
+  return geo;
+}
 
 function getNodeAttachY(
   state: WorldState,
@@ -204,11 +303,11 @@ function createSoftContactShadowTexture(): THREE.DataTexture {
       const nx = (x - half) / half;
       const r = Math.hypot(nx, ny);
       const alpha =
-        r >= 1.0 ? 0 : Math.pow(1 - smoothstep01(0.08, 1.0, r), 1.85);
+        r >= 1.0 ? 0 : Math.pow(1 - smoothstep01(0.28, 1.0, r), 1.25);
       const idx = (y * size + x) * 4;
-      data[idx] = 10;
-      data[idx + 1] = 8;
-      data[idx + 2] = 6;
+      data[idx] = 3;
+      data[idx + 1] = 2;
+      data[idx + 2] = 2;
       data[idx + 3] = Math.round(Math.max(0, Math.min(1, alpha)) * 255);
     }
   }
@@ -248,6 +347,11 @@ interface VfxSharedAssets {
   cableUnpoweredMat: THREE.MeshStandardMaterial;
   beadMat: THREE.MeshBasicMaterial;
   hitFlashMat: THREE.MeshStandardMaterial;
+
+  engineerMainMat: THREE.MeshStandardMaterial;
+  engineerBackMat: THREE.MeshStandardMaterial;
+  engineerShadowInvisibleMat: THREE.MeshBasicMaterial;
+  engineerShadowDepthMat: THREE.MeshDepthMaterial;
 }
 
 function createVfxAssets(): VfxSharedAssets {
@@ -260,7 +364,7 @@ function createVfxAssets(): VfxSharedAssets {
   const ringThin = new THREE.RingGeometry(0.42, 0.5, 32);
   ringThin.rotateX(-Math.PI * 0.5);
 
-  const shadowDiscGeo = new THREE.PlaneGeometry(1.15, 1.15);
+  const shadowDiscGeo = new THREE.PlaneGeometry(1.44, 1.44);
   shadowDiscGeo.rotateX(-Math.PI * 0.5);
   const shadowDiscTex = createSoftContactShadowTexture();
 
@@ -320,10 +424,10 @@ function createVfxAssets(): VfxSharedAssets {
       side: THREE.DoubleSide,
     }),
     carbineGlowMat: new THREE.MeshStandardMaterial({
-      color: 0x7dd3fc,
-      emissive: 0x38bdf8,
+      color: 0xfbbf24,
+      emissive: 0xf59e0b,
       emissiveIntensity: 1.05,
-      roughness: 0.2,
+      roughness: 0.24,
     }),
     cablePoweredMat: new THREE.MeshStandardMaterial({
       color: 0xc87d3b,
@@ -352,6 +456,46 @@ function createVfxAssets(): VfxSharedAssets {
       emissiveIntensity: 0.95,
       roughness: 0.2,
     }),
+
+    engineerMainMat: new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: tex.factorioEngineerSheet,
+      emissiveMap: tex.factorioEngineerEmissive,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.95,
+      bumpMap: tex.factorioEngineerDepth,
+      bumpScale: 0.042,
+      alphaTest: 0.42,
+      transparent: false,
+      depthWrite: true,
+      roughness: 0.62,
+      metalness: 0.24,
+    }),
+    engineerBackMat: new THREE.MeshStandardMaterial({
+      color: 0x262320,
+      map: tex.factorioEngineerSheet,
+      alphaTest: 0.44,
+      transparent: false,
+      depthWrite: true,
+      roughness: 0.84,
+      metalness: 0.28,
+    }),
+    engineerShadowInvisibleMat: new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: tex.factorioEngineerSheet,
+      alphaTest: 0.42,
+      transparent: true,
+      opacity: 0,
+      colorWrite: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+    engineerShadowDepthMat: new THREE.MeshDepthMaterial({
+      depthPacking: THREE.RGBADepthPacking,
+      map: tex.factorioEngineerSheet,
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
+    }),
   };
 }
 
@@ -375,12 +519,21 @@ interface PlayerVisual {
   footRing: THREE.Mesh;
   exoSpeedRing: THREE.Mesh;
 
-  pioneerRig?: PioneerRigInstance;
   adaRig?: AdaAutomatonRigInstance;
+
+  // 2.5D Animated Factorio Engineer Assembly (!isBot)
+  engineerPivot?: THREE.Group;
+  engineerSpriteGeo?: THREE.BufferGeometry;
+  engineerShadowMesh?: THREE.Mesh;
+  lastFrameCol: number;
+  lastDirRow: number;
+  smoothTiltX: number;
+  smoothPivotZ: number;
 
   // Shared Squad Armory visual toggles
   harnessGroup: THREE.Group;
   bootThrusters: THREE.Mesh[];
+  bootThrusterBaseMats: THREE.Material[];
   carbineTip: THREE.Mesh;
   arcUpgradeGroup: THREE.Group;
 
@@ -416,6 +569,7 @@ interface PlayerVisual {
   lastFireCooldown: number;
   recoilTimer: number;
   disposables: THREE.Material[];
+  disposableGeos: THREE.BufferGeometry[];
 }
 
 interface GridDroneVisual {
@@ -752,7 +906,7 @@ export class ZiplineAndCombatVfx {
     cursorBox: THREE.Mesh;
     cursorPad: THREE.Mesh;
   } {
-    const squadColor = new THREE.Color(squadHex || '#38bdf8');
+    const squadColor = new THREE.Color(squadHex || '#f59e0b');
     const glowMat = new THREE.MeshStandardMaterial({
       color: squadColor,
       emissive: squadColor,
@@ -810,10 +964,10 @@ export class ZiplineAndCombatVfx {
       pulleyDropStrut,
       0,
       -0.04,
-      0.04,
       0,
-      -0.3,
-      0.2,
+      0,
+      -0.26,
+      0,
       0.036,
       0.042,
       this.scratchDir
@@ -825,8 +979,8 @@ export class ZiplineAndCombatVfx {
       this.assets.trolleyBrassMat
     );
     pulleyGripBar.rotation.z = Math.PI * 0.5;
-    pulleyGripBar.scale.set(0.026, 0.26, 0.026);
-    pulleyGripBar.position.set(0, -0.3, 0.2);
+    pulleyGripBar.scale.set(0.026, 0.28, 0.026);
+    pulleyGripBar.position.set(0, -0.26, 0);
     pulleyGroup.add(pulleyGripBar);
 
     const trolleyGlow = new THREE.Mesh(this.assets.octGeo, glowMat);
@@ -858,7 +1012,8 @@ export class ZiplineAndCombatVfx {
 
   private createPlayerVisual(p: PlayerEntity): PlayerVisual {
     const disposables: THREE.Material[] = [];
-    const squadHex = p.color || (p.isBot ? '#f59e0b' : '#38bdf8');
+    const disposableGeos: THREE.BufferGeometry[] = [];
+    const squadHex = p.color || '#f59e0b';
     const support = this.createZiplineAndCursorSupport(squadHex, disposables);
     const droneRig = createPersonalDroneRig(squadHex, this.assets.charMats);
     disposables.push(...droneRig.disposables);
@@ -867,7 +1022,7 @@ export class ZiplineAndCombatVfx {
       color: 0xffffff,
       map: this.assets.shadowDiscTex,
       transparent: true,
-      opacity: 0.38,
+      opacity: 0.56,
       depthWrite: false,
     });
     disposables.push(groundShadowMat);
@@ -902,8 +1057,15 @@ export class ZiplineAndCombatVfx {
         footRing: adaRig.footRing,
         exoSpeedRing: adaRig.exoSpeedRing,
         adaRig,
+        lastFrameCol: -1,
+        lastDirRow: -1,
+        smoothTiltX: -0.7,
+        smoothPivotZ: 0.38,
         harnessGroup: adaRig.harnessGroup,
         bootThrusters: adaRig.bootThrusters,
+        bootThrusterBaseMats: adaRig.bootThrusters.map(
+          (bt) => bt.material as THREE.Material
+        ),
         carbineTip: adaRig.carbineTip,
         arcUpgradeGroup: adaRig.arcUpgradeGroup,
         ziplineGroup: support.ziplineGroup,
@@ -931,24 +1093,15 @@ export class ZiplineAndCombatVfx {
         lastFireCooldown: p.fireCooldown,
         recoilTimer: 0,
         disposables,
+        disposableGeos,
       };
     }
 
-    const pioneerRig = createPioneerRig(p, this.assets.charMats);
-    pioneerRig.bodyRig.traverse((child) => {
-      if (child instanceof THREE.Mesh) {
-        child.castShadow = true;
-      }
-    });
-    for (const jet of pioneerRig.bootSoleJets) {
-      jet.castShadow = false;
-    }
-    disposables.push(...pioneerRig.disposables);
-
+    // Animated 128-Frame (8-Dir x 16-Frame) 2.5D Factorio Engineer Assembly with 3D Relief & Frame-Synced Shadow
     const footRingMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color('#d99530'),
+      color: new THREE.Color(squadHex),
       transparent: true,
-      opacity: 0.15,
+      opacity: 0.22,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
@@ -969,23 +1122,86 @@ export class ZiplineAndCombatVfx {
     exoSpeedRing.visible = false;
     avatarRoot.add(exoSpeedRing);
 
-    avatarRoot.add(pioneerRig.bodyRig);
+    const engineerSpriteGeo = createEngineerReliefGeometry();
+    disposableGeos.push(engineerSpriteGeo);
+    const initDirRow = computeEngineerDirRow(p.facing);
+    updateEngineerSpriteUvs(engineerSpriteGeo, 0, initDirRow);
+
+    const engineerPivot = new THREE.Group();
+    engineerPivot.position.set(0, 0.01, 0.38);
+    engineerPivot.rotation.x = -0.7;
+
+    // Recessed silhouette thickness plate (-0.07m behind main quad) for close-up physical 3D depth
+    const engineerBackMesh = new THREE.Mesh(
+      engineerSpriteGeo,
+      this.assets.engineerBackMat
+    );
+    engineerBackMesh.position.set(0, 0, -0.07);
+    engineerBackMesh.castShadow = false;
+    engineerBackMesh.receiveShadow = false;
+    engineerPivot.add(engineerBackMesh);
+
+    const engineerMainMesh = new THREE.Mesh(
+      engineerSpriteGeo,
+      this.assets.engineerMainMat
+    );
+    engineerMainMesh.castShadow = false;
+    engineerMainMesh.receiveShadow = false;
+    engineerPivot.add(engineerMainMesh);
+
+    avatarRoot.add(engineerPivot);
+
+    // Frame-synced vertical 4096x4096 SE directional shadow caster sharing the animated BufferGeometry
+    const engineerShadowMesh = new THREE.Mesh(
+      engineerSpriteGeo,
+      this.assets.engineerShadowInvisibleMat
+    );
+    engineerShadowMesh.customDepthMaterial = this.assets.engineerShadowDepthMat;
+    engineerShadowMesh.rotation.y = SUN_PERP_YAW;
+    engineerShadowMesh.position.set(0, -0.15, 0);
+    engineerShadowMesh.castShadow = true;
+    engineerShadowMesh.receiveShadow = false;
+    avatarRoot.add(engineerShadowMesh);
+
+    // World-aligned rifle muzzle anchor in avatarRoot so combat/mining beams fire cleanly in all 8 directions
+    const carbineTip = new THREE.Mesh(
+      this.assets.unitCyl,
+      this.assets.carbineGlowMat
+    );
+    carbineTip.visible = false;
+    carbineTip.scale.setScalar(0.02);
+    carbineTip.position.set(
+      Math.sin(p.facing) * 0.52,
+      0.86,
+      Math.cos(p.facing) * 0.52
+    );
+    avatarRoot.add(carbineTip);
+
+    const harnessGroup = new THREE.Group();
+    const arcUpgradeGroup = new THREE.Group();
 
     return {
       id: p.id,
       colorHex: p.color,
       isBot: false,
       avatarRoot,
-      bodyRig: pioneerRig.bodyRig,
+      bodyRig: engineerPivot,
       groundShadow,
       groundShadowMat,
       footRing,
       exoSpeedRing,
-      pioneerRig,
-      harnessGroup: pioneerRig.harnessGroup,
-      bootThrusters: pioneerRig.bootThrusters,
-      carbineTip: pioneerRig.carbineTip,
-      arcUpgradeGroup: pioneerRig.arcUpgradeGroup,
+      engineerPivot,
+      engineerSpriteGeo,
+      engineerShadowMesh,
+      lastFrameCol: 0,
+      lastDirRow: initDirRow,
+      smoothTiltX: -0.7,
+      smoothPivotZ: 0.38,
+      harnessGroup,
+      bootThrusters: [],
+      bootThrusterBaseMats: [],
+      carbineTip,
+      arcUpgradeGroup,
       ziplineGroup: support.ziplineGroup,
       pulleyGroup: support.pulleyGroup,
       pulleyDropStrut: support.pulleyDropStrut,
@@ -1011,6 +1227,7 @@ export class ZiplineAndCombatVfx {
       lastFireCooldown: p.fireCooldown,
       recoilTimer: 0,
       disposables,
+      disposableGeos,
     };
   }
 
@@ -1024,13 +1241,7 @@ export class ZiplineAndCombatVfx {
   ): void {
     for (const [id, pVis] of this.playerVisuals.entries()) {
       const p = state.players[id];
-      const expectedArch = p && !p.isBot ? resolvePioneerArchetype(p) : null;
-      if (
-        !p ||
-        p.color !== pVis.colorHex ||
-        Boolean(p.isBot) !== pVis.isBot ||
-        (pVis.pioneerRig && pVis.pioneerRig.archetypeIndex !== expectedArch)
-      ) {
+      if (!p || p.color !== pVis.colorHex || Boolean(p.isBot) !== pVis.isBot) {
         this.playersLayer.remove(
           pVis.avatarRoot,
           pVis.ziplineGroup,
@@ -1042,6 +1253,9 @@ export class ZiplineAndCombatVfx {
         );
         for (const mat of pVis.disposables) {
           mat.dispose();
+        }
+        for (const geo of pVis.disposableGeos) {
+          geo.dispose();
         }
         this.playerVisuals.delete(id);
       }
@@ -1055,10 +1269,14 @@ export class ZiplineAndCombatVfx {
     const alphaXZ = 1 - Math.exp(-18 * dt);
     const alphaY = 1 - Math.exp(-18 * dt);
     const alphaYaw = 1 - Math.exp(-20 * dt);
+    const alphaCamPose = 1 - Math.exp(-11 * dt);
+    const targetTiltX = cameraMode === 'architect' ? -0.96 : -0.7;
+    const targetPivotZ = cameraMode === 'architect' ? 0.56 : 0.38;
 
     let playerOrder = 0;
     for (const p of Object.values(state.players)) {
       playerOrder++;
+      const playerIdx = playerOrder - 1;
       let vis = this.playerVisuals.get(p.id);
       if (!vis) {
         vis = this.createPlayerVisual(p);
@@ -1096,19 +1314,30 @@ export class ZiplineAndCombatVfx {
       vis.arcUpgradeGroup.visible = carbineUnlocked;
       vis.droneRig.mk2Group.visible = droneMk2Unlocked;
 
+      const prevSmoothX = vis.smoothX;
+      const prevSmoothZ = vis.smoothZ;
       const jumpDist2 = (p.x - vis.smoothX) ** 2 + (p.z - vis.smoothZ) ** 2;
       const shouldSnap = !vis.initialized || jumpDist2 > 64;
       if (shouldSnap) {
         vis.smoothX = p.x;
         vis.smoothZ = p.z;
+        vis.smoothTiltX = targetTiltX;
+        vis.smoothPivotZ = targetPivotZ;
       } else {
         vis.smoothX += (p.x - vis.smoothX) * alphaXZ;
         vis.smoothZ += (p.z - vis.smoothZ) * alphaXZ;
+        vis.smoothTiltX += (targetTiltX - vis.smoothTiltX) * alphaCamPose;
+        vis.smoothPivotZ += (targetPivotZ - vis.smoothPivotZ) * alphaCamPose;
       }
 
       let worldY: number;
       let isAirborneJump = false;
       const moveMag = Math.hypot(p.moveX, p.moveZ);
+      const stepSpeed = shouldSnap
+        ? 0
+        : Math.hypot(vis.smoothX - prevSmoothX, vis.smoothZ - prevSmoothZ) /
+          Math.max(0.001, dt);
+      const moveSpeed = Math.max(moveMag, stepSpeed * 0.2);
       const targetGhost =
         p.droneTargetGhostId !== null
           ? state.ghosts[p.droneTargetGhostId]
@@ -1147,7 +1376,7 @@ export class ZiplineAndCombatVfx {
           (tAhead - tBehind) * spanDist
         );
 
-        const hangOffset = vis.isBot ? 1.54 : 1.76;
+        const hangOffset = vis.isBot ? 1.54 : 1.64;
         worldY = cableY - hangOffset;
         vis.smoothX = rx;
         vis.smoothZ = rz;
@@ -1160,12 +1389,12 @@ export class ZiplineAndCombatVfx {
         vis.ziplineGroup.visible = true;
         vis.pulleyDropStrut.visible = !vis.isBot;
         vis.pulleyGripBar.visible = !vis.isBot;
-        vis.tetherMesh.visible = vis.isBot;
+        vis.tetherMesh.visible = true;
         vis.pulleyGroup.position.set(rx, cableY, rz);
         vis.pulleyGroup.rotation.set(-cablePitch, rideYaw, 0, 'YXZ');
 
         vis.avatarRoot.position.set(rx, worldY, rz);
-        vis.avatarRoot.rotation.y = vis.smoothYaw;
+        vis.avatarRoot.rotation.y = vis.isBot ? vis.smoothYaw : 0;
         vis.groundShadow.visible = false;
         vis.footRing.visible = false;
         vis.exoSpeedRing.visible = false;
@@ -1193,61 +1422,85 @@ export class ZiplineAndCombatVfx {
             0.026,
             this.scratchDir
           );
-        } else if (vis.pioneerRig) {
-          posePioneerRigZipline(
-            vis.pioneerRig,
-            vis.avatarRoot.position,
-            vis.smoothYaw,
-            vis.pulleyGroup.position,
-            vis.pulleyGroup.rotation,
-            elapsedSec,
-            dt,
-            recoilKick
+        } else if (vis.engineerPivot && vis.engineerSpriteGeo) {
+          const zipSway = Math.sin(elapsedSec * 6.5 + playerOrder) * 0.015;
+          vis.engineerPivot.rotation.x = vis.smoothTiltX;
+          vis.engineerPivot.position.set(0, 0.01 + zipSway, vis.smoothPivotZ);
+          if (vis.engineerShadowMesh) {
+            vis.engineerShadowMesh.position.set(0, -0.02 + zipSway, 0);
+          }
+          vis.carbineTip.position.set(
+            Math.sin(vis.smoothYaw) * 0.52,
+            0.98,
+            Math.cos(vis.smoothYaw) * 0.52
           );
+          orientBeamBetween(
+            vis.tetherMesh,
+            rx,
+            worldY + 1.38 + zipSway,
+            rz,
+            rx,
+            cableY - 0.06,
+            rz,
+            0.028,
+            this.scratchDir
+          );
+
+          const dirRow = computeEngineerDirRow(vis.smoothYaw);
+          const frameCol = 15;
+          if (frameCol !== vis.lastFrameCol || dirRow !== vis.lastDirRow) {
+            updateEngineerSpriteUvs(vis.engineerSpriteGeo, frameCol, dirRow);
+            vis.lastFrameCol = frameCol;
+            vis.lastDirRow = dirRow;
+          }
         }
       } else {
         vis.lastZipKey = '';
-        const groundY = terrainHeightAt(state, vis.smoothX, vis.smoothZ);
-        const targetSimY = p.y !== undefined ? Math.max(groundY, p.y) : groundY;
-        const prevYaw = vis.smoothYaw;
+        const groundHereY = terrainHeightAt(state, vis.smoothX, vis.smoothZ);
+        const targetSimY =
+          p.y !== undefined ? Math.max(groundHereY, p.y) : groundHereY;
         if (shouldSnap) {
           vis.smoothY = targetSimY;
           vis.smoothYaw = p.facing;
           vis.initialized = true;
         } else {
           const yAlpha =
-            targetSimY > vis.smoothY + 0.03 ? 1 - Math.exp(-28 * dt) : alphaY;
+            Math.abs(targetSimY - vis.smoothY) > 0.03
+              ? 1 - Math.exp(-28 * dt)
+              : alphaY;
           vis.smoothY += (targetSimY - vis.smoothY) * yAlpha;
           vis.smoothYaw = dampAngle(vis.smoothYaw, p.facing, alphaYaw);
         }
-        worldY = Math.max(groundY, vis.smoothY);
-        const airHeight = Math.max(0, worldY - groundY);
-        const simAirHeight = Math.max(0, (p.y ?? groundY) - groundY);
+        worldY = Math.max(groundHereY, vis.smoothY);
+        const airHeight = Math.max(0, worldY - groundHereY);
+        const simAirHeight = Math.max(0, (p.y ?? groundHereY) - groundHereY);
         const poseAirHeight = Math.max(airHeight, simAirHeight);
-        isAirborneJump = poseAirHeight > 0.08;
-        const turnRate = (vis.smoothYaw - prevYaw) / Math.max(0.001, dt);
+        isAirborneJump = poseAirHeight >= 0.18;
 
         vis.avatarRoot.position.set(vis.smoothX, worldY, vis.smoothZ);
-        vis.avatarRoot.rotation.y = vis.smoothYaw;
+        vis.avatarRoot.rotation.y = vis.isBot ? vis.smoothYaw : 0;
         vis.ziplineGroup.visible = false;
 
-        // Soft ambient-occlusion ground contact shadow spot attenuating smoothly beneath airborne Pioneers
+        // Pin soft contact groundShadow directly onto dirt at (smoothX, groundHereY + 0.028, smoothZ)
+        // while avatarRoot + engineerShadowMesh rise into 3D air and cast a displaced SE sun shadow!
+        const localGroundY = groundHereY - vis.avatarRoot.position.y;
         vis.groundShadow.visible = true;
-        vis.groundShadow.position.y = 0.025 - airHeight;
+        vis.groundShadow.position.y = localGroundY + 0.028;
         const airFade = Math.min(1, airHeight / 0.08);
-        const airborneOpacity = 0.36 / (1 + airHeight * 0.65);
+        const airborneOpacity = Math.max(0.52, 0.68 / (1 + airHeight * 0.12));
         vis.groundShadowMat.opacity =
-          0.38 * (1 - airFade) + airborneOpacity * airFade;
-        vis.groundShadow.scale.setScalar(1 + airHeight * 0.1);
+          0.56 * (1 - airFade) + airborneOpacity * airFade;
+        const shadowShrink = Math.max(0.78, 1 / (1 + airHeight * 0.08));
+        vis.groundShadow.scale.setScalar(shadowShrink);
 
-        vis.footRing.visible = !isAirborneJump;
-        vis.footRing.position.y = 0.03 - airHeight;
-        vis.exoSpeedRing.position.y = 0.045 - airHeight;
+        vis.footRing.visible = !p.zipline && poseAirHeight < 0.18;
+        vis.footRing.position.y = localGroundY + 0.03;
+        vis.exoSpeedRing.position.y = localGroundY + 0.045;
 
-        if (exoUnlocked && !isAirborneJump) {
+        if (exoUnlocked && poseAirHeight < 0.18) {
           vis.exoSpeedRing.visible = true;
           const speedPulse =
-            moveMag > 0.05
+            moveSpeed > 0.15
               ? 1.05 + Math.sin(elapsedSec * 14 + playerOrder) * 0.12
               : 0.92 + Math.sin(elapsedSec * 4 + playerOrder) * 0.04;
           vis.exoSpeedRing.scale.setScalar(speedPulse);
@@ -1267,31 +1520,59 @@ export class ZiplineAndCombatVfx {
             playerOrder,
             recoilKick
           );
-        } else if (vis.pioneerRig) {
-          if (moveMag > 0.05 && poseAirHeight <= 0.16) {
-            vis.walkPhase += dt * (exoUnlocked ? 15.5 : 11.2);
+          vis.adaRig.botHoverRing.position.y = localGroundY + 0.062;
+          vis.adaRig.botHoverRing.visible = poseAirHeight < 0.18;
+        } else if (vis.engineerPivot && vis.engineerSpriteGeo) {
+          const dirRow = computeEngineerDirRow(vis.smoothYaw);
+          let frameCol: number;
+          let runBobY = 0;
+
+          if (poseAirHeight > 0.16) {
+            // Frame 12: rising cliff-leap / knee-tuck vault; Frame 13: descending landing brace
+            frameCol = (p.vy ?? 0) >= -0.35 ? 12 : 13;
+          } else if (vis.recoilTimer > 0.03) {
+            // Frame 14: weapon firing / mining recoil stance
+            frameCol = 14;
+          } else if (moveSpeed > 0.15) {
+            // Cols 4..11: ~12 FPS crisp stepped 8-frame Factorio heavy-boot run stride + 0.025m cadence
+            vis.walkPhase += dt * (exoUnlocked ? 9.4 : 7.3);
+            frameCol = 4 + (Math.floor(vis.walkPhase * 1.65) % 8);
+            runBobY =
+              Math.abs(Math.sin(((frameCol - 4) / 4) * Math.PI)) * 0.025;
+          } else {
+            // Cols 0..3: 3 FPS 4-frame idle breathing & weapon scan
+            frameCol = Math.floor((elapsedSec + playerIdx * 0.7) * 3.0) % 4;
           }
-          posePioneerRigGround(
-            vis.pioneerRig,
-            moveMag,
-            turnRate,
-            exoUnlocked || isAirborneJump,
-            vis.walkPhase,
-            elapsedSec,
-            dt,
-            playerOrder,
-            recoilKick,
-            poseAirHeight,
-            p.vy ?? 0
+
+          vis.engineerPivot.rotation.x = vis.smoothTiltX;
+          vis.engineerPivot.position.set(
+            0,
+            0.01 + runBobY,
+            vis.smoothPivotZ
           );
+          if (vis.engineerShadowMesh) {
+            const shadowEmbedY = -0.15 * Math.max(0, 1 - airHeight / 0.24);
+            vis.engineerShadowMesh.position.set(0, shadowEmbedY + runBobY, 0);
+          }
+          vis.carbineTip.position.set(
+            Math.sin(vis.smoothYaw) * 0.52,
+            0.86,
+            Math.cos(vis.smoothYaw) * 0.52
+          );
+
+          if (frameCol !== vis.lastFrameCol || dirRow !== vis.lastDirRow) {
+            updateEngineerSpriteUvs(vis.engineerSpriteGeo, frameCol, dirRow);
+            vis.lastFrameCol = frameCol;
+            vis.lastDirRow = dirRow;
+          }
         }
       }
 
-      for (const bt of vis.bootThrusters) {
-        bt.material =
+      for (let i = 0; i < vis.bootThrusters.length; i++) {
+        vis.bootThrusters[i].material =
           exoUnlocked || isAirborneJump
             ? this.assets.exoGlowMat
-            : this.assets.charMats.charSuitMat;
+            : (vis.bootThrusterBaseMats[i] ?? this.assets.charMats.charSuitMat);
       }
 
       // Personal Tilt-Rotor Companion Drone (90-degree phase separation so squad drones never overlap)
@@ -1907,16 +2188,15 @@ export class ZiplineAndCombatVfx {
                   shooterGroundY,
                   shooterPlayer?.y ?? matchedShooter.smoothY
                 );
-            const shooterAirHeight = onZip
-              ? 0
-              : Math.max(0, shooterY - shooterGroundY);
             matchedShooter.smoothY = shooterY;
             matchedShooter.avatarRoot.position.set(
               matchedShooter.smoothX,
               shooterY,
               matchedShooter.smoothZ
             );
-            matchedShooter.avatarRoot.rotation.y = matchedShooter.smoothYaw;
+            matchedShooter.avatarRoot.rotation.y = matchedShooter.isBot
+              ? matchedShooter.smoothYaw
+              : 0;
             matchedShooter.recoilTimer = 0.16;
 
             if (matchedShooter.adaRig) {
@@ -1931,20 +2211,26 @@ export class ZiplineAndCombatVfx {
                 1,
                 0.65
               );
-            } else if (matchedShooter.pioneerRig && !onZip) {
-              posePioneerRigGround(
-                matchedShooter.pioneerRig,
-                0,
-                0,
-                state.unlockedGear.exo_boots || shooterAirHeight > 0.08,
-                matchedShooter.walkPhase,
-                0,
-                0.016,
-                1,
-                0.65,
-                shooterAirHeight,
-                shooterPlayer?.vy ?? 0
+            } else if (matchedShooter.engineerSpriteGeo) {
+              matchedShooter.carbineTip.position.set(
+                Math.sin(matchedShooter.smoothYaw) * 0.52,
+                onZip ? 0.98 : 0.86,
+                Math.cos(matchedShooter.smoothYaw) * 0.52
               );
+              const dirRow = computeEngineerDirRow(matchedShooter.smoothYaw);
+              const frameCol = onZip ? 15 : 14;
+              if (
+                frameCol !== matchedShooter.lastFrameCol ||
+                dirRow !== matchedShooter.lastDirRow
+              ) {
+                updateEngineerSpriteUvs(
+                  matchedShooter.engineerSpriteGeo,
+                  frameCol,
+                  dirRow
+                );
+                matchedShooter.lastFrameCol = frameCol;
+                matchedShooter.lastDirRow = dirRow;
+              }
             }
 
             matchedShooter.carbineTip.updateWorldMatrix(true, false);

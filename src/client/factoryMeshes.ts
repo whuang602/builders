@@ -22,12 +22,10 @@ import type {
   WorldState,
 } from '../shared/types.ts';
 import { terrainHeightAt } from './clientTypes.ts';
+import { createBeltTrayGeometry } from './itemGeometries.ts';
 import {
-  type BespokeItemAsset,
-  createBeltTrayGeometry,
-  createBespokeItemAssets,
-} from './itemGeometries.ts';
-import {
+  FACTORIO_ANIM_ROWS,
+  FACTORIO_ICON_CELLS,
   FACTORIO_SPRITE_CELLS,
   type FactorioSpriteId,
   getWorldTextures,
@@ -46,7 +44,6 @@ const MAX_ITEMS_PER_KIND = 4096;
 const MAX_SMOKE_PUFFS = 768;
 const MAX_HEAT_RINGS = 256;
 const MAX_SPARKS = 768;
-const CARGO_VISUAL_SCALE = 1.14;
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const BELT_SPLINE_SEGMENTS = 14;
 const BELT_PEAK_BANK_RAD = 0.145;
@@ -261,14 +258,30 @@ export function computeFactorioSpritePose(
   };
 }
 
+function evalSpriteAnalyticReliefZ(
+  spec: FactorioMachineSpriteSpec,
+  fx: number,
+  fy: number
+): number {
+  const basePin = THREE.MathUtils.smoothstep(fy, 0.0, 0.14);
+  const maxBulge = Math.min(0.32, 0.16 + spec.spriteW * 0.042);
+  const tentX = Math.max(0, 1.0 - Math.pow(Math.abs(fx * 2 - 1), 1.25));
+  const archY =
+    Math.sin(Math.min(1, fy * 1.08) * Math.PI * 0.82) +
+    0.05 * Math.cos(fy * Math.PI * 3.0) * basePin;
+  return maxBulge * tentX * archY * basePin;
+}
+
 /**
- * Builds a bottom-hinged (`y = 0 .. spriteH`, `x = -spriteW/2 .. +spriteW/2`) quad geometry
- * mapped into the 4x4 `2560x2560` `factorioSpritesAtlas` (`flipY = true`, `v1` at top, `v0` at bottom).
- * Vertex normals are calibrated to `(0, 0.765, 0.644)` so when tilted back by `~ -0.70 rad`,
- * the world normal points skyward `(0, 1, 0)` and receives warm NW directional sunlight cleanly.
+ * Builds a bottom-hinged (`y = 0 .. spriteH`, `x = -spriteW/2 .. +spriteW/2`) `32x32` subdivided
+ * isometric 3D corner-ridge & architectural tier relief geometry mapped into the 4x4 `2560x2560`
+ * `factorioSpritesAtlas` (`flipY = true`, `v1` at top, `v0` at bottom).
+ * Bottom edge (`fy = 0`) is strictly pinned to `z = 0` so the base never lifts off the plinth,
+ * while smooth finite-difference normals give NW-lit (`nx < 0`) and SE-shaded (`nx > 0`) 3D flanks.
  */
 export function createFactorioSpriteQuadGeometry(
-  spec: FactorioMachineSpriteSpec
+  spec: FactorioMachineSpriteSpec,
+  withRelief = true
 ): THREE.BufferGeometry {
   const { col, row } = FACTORIO_SPRITE_CELLS[spec.spriteId];
   const minInset = 6 / 2560;
@@ -282,34 +295,350 @@ export function createFactorioSpriteQuadGeometry(
 
   const hw = spec.spriteW * 0.5;
   const h = spec.spriteH;
+  const segs = 32;
+  const cols = segs + 1;
+  const vertCount = cols * cols;
 
-  // Vertex 0: Bottom-Left, 1: Bottom-Right, 2: Top-Right, 3: Top-Left
-  const positions = new Float32Array([
-    -hw, 0, 0,
-    hw, 0, 0,
-    hw, h, 0,
-    -hw, h, 0,
-  ]);
-  const ny = 0.765;
-  const nz = 0.644;
-  const normals = new Float32Array([
-    0, ny, nz,
-    0, ny, nz,
-    0, ny, nz,
-    0, ny, nz,
-  ]);
-  const uvs = new Float32Array([
-    u0, v0,
-    u1, v0,
-    u1, v1,
-    u0, v1,
-  ]);
+  const zGrid = new Float32Array(vertCount);
+  if (withRelief) {
+    for (let iy = 0; iy <= segs; iy++) {
+      const fy = iy / segs;
+      for (let ix = 0; ix <= segs; ix++) {
+        const fx = ix / segs;
+        zGrid[iy * cols + ix] = evalSpriteAnalyticReliefZ(spec, fx, fy);
+      }
+    }
+  }
+
+  const positions = new Float32Array(vertCount * 3);
+  const normals = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+
+  for (let iy = 0; iy <= segs; iy++) {
+    const fy = iy / segs;
+    const py = fy * h;
+    const v = v0 + fy * (v1 - v0);
+    const iyB = Math.max(0, iy - 1);
+    const iyT = Math.min(segs, iy + 1);
+    const dySpan = Math.max(1e-5, ((iyT - iyB) / segs) * h);
+
+    for (let ix = 0; ix <= segs; ix++) {
+      const fx = ix / segs;
+      const px = -hw + fx * spec.spriteW;
+      const u = u0 + fx * (u1 - u0);
+      const vIdx = iy * cols + ix;
+      const pz = zGrid[vIdx];
+
+      let dzDx = 0;
+      let dzDy = 0;
+      if (withRelief) {
+        const ixL = Math.max(0, ix - 1);
+        const ixR = Math.min(segs, ix + 1);
+        const dxSpan = Math.max(1e-5, ((ixR - ixL) / segs) * spec.spriteW);
+        dzDx = (zGrid[iy * cols + ixR] - zGrid[iy * cols + ixL]) / dxSpan;
+        dzDy = (zGrid[iyT * cols + ix] - zGrid[iyB * cols + ix]) / dySpan;
+      }
+
+      const rawNx = -dzDx * 0.55;
+      const rawNy = 0.765 - dzDy * 0.35;
+      const rawNz = 0.644;
+      const nLen = Math.max(1e-6, Math.hypot(rawNx, rawNy, rawNz));
+
+      const p3 = vIdx * 3;
+      positions[p3] = px;
+      positions[p3 + 1] = py;
+      positions[p3 + 2] = pz;
+
+      normals[p3] = rawNx / nLen;
+      normals[p3 + 1] = rawNy / nLen;
+      normals[p3 + 2] = rawNz / nLen;
+
+      const p2 = vIdx * 2;
+      uvs[p2] = u;
+      uvs[p2 + 1] = v;
+    }
+  }
+
+  const indices = new Uint16Array(segs * segs * 6);
+  let iPtr = 0;
+  for (let iy = 0; iy < segs; iy++) {
+    for (let ix = 0; ix < segs; ix++) {
+      const i00 = iy * cols + ix;
+      const i10 = i00 + 1;
+      const i01 = (iy + 1) * cols + ix;
+      const i11 = i01 + 1;
+      indices[iPtr++] = i00;
+      indices[iPtr++] = i10;
+      indices[iPtr++] = i11;
+      indices[iPtr++] = i00;
+      indices[iPtr++] = i11;
+      indices[iPtr++] = i01;
+    }
+  }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+interface FactorioMachineAnimSpec {
+  readonly row: number;
+  readonly bx0: number;
+  readonly by0: number;
+  readonly bx1: number;
+  readonly by1: number;
+}
+
+/**
+ * Exact 640x640 pixel sub-boxes `[bx0, by0, bx1, by1]` in `factorio_sprites_atlas.png`
+ * from which each row of `factorio_anim_atlas.png` (`2048x2048`, `8 cols x 8 rows`) was compiled.
+ */
+const FACTORIO_MACHINE_ANIM_SPECS: Partial<Record<BuildingType, FactorioMachineAnimSpec>> = {
+  mining_rig: { row: FACTORIO_ANIM_ROWS.mining_rig, bx0: 236, by0: 236, bx1: 372, by1: 488 },
+  refiner: { row: FACTORIO_ANIM_ROWS.refiner, bx0: 168, by0: 396, bx1: 328, by1: 532 },
+  assembler: { row: FACTORIO_ANIM_ROWS.assembler, bx0: 176, by0: 208, bx1: 456, by1: 476 },
+  thermal_bank: { row: FACTORIO_ANIM_ROWS.thermal_bank, bx0: 72, by0: 280, bx1: 528, by1: 520 },
+  planter: { row: FACTORIO_ANIM_ROWS.planter, bx0: 128, by0: 124, bx1: 512, by1: 436 },
+  anchor_core: { row: FACTORIO_ANIM_ROWS.anchor_core, bx0: 224, by0: 76, bx1: 416, by1: 420 },
+  pulse_turret: { row: FACTORIO_ANIM_ROWS.pulse_turret, bx0: 208, by0: 164, bx1: 552, by1: 396 },
+  outpost_alpha: { row: FACTORIO_ANIM_ROWS.outpost_alpha, bx0: 176, by0: 92, bx1: 424, by1: 340 },
+};
+
+const ANIM_QUAD_SEGS = 10;
+const ANIM_CELL_PAD = 1.5 / 256;
+
+function updateFactorioAnimQuadUvs(
+  geo: THREE.BufferGeometry,
+  frameCol: number,
+  row: number
+): void {
+  const uvAttr = geo.getAttribute('uv') as THREE.BufferAttribute;
+  const arr = uvAttr.array as Float32Array;
+
+  let ptr = 0;
+  for (let iy = 0; iy <= ANIM_QUAD_SEGS; iy++) {
+    const vGrid = ANIM_CELL_PAD + (1 - 2 * ANIM_CELL_PAD) * (iy / ANIM_QUAD_SEGS);
+    const v = 1 - (row + 1 - vGrid) / 8;
+    for (let ix = 0; ix <= ANIM_QUAD_SEGS; ix++) {
+      const uGrid = ANIM_CELL_PAD + (1 - 2 * ANIM_CELL_PAD) * (ix / ANIM_QUAD_SEGS);
+      arr[ptr++] = (frameCol + uGrid) / 8;
+      arr[ptr++] = v;
+    }
+  }
+  uvAttr.needsUpdate = true;
+}
+
+/**
+ * Builds a `10x10` (`11x11` vertices) sub-pixel-exact, surface-locked animated patch inside
+ * `spritePivot` space conforming identically to `evalSpriteAnalyticReliefZ` + `uvDepth` in
+ * `factorioSpritesDepth` so there is ZERO floating sticker gap and ZERO parallax detachment.
+ */
+function createFactorioAnimQuadGeometry(
+  spriteSpec: FactorioMachineSpriteSpec,
+  animSpec: FactorioMachineAnimSpec,
+  initialCol: number
+): THREE.BufferGeometry {
+  const segs = ANIM_QUAD_SEGS;
+  const cols = segs + 1;
+  const vertCount = cols * cols;
+
+  const { col: sCol, row: sRow } = FACTORIO_SPRITE_CELLS[spriteSpec.spriteId];
+  const minInset = 6 / 2560;
+  const uSprite0 = Math.max(sCol * 0.25 + minInset, sCol * 0.25 + spriteSpec.px0 / 2560);
+  const uSprite1 = Math.min((sCol + 1) * 0.25 - minInset, sCol * 0.25 + spriteSpec.px1 / 2560);
+  const vSprite1 = Math.min(
+    1 - (sRow * 0.25 + minInset),
+    1 - (sRow * 0.25 + spriteSpec.py0 / 2560)
+  );
+  const vSprite0 = Math.max(
+    1 - ((sRow + 1) * 0.25 - minInset),
+    1 - (sRow * 0.25 + spriteSpec.py1 / 2560)
+  );
+
+  const px0Eff = Math.max(6, spriteSpec.px0);
+  const px1Eff = Math.min(634, spriteSpec.px1);
+  const py0Eff = Math.max(6, spriteSpec.py0);
+  const py1Eff = Math.min(634, spriteSpec.py1);
+
+  const fx0 = (animSpec.bx0 - px0Eff) / Math.max(1, px1Eff - px0Eff);
+  const fx1 = (animSpec.bx1 - px0Eff) / Math.max(1, px1Eff - px0Eff);
+  const fy1 = (py1Eff - animSpec.by0) / Math.max(1, py1Eff - py0Eff);
+  const fy0 = (py1Eff - animSpec.by1) / Math.max(1, py1Eff - py0Eff);
+
+  const positions = new Float32Array(vertCount * 3);
+  const normals = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+  const uvDepths = new Float32Array(vertCount * 2);
+  const spriteFys = new Float32Array(vertCount);
+
+  for (let iy = 0; iy <= segs; iy++) {
+    const vGrid = ANIM_CELL_PAD + (1 - 2 * ANIM_CELL_PAD) * (iy / segs);
+    const fyRaw = fy0 + (fy1 - fy0) * vGrid;
+    const fy = THREE.MathUtils.clamp(fyRaw, 0, 1);
+    const py = fyRaw * spriteSpec.spriteH;
+
+    for (let ix = 0; ix <= segs; ix++) {
+      const uGrid = ANIM_CELL_PAD + (1 - 2 * ANIM_CELL_PAD) * (ix / segs);
+      const fxRaw = fx0 + (fx1 - fx0) * uGrid;
+      const fx = THREE.MathUtils.clamp(fxRaw, 0, 1);
+      const px = (fxRaw - 0.5) * spriteSpec.spriteW;
+      const pz = evalSpriteAnalyticReliefZ(spriteSpec, fx, fy) + 0.012;
+
+      const eps = 0.025;
+      const fxL = Math.max(0, fx - eps);
+      const fxR = Math.min(1, fx + eps);
+      const fyB = Math.max(0, fy - eps);
+      const fyT = Math.min(1, fy + eps);
+      const dzDx =
+        (evalSpriteAnalyticReliefZ(spriteSpec, fxR, fy) -
+          evalSpriteAnalyticReliefZ(spriteSpec, fxL, fy)) /
+        Math.max(1e-4, (fxR - fxL) * spriteSpec.spriteW);
+      const dzDy =
+        (evalSpriteAnalyticReliefZ(spriteSpec, fx, fyT) -
+          evalSpriteAnalyticReliefZ(spriteSpec, fx, fyB)) /
+        Math.max(1e-4, (fyT - fyB) * spriteSpec.spriteH);
+
+      const rawNx = -dzDx * 0.55;
+      const rawNy = 0.765 - dzDy * 0.35;
+      const rawNz = 0.644;
+      const nLen = Math.max(1e-6, Math.hypot(rawNx, rawNy, rawNz));
+
+      const vIdx = iy * cols + ix;
+      const p3 = vIdx * 3;
+      positions[p3] = px;
+      positions[p3 + 1] = py;
+      positions[p3 + 2] = pz;
+      normals[p3] = rawNx / nLen;
+      normals[p3 + 1] = rawNy / nLen;
+      normals[p3 + 2] = rawNz / nLen;
+
+      const p2 = vIdx * 2;
+      uvDepths[p2] = uSprite0 + fx * (uSprite1 - uSprite0);
+      uvDepths[p2 + 1] = vSprite0 + fy * (vSprite1 - vSprite0);
+      spriteFys[vIdx] = fy;
+    }
+  }
+
+  const indices = new Uint16Array(segs * segs * 6);
+  let iPtr = 0;
+  for (let iy = 0; iy < segs; iy++) {
+    for (let ix = 0; ix < segs; ix++) {
+      const i00 = iy * cols + ix;
+      const i10 = i00 + 1;
+      const i01 = (iy + 1) * cols + ix;
+      const i11 = i01 + 1;
+      indices[iPtr++] = i00;
+      indices[iPtr++] = i10;
+      indices[iPtr++] = i11;
+      indices[iPtr++] = i00;
+      indices[iPtr++] = i11;
+      indices[iPtr++] = i01;
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  const uvAttr = new THREE.BufferAttribute(uvs, 2);
+  uvAttr.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('uv', uvAttr);
+  geo.setAttribute('uvDepth', new THREE.BufferAttribute(uvDepths, 2));
+  geo.setAttribute('aSpriteFy', new THREE.BufferAttribute(spriteFys, 1));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  updateFactorioAnimQuadUvs(geo, initialCol, animSpec.row);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * Builds a crisp 5-slice extruded 2.5D Factorio painted item stack (`0.52m x 0.52m`)
+ * mapped from the `6x6` (`1536x1536`, `256px` cell, `10px` inset) `factorioIconsAtlas`.
+ */
+function createFactorioBeltItemStackGeometry(itemId: ItemId): THREE.BufferGeometry {
+  const cell = FACTORIO_ICON_CELLS[`item:${itemId}`] ?? { col: 0, row: 0 };
+  const inset = 10 / 256;
+  const u0 = (cell.col + inset) / 6;
+  const u1 = (cell.col + 1 - inset) / 6;
+  const v1 = 1 - (cell.row + inset) / 6;
+  const v0 = 1 - (cell.row + 1 - inset) / 6;
+
+  const half = 0.26; // 0.52m x 0.52m
+  const tiltX = -0.76;
+  const cosT = Math.cos(tiltX);
+  const sinT = Math.sin(tiltX);
+
+  const nLen = Math.hypot(0.82, 0.57);
+  const ny = 0.82 / nLen;
+  const nz = 0.57 / nLen;
+
+  // Seated flush on the moving rubber conveyor rollers while top clears belt_bridge soffit
+  const localBaseY = 0.152;
+  const localBaseZ = 0.085;
+
+  const slices: ReadonlyArray<{ h: number; r: number; g: number; b: number }> = [
+    { h: 0.006, r: 0.44, g: 0.42, b: 0.4 },
+    { h: 0.019, r: 0.58, g: 0.56, b: 0.54 },
+    { h: 0.032, r: 0.72, g: 0.71, b: 0.69 },
+    { h: 0.045, r: 0.86, g: 0.85, b: 0.84 },
+    { h: 0.058, r: 1.0, g: 1.0, b: 1.0 },
+  ];
+
+  const positions = new Float32Array(slices.length * 4 * 3);
+  const normals = new Float32Array(slices.length * 4 * 3);
+  const uvs = new Float32Array(slices.length * 4 * 2);
+  const colors = new Float32Array(slices.length * 4 * 3);
+  const indices = new Uint16Array(slices.length * 6);
+
+  const corners: ReadonlyArray<readonly [number, number, number, number]> = [
+    [-half, -half, u0, v0],
+    [half, -half, u1, v0],
+    [half, half, u1, v1],
+    [-half, half, u0, v1],
+  ];
+
+  for (let s = 0; s < slices.length; s++) {
+    const sl = slices[s];
+    const baseVert = s * 4;
+    for (let c = 0; c < 4; c++) {
+      const [qx, qs, u, v] = corners[c];
+      const vIdx = baseVert + c;
+      const p3 = vIdx * 3;
+      positions[p3] = qx;
+      positions[p3 + 1] = localBaseY + qs * cosT + sl.h * ny;
+      positions[p3 + 2] = localBaseZ + qs * sinT + sl.h * nz;
+
+      normals[p3] = 0;
+      normals[p3 + 1] = ny;
+      normals[p3 + 2] = nz;
+
+      colors[p3] = sl.r;
+      colors[p3 + 1] = sl.g;
+      colors[p3 + 2] = sl.b;
+
+      const p2 = vIdx * 2;
+      uvs[p2] = u;
+      uvs[p2 + 1] = v;
+    }
+
+    const iBase = s * 6;
+    indices[iBase] = baseVert;
+    indices[iBase + 1] = baseVert + 1;
+    indices[iBase + 2] = baseVert + 2;
+    indices[iBase + 3] = baseVert;
+    indices[iBase + 4] = baseVert + 2;
+    indices[iBase + 5] = baseVert + 3;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
   geo.computeBoundingSphere();
   return geo;
 }
@@ -1647,13 +1976,13 @@ export function createRelayPylon3DGeometry(): THREE.BufferGeometry {
     appendTransformedGeo(acc, strut);
   };
 
-  // 1. High-contrast 0.74m x 0.74m chamfered concrete/steel footing + endfield_apron collar & hazard_bumper corner gussets
+  // 1. Grounded 0.74m x 0.74m chamfered dark-iron footing + steel collar & hazard_bumper corner gussets
   const basePad = createChamferedPadGeometry(
     0.74,
     0.062,
     0.74,
     0.15,
-    'endfield_apron',
+    'highvolt_carbon',
     'plinth_pad'
   );
   basePad.translate(0, 0.031, 0);
@@ -1664,7 +1993,7 @@ export function createRelayPylon3DGeometry(): THREE.BufferGeometry {
     0.052,
     0.64,
     0.12,
-    'ivory_clean_trim',
+    'slate_armor',
     'hazard_bumper'
   );
   collarPad.translate(0, 0.084, 0);
@@ -1696,7 +2025,7 @@ export function createRelayPylon3DGeometry(): THREE.BufferGeometry {
     }
   }
 
-  // 2. 4 tapered weathered light-steel corner L-girders (0.048m flange thickness) from +-0.28m at y=0.09 to +-0.115m at y=3.45
+  // 2. 4 tapered oiled structural-steel corner L-girders (0.048m flange thickness) from +-0.28m at y=0.09 to +-0.115m at y=3.45
   const yBot = 0.09;
   const yTop = 3.45;
   const spanAtY = (y: number): number =>
@@ -1713,7 +2042,7 @@ export function createRelayPylon3DGeometry(): THREE.BufferGeometry {
         sz * (0.115 - 0.017),
         0.048,
         0.082,
-        'endfield_ivory'
+        'slate_armor'
       );
       addStrutPart(
         sx * (0.28 - 0.017),
@@ -1724,12 +2053,12 @@ export function createRelayPylon3DGeometry(): THREE.BufferGeometry {
         sz * 0.115,
         0.082,
         0.048,
-        'cobalt_robotics'
+        'highvolt_carbon'
       );
     }
   }
 
-  // 3. 4 tiers of crisp diagonal brushed-steel X-brace struts (0.038m) + light-steel tie-girts (0.044m) on all 4 sides
+  // 3. 4 tiers of crisp diagonal steel X-brace struts (0.038m) + riveted steel tie-girts (0.044m) on all 4 sides
   const tierBreaks = [0.14, 0.96, 1.78, 2.58, 3.34];
   for (let t = 0; t < 4; t++) {
     const ya = tierBreaks[t];
@@ -1739,31 +2068,31 @@ export function createRelayPylon3DGeometry(): THREE.BufferGeometry {
 
     // North (-Z) and South (+Z) faces
     for (const sz of [-1, 1]) {
-      addStrutPart(-sa, ya, sz * sa, sb, yb, sz * sb, 0.038, 0.038, 'cobalt_clean_plate');
-      addStrutPart(sa, ya, sz * sa, -sb, yb, sz * sb, 0.038, 0.038, 'cobalt_clean_plate');
-      addStrutPart(-sb, yb, sz * sb, sb, yb, sz * sb, 0.044, 0.044, 'ivory_clean_trim');
+      addStrutPart(-sa, ya, sz * sa, sb, yb, sz * sb, 0.038, 0.038, 'steel_ribbing');
+      addStrutPart(sa, ya, sz * sa, -sb, yb, sz * sb, 0.038, 0.038, 'steel_ribbing');
+      addStrutPart(-sb, yb, sz * sb, sb, yb, sz * sb, 0.044, 0.044, 'slate_armor');
     }
     // West (-X) and East (+X) faces
     for (const sx of [-1, 1]) {
-      addStrutPart(sx * sa, ya, -sa, sx * sb, yb, sb, 0.038, 0.038, 'cobalt_clean_plate');
-      addStrutPart(sx * sa, ya, sa, sx * sb, yb, -sb, 0.038, 0.038, 'cobalt_clean_plate');
-      addStrutPart(sx * sb, yb, -sb, sx * sb, yb, sb, 0.044, 0.044, 'ivory_clean_trim');
+      addStrutPart(sx * sa, ya, -sa, sx * sb, yb, sb, 0.038, 0.038, 'steel_ribbing');
+      addStrutPart(sx * sa, ya, sa, sx * sb, yb, -sb, 0.038, 0.038, 'steel_ribbing');
+      addStrutPart(sx * sb, yb, -sb, sx * sb, yb, sb, 0.044, 0.044, 'slate_armor');
     }
   }
 
-  // 4. Weathered copper-brown transformer box + vertical steel conduit mounted on East side at y = 1.45m
+  // 4. Weathered copper-brown transformer box + vertical brass conduit mounted on East side at y = 1.45m
   const trX = spanAtY(1.45) + 0.115;
   addBoxPart(0.21, 0.36, 0.28, trX, 1.45, 0.03, {
     px: 'louver_vent',
-    py: 'ivory_clean_trim',
+    py: 'brass_instrument_trim',
     pz: 'foundry_corten',
     nz: 'foundry_corten',
     all: 'corten_warm_plate',
   });
   addBoxPart(0.045, 0.24, 0.2, trX + 0.11, 1.45, 0.03, 'copper_coils');
   addBoxPart(0.14, 0.058, 0.04, trX, 1.54, 0.175, 'hazard_bumper');
-  addBoxPart(0.13, 0.048, 0.22, trX - 0.06, 1.6, 0.03, 'cobalt_clean_plate');
-  addBoxPart(0.13, 0.048, 0.22, trX - 0.06, 1.3, 0.03, 'cobalt_clean_plate');
+  addBoxPart(0.13, 0.048, 0.22, trX - 0.06, 1.6, 0.03, 'slate_armor');
+  addBoxPart(0.13, 0.048, 0.22, trX - 0.06, 1.3, 0.03, 'slate_armor');
   addCylPart(
     0.022,
     0.022,
@@ -1773,24 +2102,24 @@ export function createRelayPylon3DGeometry(): THREE.BufferGeometry {
     1.72,
     0.11,
     'brass_instrument_trim',
-    'ivory_clean_trim'
+    'copper_coils'
   );
 
-  // 5. High-contrast brushed light-steel cross-arm (1.22 x 0.088 x 0.16) at y = 3.38m + diagonal knee-braces
+  // 5. Riveted dark-steel cross-arm (1.22 x 0.088 x 0.16) at y = 3.38m + diagonal knee-braces
   addBoxPart(1.22, 0.088, 0.16, 0, 3.38, 0, {
-    py: 'ivory_clean_trim',
-    pz: 'cobalt_clean_plate',
-    nz: 'cobalt_clean_plate',
+    py: 'steel_ribbing',
+    pz: 'slate_armor',
+    nz: 'slate_armor',
     px: 'hazard_bumper',
     nx: 'hazard_bumper',
-    ny: 'slate_armor',
+    ny: 'highvolt_carbon',
   });
   addBoxPart(0.18, 0.072, 0.56, 0, 3.36, 0, {
-    py: 'endfield_ivory',
-    all: 'cobalt_robotics',
+    py: 'brass_instrument_trim',
+    all: 'highvolt_carbon',
   });
   for (const sx of [-1, 1]) {
-    addStrutPart(sx * 0.115, 3.02, 0, sx * 0.46, 3.35, 0, 0.042, 0.042, 'endfield_ivory');
+    addStrutPart(sx * 0.115, 3.02, 0, sx * 0.46, 3.35, 0, 0.042, 0.042, 'steel_ribbing');
   }
 
   // Brass zipline sheave pulley wheel + clevis bracket slung cleanly beneath cross-arm
@@ -1808,14 +2137,14 @@ export function createRelayPylon3DGeometry(): THREE.BufferGeometry {
     Math.PI * 0.5
   );
 
-  // 6. 3 crisp ribbed ceramic-ivory & wound-copper porcelain insulators (x = -0.50, 0, +0.50) + brass crown cap at y = 3.50m
+  // 6. 3 crisp ribbed brass/dark-ceramic & wound-copper insulators (x = -0.50, 0, +0.50) + brass crown cap at y = 3.50m
   for (const ix of [-0.5, 0, 0.5]) {
     const isCenter = ix === 0;
     const baseY = 3.424;
     const steps = 3;
     for (let s = 0; s < steps; s++) {
       const rSkirt = (isCenter ? 0.082 : 0.072) - s * 0.008;
-      // Ceramic-ivory porcelain shed skirt
+      // Dark-glazed steel/brass insulator shed skirt
       addCylPart(
         rSkirt * 0.74,
         rSkirt,
@@ -1824,10 +2153,10 @@ export function createRelayPylon3DGeometry(): THREE.BufferGeometry {
         ix,
         baseY + 0.012 + s * 0.032,
         0,
-        'endfield_ivory',
-        'ivory_clean_trim'
+        'slate_armor',
+        'brass_instrument_trim'
       );
-      // Wound-copper insulator neck ring between porcelain sheds
+      // Wound-copper insulator neck ring between insulator sheds
       addCylPart(
         rSkirt * 0.5,
         rSkirt * 0.54,
@@ -1878,7 +2207,7 @@ export function createLogistics3DPreviewGeometry(
     px: number,
     py: number,
     pz: number,
-    cell: FacilityAtlasCellId = 'cobalt_clean_plate',
+    cell: FacilityAtlasCellId = 'slate_armor',
     rotY = 0
   ): void => {
     const b = createUvBoxGeometry(sx, sy, sz, cell);
@@ -1915,7 +2244,7 @@ export function createLogistics3DPreviewGeometry(
   };
 
   if (type === 'splitter') {
-    const pad = createChamferedPadGeometry(0.88, 0.045, 0.88, 0.14, 'endfield_apron', 'slate_armor');
+    const pad = createChamferedPadGeometry(0.88, 0.045, 0.88, 0.14, 'highvolt_carbon', 'slate_armor');
     pad.translate(0, 0.0225, 0);
     appendTransformedGeo(acc, pad);
 
@@ -1940,7 +2269,7 @@ export function createLogistics3DPreviewGeometry(
     addChev(-0.36, 0.125, 0, Math.PI * 0.5, 0.62);
     addChev(0.36, 0.125, 0, -Math.PI * 0.5, 0.62);
   } else if (type === 'merger') {
-    const pad = createChamferedPadGeometry(0.88, 0.045, 0.88, 0.14, 'endfield_apron', 'slate_armor');
+    const pad = createChamferedPadGeometry(0.88, 0.045, 0.88, 0.14, 'highvolt_carbon', 'slate_armor');
     pad.translate(0, 0.0225, 0);
     appendTransformedGeo(acc, pad);
 
@@ -1949,9 +2278,9 @@ export function createLogistics3DPreviewGeometry(
     addBox(0.36, 0.085, 0.6, -0.3, 0.065, 0, 'steel_ribbing');
     addBox(0.36, 0.085, 0.6, 0.3, 0.065, 0, 'steel_ribbing');
 
-    // Tapered converging Petrol-Cobalt collector hood + angled guide rails
-    addBox(0.82, 0.15, 0.34, 0, 0.38, 0.14, 'cobalt_robotics');
-    addBox(0.58, 0.14, 0.34, 0, 0.36, -0.18, 'cobalt_clean_plate');
+    // Tapered converging Corten/Slate collector hood + angled brass guide rails
+    addBox(0.82, 0.15, 0.34, 0, 0.38, 0.14, 'foundry_corten');
+    addBox(0.58, 0.14, 0.34, 0, 0.36, -0.18, 'slate_armor');
     addBox(0.075, 0.24, 0.56, -0.31, 0.24, -0.04, 'brass_instrument_trim', -0.28);
     addBox(0.075, 0.24, 0.56, 0.31, 0.24, -0.04, 'brass_instrument_trim', 0.28);
     addCyl(0.11, 0.11, 0.07, 10, -0.15, 0.48, 0.06, 'copper_coils');
@@ -1960,19 +2289,19 @@ export function createLogistics3DPreviewGeometry(
     // Prominent single Front -Z output chevron
     addChev(0, 0.13, -0.35, 0, 0.84);
   } else if (type === 'stash_port') {
-    const pad = createChamferedPadGeometry(0.86, 0.06, 0.86, 0.12, 'endfield_apron', 'slate_armor');
+    const pad = createChamferedPadGeometry(0.86, 0.06, 0.86, 0.12, 'highvolt_carbon', 'slate_armor');
     pad.translate(0, 0.03, 0);
     appendTransformedGeo(acc, pad);
 
-    // Heavy steel/ivory chest body + reinforced corner ribs + domed lid
-    addBox(0.76, 0.38, 0.74, 0, 0.25, 0.02, 'endfield_ivory');
+    // Heavy Corten/cast-iron chest body + reinforced corner ribs + domed turbine-steel lid
+    addBox(0.76, 0.38, 0.74, 0, 0.25, 0.02, 'foundry_corten');
     for (const sx of [-0.36, 0.36]) {
       for (const sz of [-0.33, 0.37]) {
         addBox(0.095, 0.44, 0.095, sx, 0.27, sz, 'slate_armor');
       }
     }
-    addBox(0.78, 0.09, 0.74, 0, 0.485, 0.02, 'cobalt_robotics');
-    addBox(0.62, 0.085, 0.66, 0, 0.57, 0.02, 'endfield_ivory_roof');
+    addBox(0.78, 0.09, 0.74, 0, 0.485, 0.02, 'highvolt_carbon');
+    addBox(0.62, 0.085, 0.66, 0, 0.57, 0.02, 'industrial_turbine_roof');
     addBox(0.38, 0.055, 0.56, 0, 0.635, 0.02, 'brass_instrument_trim');
 
     // Front -Z armored loader mouth & chevron
@@ -2036,9 +2365,21 @@ function createParticlePool(size: number): ParticleSlot[] {
   return pool;
 }
 
+const HULL_SLICE_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [-0.2, 0.032],
+  [-0.15, 0.024],
+  [-0.1, 0.016],
+  [-0.05, 0.008],
+];
+
 interface SharedAssets {
   factorioSpritesAtlas: THREE.Texture;
   factorioSpritesEmissive: THREE.Texture;
+  factorioSpritesDepth: THREE.Texture;
+  factorioSpritesBump: THREE.Texture;
+  factorioAnimAtlas: THREE.Texture;
+  factorioAnimEmissive: THREE.Texture;
+  factorioIconsAtlas: THREE.Texture;
   beltTreadTex: THREE.Texture;
   beltTreadBumpTex: THREE.Texture;
   sootSkirtTex: THREE.DataTexture;
@@ -2065,9 +2406,20 @@ interface SharedAssets {
   heatRingGeo: THREE.TorusGeometry;
   sparkGeo: THREE.OctahedronGeometry;
   itemTrayGeo: THREE.BufferGeometry;
-  bespokeItems: Record<ItemId, BespokeItemAsset>;
+  beltCargoGeos: Record<ItemId, THREE.BufferGeometry>;
 
   facilityAtlasMat: THREE.MeshStandardMaterial;
+  facilityDarkWeatheredMat: THREE.MeshStandardMaterial;
+  rearSpriteHullMats: [
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+  ];
+  animFlipbookMat: THREE.MeshStandardMaterial;
+  animFlipbookIdleMat: THREE.MeshStandardMaterial;
+  beltItemSpriteMat: THREE.MeshStandardMaterial;
+  beltItemDepthMat: THREE.MeshDepthMaterial;
   shadowCasterInvisibleMat: THREE.MeshBasicMaterial;
   spriteShadowCasterInvisibleMat: THREE.MeshBasicMaterial;
   solidShadowDepthMat: THREE.MeshDepthMaterial;
@@ -2143,6 +2495,11 @@ function createSharedAssets(): SharedAssets {
       );
   };
 
+  const beltCargoGeos = {} as Record<ItemId, THREE.BufferGeometry>;
+  for (const itemId of ALL_ITEM_IDS) {
+    beltCargoGeos[itemId] = createFactorioBeltItemStackGeometry(itemId);
+  }
+
   const facilityAtlasParams: THREE.MeshStandardMaterialParameters = {
     color: 0xe6e1d8,
     map: tex.facilityAtlasAlbedo,
@@ -2156,9 +2513,108 @@ function createSharedAssets(): SharedAssets {
     emissiveIntensity: 0.92,
   };
 
+  const facilityAtlasMat = new THREE.MeshStandardMaterial(facilityAtlasParams);
+  const facilityDarkWeatheredMat = facilityAtlasMat.clone();
+  facilityDarkWeatheredMat.color.setHex(0x9a9084);
+  facilityDarkWeatheredMat.roughness = 0.74;
+  facilityDarkWeatheredMat.metalness = 0.46;
+
+  // 4-Slice Laminated 3D Cast-Iron Hull Backing Materials (-0.20m -> -0.05m)
+  const rearHullHexes: [number, number, number, number] = [
+    0x1c1917,
+    0x282420,
+    0x36312b,
+    0x463f38,
+  ];
+  const rearSpriteHullMats = rearHullHexes.map(
+    (hex) =>
+      new THREE.MeshStandardMaterial({
+        color: hex,
+        map: tex.factorioSpritesAtlas,
+        alphaTest: 0.44,
+        transparent: false,
+        depthWrite: true,
+        roughness: 0.8,
+        metalness: 0.45,
+        side: THREE.DoubleSide,
+      })
+  ) as [
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+  ];
+
+  const attachAnimDepthRelief = (
+    mat: THREE.MeshStandardMaterial,
+    cacheKey: string
+  ): THREE.MeshStandardMaterial => {
+    mat.customProgramCacheKey = () => cacheKey;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uSpriteDepthMap = { value: tex.factorioSpritesDepth };
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nattribute vec2 uvDepth;\nattribute float aSpriteFy;\nuniform sampler2D uSpriteDepthMap;'
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+float spriteDepthSample = texture2D( uSpriteDepthMap, uvDepth ).r - 0.5;
+transformed.z += spriteDepthSample * 0.06 * smoothstep( 0.0, 0.16, aSpriteFy );`
+        );
+    };
+    return mat;
+  };
+
+  const animFlipbookMat = attachAnimDepthRelief(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: tex.factorioAnimAtlas,
+      emissiveMap: tex.factorioAnimEmissive,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 1.05,
+      alphaTest: 0.42,
+      transparent: false,
+      depthWrite: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+      roughness: 0.68,
+      metalness: 0.22,
+      side: THREE.DoubleSide,
+    }),
+    'factorio-anim-depth-relief-active-v2'
+  );
+
+  const animFlipbookIdleMat = attachAnimDepthRelief(
+    new THREE.MeshStandardMaterial({
+      color: 0xd6d2cc,
+      map: tex.factorioAnimAtlas,
+      emissiveMap: tex.factorioAnimEmissive,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.08,
+      alphaTest: 0.42,
+      transparent: false,
+      depthWrite: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+      roughness: 0.68,
+      metalness: 0.22,
+      side: THREE.DoubleSide,
+    }),
+    'factorio-anim-depth-relief-idle-v2'
+  );
+
   return {
     factorioSpritesAtlas: tex.factorioSpritesAtlas,
     factorioSpritesEmissive: tex.factorioSpritesEmissive,
+    factorioSpritesDepth: tex.factorioSpritesDepth,
+    factorioSpritesBump: tex.factorioSpritesBump,
+    factorioAnimAtlas: tex.factorioAnimAtlas,
+    factorioAnimEmissive: tex.factorioAnimEmissive,
+    factorioIconsAtlas: tex.factorioIconsAtlas,
     beltTreadTex: tex.beltTread,
     beltTreadBumpTex: tex.beltTreadBump,
     sootSkirtTex,
@@ -2188,9 +2644,32 @@ function createSharedAssets(): SharedAssets {
     heatRingGeo,
     sparkGeo: new THREE.OctahedronGeometry(1, 0),
     itemTrayGeo: createBeltTrayGeometry(),
-    bespokeItems: createBespokeItemAssets(),
+    beltCargoGeos,
 
-    facilityAtlasMat: new THREE.MeshStandardMaterial(facilityAtlasParams),
+    facilityAtlasMat,
+    facilityDarkWeatheredMat,
+    rearSpriteHullMats,
+    animFlipbookMat,
+    animFlipbookIdleMat,
+
+    // 5-Slice Extruded 2.5D Factorio Painted Belt Cargo Material + Alpha Shadow Caster
+    beltItemSpriteMat: new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: tex.factorioIconsAtlas,
+      vertexColors: true,
+      alphaTest: 0.42,
+      transparent: false,
+      depthWrite: true,
+      roughness: 0.56,
+      metalness: 0.24,
+      side: THREE.DoubleSide,
+    }),
+    beltItemDepthMat: new THREE.MeshDepthMaterial({
+      depthPacking: THREE.RGBADepthPacking,
+      map: tex.factorioIconsAtlas,
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
+    }),
 
     // Layer 3: Invisible in main color/depth buffer, paired with customDepthMaterial (depthWrite: true)
     // so WebGLShadowMap renders crisp SE volumetric + pixel-exact sprite alpha shadows!
@@ -2291,9 +2770,10 @@ function createSharedAssets(): SharedAssets {
       opacity: 0.9,
     }),
     itemTrayMat: new THREE.MeshStandardMaterial({
+      color: 0x787470,
       vertexColors: true,
-      roughness: 0.42,
-      metalness: 0.56,
+      roughness: 0.64,
+      metalness: 0.48,
     }),
 
     smokePuffMat,
@@ -2359,11 +2839,17 @@ interface BuildingVisual {
   // Mechanical 3D Logistics Animated Assemblies (`splitter`, `merger`, `stash_port`)
   animParts?: LogisticsAnimParts;
 
-  // Layer 4: Hardware Depth-Tested Sloped 2.5D Isometric Sprite Body
+  // Layer 4: 5-Slice Laminated 3D Cast-Iron Hull Stack + Surface-Locked Flipbook
   spriteSpec?: FactorioMachineSpriteSpec;
   spritePivot?: THREE.Group;
+  rearHullMeshes?: THREE.Mesh[];
   spriteMesh?: THREE.Mesh;
   spriteMat?: THREE.MeshStandardMaterial;
+  animSpec?: FactorioMachineAnimSpec;
+  animQuadGeo?: THREE.BufferGeometry;
+  animQuadMesh?: THREE.Mesh;
+  animAccum: number;
+  lastAnimFrameCol: number;
 
   // Layer 5: Bottleneck Status Lamp, Unpowered Alert Pip & Dynamic Working Accents
   lampLensMat?: THREE.MeshStandardMaterial;
@@ -2486,7 +2972,7 @@ export class FactoryMeshes {
     }
     this.group.add(this.selectionGroup);
 
-    // Instanced metallic carrier pallet mesh
+    // Instanced compact dark oiled-rubber/cast-iron carrier coaster mesh
     this.beltTrayMesh = new THREE.InstancedMesh(
       this.assets.itemTrayGeo,
       this.assets.itemTrayMat,
@@ -2500,12 +2986,17 @@ export class FactoryMeshes {
     this.beltTrayMesh.visible = false;
     this.group.add(this.beltTrayMesh);
 
-    // 11 Bespoke vertex-colored 3D cargo InstancedMeshes (scaled 1.14x atop pallets)
+    // 11 Extruded 3-Slice 2.5D Factorio Painted Belt Cargo InstancedMeshes
     const cargoMeshes = {} as Record<ItemId, THREE.InstancedMesh>;
     const cargoCounts = {} as Record<ItemId, number>;
     for (const itemId of ALL_ITEM_IDS) {
-      const asset = this.assets.bespokeItems[itemId];
-      const im = new THREE.InstancedMesh(asset.geometry, asset.material, MAX_ITEMS_PER_KIND);
+      const geo = this.assets.beltCargoGeos[itemId];
+      const im = new THREE.InstancedMesh(
+        geo,
+        this.assets.beltItemSpriteMat,
+        MAX_ITEMS_PER_KIND
+      );
+      im.customDepthMaterial = this.assets.beltItemDepthMat;
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.castShadow = true;
       im.receiveShadow = true;
@@ -2586,6 +3077,7 @@ export class FactoryMeshes {
 
   public dispose(): void {
     for (const vis of this.buildingVisuals.values()) {
+      vis.animQuadGeo?.dispose();
       for (const mat of vis.disposables) mat.dispose();
     }
     this.buildingVisuals.clear();
@@ -2601,9 +3093,7 @@ export class FactoryMeshes {
     this.atlasGeoCache.clear();
 
     for (const itemId of ALL_ITEM_IDS) {
-      const asset = this.assets.bespokeItems[itemId];
-      asset.geometry.dispose();
-      asset.material.dispose();
+      this.assets.beltCargoGeos[itemId].dispose();
       this.beltCargoMeshes[itemId].dispose();
     }
     this.beltTrayMesh.dispose();
@@ -2636,6 +3126,14 @@ export class FactoryMeshes {
     a.itemTrayGeo.dispose();
 
     a.facilityAtlasMat.dispose();
+    a.facilityDarkWeatheredMat.dispose();
+    for (const mat of a.rearSpriteHullMats) {
+      mat.dispose();
+    }
+    a.animFlipbookMat.dispose();
+    a.animFlipbookIdleMat.dispose();
+    a.beltItemSpriteMat.dispose();
+    a.beltItemDepthMat.dispose();
     a.shadowCasterInvisibleMat.dispose();
     a.spriteShadowCasterInvisibleMat.dispose();
     a.solidShadowDepthMat.dispose();
@@ -2828,6 +3326,7 @@ export class FactoryMeshes {
       const b = state.buildings[id];
       if (!b || b.type !== vis.type) {
         this.buildingsLayer.remove(vis.root);
+        vis.animQuadGeo?.dispose();
         for (const mat of vis.disposables) {
           mat.dispose();
         }
@@ -3048,10 +3547,12 @@ export class FactoryMeshes {
     const rootY = vis.root.position.y;
     const rootZ = vis.root.position.z;
 
-    // 1. Update Layer 4 Camera-Pitch-Aware Isometric Tilt & Hinge Pose
+    // 1. Update Layer 4 Camera-Pitch-Aware Isometric Tilt, Hinge Pose & 5-Slice Laminated Hull Stack
     let tiltX = -0.7;
     let hingeZ = b.h * 0.3;
     let hingeY = 0.06;
+    const animBaseZ = 0.018;
+
     if (vis.spriteSpec && vis.spritePivot && vis.spriteMesh) {
       const pose = computeFactorioSpritePose(vis.spriteSpec, b.h, cameraPitchRad);
       tiltX = pose.tiltX;
@@ -3061,6 +3562,17 @@ export class FactoryMeshes {
       vis.spritePivot.rotation.x = tiltX;
       vis.spriteMesh.position.set(0, 0, 0);
       vis.spriteMesh.scale.set(1, 1, 1);
+      if (vis.rearHullMeshes) {
+        for (let s = 0; s < vis.rearHullMeshes.length; s++) {
+          const [offZ, offY] = HULL_SLICE_OFFSETS[s];
+          vis.rearHullMeshes[s].position.set(0, offY, offZ);
+          vis.rearHullMeshes[s].scale.set(1, 1, 1);
+        }
+      }
+      if (vis.animQuadMesh) {
+        vis.animQuadMesh.position.set(0, 0, animBaseZ);
+        vis.animQuadMesh.scale.set(1, 1, 1);
+      }
     }
 
     const effStatus = this.resolveEffectiveStatus(b, state);
@@ -3120,6 +3632,8 @@ export class FactoryMeshes {
       }
     }
 
+    let turretFiring = false;
+
     // 4. Per-Machine Layer 5 Working Visualisations, Soot/Steam Plumes & Mechanical Motion
     switch (b.type) {
       case 'refiner': {
@@ -3175,7 +3689,7 @@ export class FactoryMeshes {
             );
 
             if (Math.random() > 0.56) {
-              const emberHex = isQuartz ? 0x7dd3fc : isBio ? 0x84cc16 : 0xff7b29;
+              const emberHex = isQuartz ? 0xe2e8f0 : isBio ? 0x84cc16 : 0xff7b29;
               this.spawnSpark(
                 pos.wx + (Math.random() - 0.5) * 0.07,
                 pos.wy + 0.04,
@@ -3242,16 +3756,24 @@ export class FactoryMeshes {
 
       case 'mining_rig': {
         if (b.status === 'working' && vis.spriteMesh) {
-          // Subtle high-frequency mechanical drill vibration (+-0.015m)
-          vis.spriteMesh.position.x = Math.sin(elapsedSec * 47.0 + phase) * 0.015;
-          vis.spriteMesh.position.y = Math.abs(Math.cos(elapsedSec * 61.0 + phase)) * 0.012;
+          // Subtle high-frequency mechanical drill vibration (+-0.015m) across 5-slice laminated hull + anim patch
+          const vibX = Math.sin(elapsedSec * 47.0 + phase) * 0.015;
+          const vibY = Math.abs(Math.cos(elapsedSec * 61.0 + phase)) * 0.012;
+          vis.spriteMesh.position.set(vibX, vibY, 0);
+          if (vis.rearHullMeshes) {
+            for (let s = 0; s < vis.rearHullMeshes.length; s++) {
+              const [offZ, offY] = HULL_SLICE_OFFSETS[s];
+              vis.rearHullMeshes[s].position.set(vibX, offY + vibY, offZ);
+            }
+          }
+          if (vis.animQuadMesh) vis.animQuadMesh.position.set(vibX, vibY, animBaseZ);
 
           vis.sparkTimer += dt;
           if (vis.sparkTimer >= 0.09) {
             vis.sparkTimer = 0;
             const res = getUnderlyingResource(state, b);
             const sparkHex =
-              res === 'quartz' ? 0x38bdf8 : res === 'vita_patch' ? 0x34d399 : 0xf59e0b;
+              res === 'quartz' ? 0xe2e8f0 : res === 'vita_patch' ? 0xa3e635 : 0xf59e0b;
             const ang = Math.random() * Math.PI * 2;
             const spd = 0.75 + Math.random() * 0.75;
             this.spawnSpark(
@@ -3290,7 +3812,15 @@ export class FactoryMeshes {
       case 'assembler': {
         if (b.status === 'working' && vis.spriteMesh && vis.spriteSpec) {
           const workPulse = Math.sin(elapsedSec * 12.5 + phase);
-          vis.spriteMesh.scale.set(1 - workPulse * 0.007, 1 + workPulse * 0.01, 1);
+          const sx = 1 - workPulse * 0.007;
+          const sy = 1 + workPulse * 0.01;
+          vis.spriteMesh.scale.set(sx, sy, 1);
+          if (vis.rearHullMeshes) {
+            for (let s = 0; s < vis.rearHullMeshes.length; s++) {
+              vis.rearHullMeshes[s].scale.set(sx, sy, 1);
+            }
+          }
+          if (vis.animQuadMesh) vis.animQuadMesh.scale.set(sx, sy, 1);
           if (vis.spriteMat) {
             vis.spriteMat.emissiveIntensity =
               1.05 + 0.28 * Math.max(0, Math.sin(elapsedSec * 18.0 + phase));
@@ -3320,7 +3850,7 @@ export class FactoryMeshes {
               -4.2,
               0.03,
               0.28 + Math.random() * 0.15,
-              Math.random() > 0.3 ? 0xfde047 : 0x38bdf8
+              Math.random() > 0.3 ? 0xfde047 : 0xfb923c
             );
           }
         }
@@ -3582,6 +4112,7 @@ export class FactoryMeshes {
 
           const firing =
             b.powered && (hasTarget || (b.cooldown > 0.01 && b.cooldown < 0.6));
+          turretFiring = firing;
           if (vis.turretBarrelL && vis.turretBarrelR) {
             if (firing) {
               const kickL = Math.max(0, Math.sin(elapsedSec * 20 + phase)) * 0.065;
@@ -3666,8 +4197,8 @@ export class FactoryMeshes {
             vis.stashSpoutMat.emissive.copy(c);
             vis.stashSpoutMat.emissiveIntensity = 0.95;
           } else {
-            vis.stashSpoutMat.color.setHex(0x38bdf8);
-            vis.stashSpoutMat.emissive.setHex(0x0284c7);
+            vis.stashSpoutMat.color.setHex(0xf59e0b);
+            vis.stashSpoutMat.emissive.setHex(0xb45309);
             vis.stashSpoutMat.emissiveIntensity = 0.78;
           }
         }
@@ -3676,6 +4207,35 @@ export class FactoryMeshes {
 
       default:
         break;
+    }
+
+    // 5. Stepped 8-Frame Factorio Mechanical Animation Flipbook Update (`10 FPS`, visible ONLY when working!)
+    if (vis.animSpec && vis.animQuadGeo && vis.animQuadMesh) {
+      let isWorking = false;
+      let animFps = 10.0;
+      if (b.type === 'anchor_core') {
+        isWorking = true;
+      } else if (b.type === 'outpost_alpha') {
+        isWorking = Boolean(state.outpostReclaimed);
+      } else if (b.type === 'pulse_turret') {
+        isWorking = Boolean(b.powered && (turretFiring || effStatus === 'working'));
+        animFps = 14.0;
+      } else {
+        isWorking = Boolean(b.powered && effStatus === 'working');
+      }
+
+      vis.animQuadMesh.visible = isWorking;
+      if (isWorking) {
+        vis.animAccum += dt * animFps;
+        const frameCol = Math.floor(vis.animAccum) % 8;
+        if (frameCol !== vis.lastAnimFrameCol) {
+          updateFactorioAnimQuadUvs(vis.animQuadGeo, frameCol, vis.animSpec.row);
+          vis.lastAnimFrameCol = frameCol;
+        }
+        if (vis.animQuadMesh.material !== this.assets.animFlipbookMat) {
+          vis.animQuadMesh.material = this.assets.animFlipbookMat;
+        }
+      }
     }
   }
 
@@ -3692,6 +4252,8 @@ export class FactoryMeshes {
       type: b.type,
       root,
       disposables,
+      animAccum: b.id * 0.37,
+      lastAnimFrameCol: -1,
       turretYaw: 0,
       spinPhase: (b.id % 17) * 0.4,
       plumeTimer: (b.id % 7) * 0.04,
@@ -3728,22 +4290,45 @@ export class FactoryMeshes {
       return vis;
     }
 
-    // Layer 1: Grounded Soot Skirt + Tightened Chamfered Foundation Pad + 3D Roof Core + Port Cowls
+    // Layer 1: Grounded Soot Skirt + Tightened Chamfered Foundation Pad + 3D Perimeter Hardware + Port Cowls
     this.buildLayer1FoundationAndPorts(vis, b);
 
     // Layer 3: Custom Per-Machine 3D Shadow-Caster Silhouette Proxy (casts crisp SE 3D shadows!)
     this.buildLayer3ShadowSilhouetteProxy(vis, b.type);
 
-    // Layer 4: Hardware Depth-Tested Sloped 2.5D Isometric Sprite Body
+    // Layer 4: 5-Slice Laminated 3D Cast-Iron Hull Stack + Surface-Locked Mechanical Flipbook
     const spriteSpec = FACTORIO_MACHINE_SPRITE_SPECS[b.type];
     if (spriteSpec) {
       vis.spriteSpec = spriteSpec;
+      const quadGeo = this.getCachedSpriteQuadGeo(spriteSpec, true);
+
+      const spritePivot = new THREE.Group();
+      const initPose = computeFactorioSpritePose(spriteSpec, b.h, PIONEER_PITCH_RAD);
+      spritePivot.position.set(0, initPose.hingeY, initPose.hingeZ);
+      spritePivot.rotation.x = initPose.tiltX;
+
+      // Sub-Layer 4A: 4 closely-spaced laminated cast-iron backing plates (-20cm .. -5cm)
+      const rearHullMeshes: THREE.Mesh[] = [];
+      for (let s = 0; s < HULL_SLICE_OFFSETS.length; s++) {
+        const [offZ, offY] = HULL_SLICE_OFFSETS[s];
+        const hullMesh = new THREE.Mesh(quadGeo, this.assets.rearSpriteHullMats[s]);
+        hullMesh.position.set(0, offY, offZ);
+        hullMesh.castShadow = false;
+        hullMesh.receiveShadow = false;
+        spritePivot.add(hullMesh);
+        rearHullMeshes.push(hullMesh);
+      }
+      vis.rearHullMeshes = rearHullMeshes;
+
+      // Sub-Layer 4B: Main relief-displaced hull (`z = 0`) with rivet bump map + gentle 0.06 vertex depth relief
       const spriteMat = new THREE.MeshStandardMaterial({
         color: new THREE.Color(0xffffff),
         map: this.assets.factorioSpritesAtlas,
         emissiveMap: this.assets.factorioSpritesEmissive,
         emissive: new THREE.Color(0xffffff),
         emissiveIntensity: 0.85,
+        bumpMap: this.assets.factorioSpritesBump,
+        bumpScale: 0.048,
         alphaTest: 0.42,
         transparent: false,
         depthWrite: true,
@@ -3751,24 +4336,54 @@ export class FactoryMeshes {
         roughness: 0.68,
         metalness: 0.22,
       });
+      const depthTex = this.assets.factorioSpritesDepth;
+      const spriteHVal = spriteSpec.spriteH;
+      spriteMat.customProgramCacheKey = () => 'factorio-sprite-depth-relief-v2';
+      spriteMat.onBeforeCompile = (shader) => {
+        shader.uniforms.uSpriteDepthMap = { value: depthTex };
+        shader.uniforms.uSpriteH = { value: spriteHVal };
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            '#include <common>\nuniform sampler2D uSpriteDepthMap;\nuniform float uSpriteH;'
+          )
+          .replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>
+float uvLocalY = clamp( position.y / max( 0.01, uSpriteH ), 0.0, 1.0 );
+float spriteDepthSample = texture2D( uSpriteDepthMap, vMapUv ).r - 0.5;
+transformed.z += spriteDepthSample * 0.06 * smoothstep( 0.0, 0.16, uvLocalY );`
+          );
+      };
       disposables.push(spriteMat);
       vis.spriteMat = spriteMat;
 
-      const quadGeo = this.getCachedSpriteQuadGeo(spriteSpec);
       const spriteMesh = new THREE.Mesh(quadGeo, spriteMat);
       // CRITICAL: prevents the 3D shadow proxy inside the same footprint from self-shadowing the sprite!
       spriteMesh.castShadow = false;
       spriteMesh.receiveShadow = false;
-
-      const spritePivot = new THREE.Group();
-      const initPose = computeFactorioSpritePose(spriteSpec, b.h, PIONEER_PITCH_RAD);
-      spritePivot.position.set(0, initPose.hingeY, initPose.hingeZ);
-      spritePivot.rotation.x = initPose.tiltX;
       spritePivot.add(spriteMesh);
+      vis.spriteMesh = spriteMesh;
+
+      // Sub-Layer 4C: Sub-pixel exact surface-locked 8-frame mechanical animation patch (visible ONLY when working)
+      const animSpec = FACTORIO_MACHINE_ANIM_SPECS[b.type];
+      if (animSpec) {
+        const initCol = Math.floor(vis.animAccum) % 8;
+        const animQuadGeo = createFactorioAnimQuadGeometry(spriteSpec, animSpec, initCol);
+        const animQuadMesh = new THREE.Mesh(animQuadGeo, this.assets.animFlipbookMat);
+        animQuadMesh.position.set(0, 0, 0.018);
+        animQuadMesh.castShadow = false;
+        animQuadMesh.receiveShadow = false;
+        animQuadMesh.visible = false;
+        spritePivot.add(animQuadMesh);
+        vis.animSpec = animSpec;
+        vis.animQuadGeo = animQuadGeo;
+        vis.animQuadMesh = animQuadMesh;
+        vis.lastAnimFrameCol = initCol;
+      }
 
       root.add(spritePivot);
       vis.spritePivot = spritePivot;
-      vis.spriteMesh = spriteMesh;
     }
 
     // Layer 5: Bottleneck Status Lamp + Unpowered Alert Pip + Per-Machine Active 3D Accents
@@ -3778,7 +4393,7 @@ export class FactoryMeshes {
   }
 
   private getCachedRelayPylonGeo(): THREE.BufferGeometry {
-    const key = 'relay-pylon-true-3d-lattice-v2';
+    const key = 'relay-pylon-true-3d-lattice-v3';
     let geo = this.atlasGeoCache.get(key);
     if (!geo) {
       geo = createRelayPylon3DGeometry();
@@ -3790,7 +4405,7 @@ export class FactoryMeshes {
   private getCachedLogisticsPreviewGeo(
     type: 'splitter' | 'merger' | 'stash_port' | 'belt_bridge'
   ): THREE.BufferGeometry {
-    const key = `logistics-3d-preview-v1:${type}`;
+    const key = `logistics-3d-preview-v2:${type}`;
     let geo = this.atlasGeoCache.get(key);
     if (!geo) {
       geo = createLogistics3DPreviewGeometry(type);
@@ -3830,7 +4445,7 @@ export class FactoryMeshes {
     g.add(skirt);
 
     const towerGeo = this.getCachedRelayPylonGeo();
-    const towerMesh = new THREE.Mesh(towerGeo, this.assets.facilityAtlasMat);
+    const towerMesh = new THREE.Mesh(towerGeo, this.assets.facilityDarkWeatheredMat);
     towerMesh.castShadow = true;
     towerMesh.receiveShadow = true;
     g.add(towerMesh);
@@ -3883,11 +4498,14 @@ export class FactoryMeshes {
     void b;
   }
 
-  private getCachedSpriteQuadGeo(spec: FactorioMachineSpriteSpec): THREE.BufferGeometry {
-    const key = `factorio-sprite:${spec.spriteId}`;
+  private getCachedSpriteQuadGeo(
+    spec: FactorioMachineSpriteSpec,
+    withRelief = true
+  ): THREE.BufferGeometry {
+    const key = `factorio-sprite-32:${spec.spriteId}:${withRelief ? 'relief' : 'flat'}`;
     let geo = this.atlasGeoCache.get(key);
     if (!geo) {
-      geo = createFactorioSpriteQuadGeometry(spec);
+      geo = createFactorioSpriteQuadGeometry(spec, withRelief);
       this.atlasGeoCache.set(key, geo);
     }
     return geo;
@@ -3954,11 +4572,40 @@ export class FactoryMeshes {
     pz: number,
     faces: FacilityAtlasCellId | BoxFaceCells,
     castShadow = true,
-    rotateTopQuarterTurns = 0
+    rotateTopQuarterTurns = 0,
+    mat: THREE.Material = this.assets.facilityAtlasMat
   ): THREE.Mesh {
     const geo = this.getCachedAtlasBoxGeo(sx, sy, sz, faces, rotateTopQuarterTurns);
-    const m = new THREE.Mesh(geo, this.assets.facilityAtlasMat);
+    const m = new THREE.Mesh(geo, mat);
     m.position.set(px, py, pz);
+    m.castShadow = castShadow;
+    m.receiveShadow = true;
+    parent.add(m);
+    return m;
+  }
+
+  private addAtlasStrut(
+    parent: THREE.Object3D,
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    thickX: number,
+    thickZ: number,
+    faces: FacilityAtlasCellId | BoxFaceCells,
+    castShadow = true,
+    mat: THREE.Material = this.assets.facilityAtlasMat
+  ): THREE.Mesh | null {
+    this.scratchDir.set(bx - ax, by - ay, bz - az);
+    const len = this.scratchDir.length();
+    if (len < 0.01) return null;
+    this.scratchDir.divideScalar(len);
+    const geo = this.getCachedAtlasBoxGeo(thickX, len, thickZ, faces);
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5);
+    m.quaternion.setFromUnitVectors(UP_AXIS, this.scratchDir);
     m.castShadow = castShadow;
     m.receiveShadow = true;
     parent.add(m);
@@ -4035,7 +4682,7 @@ export class FactoryMeshes {
       'highvolt_carbon',
       'highvolt_carbon'
     );
-    const outerPadMesh = new THREE.Mesh(outerPadGeo, this.assets.facilityAtlasMat);
+    const outerPadMesh = new THREE.Mesh(outerPadGeo, this.assets.facilityDarkWeatheredMat);
     outerPadMesh.position.set(0, 0.022, padZ);
     outerPadMesh.castShadow = true;
     outerPadMesh.receiveShadow = true;
@@ -4052,13 +4699,13 @@ export class FactoryMeshes {
       'slate_armor',
       'highvolt_carbon'
     );
-    const innerPadMesh = new THREE.Mesh(innerPadGeo, this.assets.facilityAtlasMat);
+    const innerPadMesh = new THREE.Mesh(innerPadGeo, this.assets.facilityDarkWeatheredMat);
     innerPadMesh.position.set(0, 0.056, padZ);
     innerPadMesh.castShadow = true;
     innerPadMesh.receiveShadow = true;
     g.add(innerPadMesh);
 
-    // 1B-2. Low-profile grounded 3D dark-iron industrial chassis/roof core (`y = 0.08..0.50m`)
+    // 1B-2. Grounded 3D PBR exterior framing, corner stanchions, collars & rear chassis hardware
     this.buildGrounded3DRoofCore(g, b.type);
 
     // 1C. Neighbor-Aware Directional 3D Steel Conveyor Port Cowls inside `vis.portGroup`
@@ -4232,11 +4879,40 @@ export class FactoryMeshes {
   }
 
   /**
-   * Builds a low-profile grounded 3D dark-iron industrial chassis, roof vents & copper/steel conduits
-   * (`y = 0.08..0.50m`) positioned strictly behind `z_sprite(y)` at `48°` so it never clips the front
-   * sprite silhouette while giving every machine solid 3D industrial roof mass at `84°` overhead!
+   * Builds proud, grounded 3D PBR exterior framing, bolted dark-iron corner anchor shoes,
+   * diagonal gusset brackets, side pipe flanges, tuyere manifolds, CNC stanchions, boiler saddles,
+   * planter collars & fortress buttresses (`facilityDarkWeatheredMat`, `castShadow = true, receiveShadow = true`)
+   * right around the visible plinth perimeter without blocking the front sprite artwork!
    */
   private buildGrounded3DRoofCore(parent: THREE.Object3D, type: BuildingType): void {
+    const darkMat = this.assets.facilityDarkWeatheredMat;
+
+    const addDarkBox = (
+      sx: number,
+      sy: number,
+      sz: number,
+      px: number,
+      py: number,
+      pz: number,
+      faces: FacilityAtlasCellId | BoxFaceCells,
+      castShadow = true
+    ): THREE.Mesh =>
+      this.addAtlasBox(parent, sx, sy, sz, px, py, pz, faces, castShadow, 0, darkMat);
+
+    const addDarkStrut = (
+      ax: number,
+      ay: number,
+      az: number,
+      bx: number,
+      by: number,
+      bz: number,
+      thickX: number,
+      thickZ: number,
+      faces: FacilityAtlasCellId | BoxFaceCells,
+      castShadow = true
+    ): THREE.Mesh | null =>
+      this.addAtlasStrut(parent, ax, ay, az, bx, by, bz, thickX, thickZ, faces, castShadow, darkMat);
+
     const addRoofCyl = (
       rTop: number,
       rBot: number,
@@ -4246,118 +4922,822 @@ export class FactoryMeshes {
       py: number,
       pz: number,
       sideCell: FacilityAtlasCellId,
-      capCell: FacilityAtlasCellId
-    ): void => {
+      capCell: FacilityAtlasCellId,
+      castShadow = false,
+      rotX = 0,
+      rotY = 0,
+      rotZ = 0
+    ): THREE.Mesh => {
       const geo = this.getCachedAtlasCylGeo(rTop, rBot, h, segs, sideCell, capCell);
-      const m = new THREE.Mesh(geo, this.assets.facilityAtlasMat);
+      const m = new THREE.Mesh(geo, darkMat);
       m.position.set(px, py, pz);
-      m.castShadow = false;
+      if (rotX !== 0 || rotY !== 0 || rotZ !== 0) {
+        m.rotation.set(rotX, rotY, rotZ);
+      }
+      m.castShadow = castShadow;
       m.receiveShadow = true;
       parent.add(m);
+      return m;
+    };
+
+    // Unmistakable 3D bolted dark-iron corner anchor shoes, diagonal gusset brackets & side pipe flanges
+    // mounted right on the visible front/left/right/rear chamfered plinth perimeter (`|x| = 0.78..0.88, z = +0.56..+0.80, y = 0.04..0.28m` on 2x2; scaled for 3x3 & 4x4)
+    const addPerimeterAnchorHardware = (wTiles: number, flankPipeZ: number): void => {
+      const s = wTiles * 0.5;
+      const shoeX = wTiles >= 4 ? 1.66 : wTiles === 3 ? 1.22 : wTiles === 2 ? 0.8 : 0.38;
+      const shoeFrontZ = wTiles >= 4 ? 1.5 : wTiles === 3 ? 1.1 : wTiles === 2 ? 0.72 : 0.36;
+      const shoeRearZ = wTiles >= 4 ? -1.52 : wTiles === 3 ? -1.12 : wTiles === 2 ? -0.74 : -0.37;
+      const shoeW = 0.17 * Math.pow(s, 0.82);
+      const shoeH = 0.095 * Math.pow(s, 0.72);
+      const shoeD = 0.19 * Math.pow(s, 0.82);
+      const shoeCenterY = 0.04 + shoeH * 0.5;
+      const gussetTopY = wTiles >= 4 ? 0.46 : wTiles === 3 ? 0.37 : wTiles === 2 ? 0.275 : 0.195;
+      const gussetInnerX = shoeX - 0.08 * s;
+      const gussetFrontInnerZ = wTiles >= 4 ? 1.16 : wTiles === 3 ? 0.86 : wTiles === 2 ? 0.56 : 0.26;
+      const gussetRearInnerZ = -gussetFrontInnerZ - 0.02;
+      const gussetThick = 0.072 * Math.pow(s, 0.78);
+
+      for (const sx of [-1, 1]) {
+        for (const isFront of [true, false]) {
+          const cz = isFront ? shoeFrontZ : shoeRearZ;
+          const innerZ = isFront ? gussetFrontInnerZ : gussetRearInnerZ;
+
+          // Bolted dark-iron corner anchor shoe
+          addDarkBox(
+            shoeW,
+            shoeH,
+            shoeD,
+            sx * shoeX,
+            shoeCenterY,
+            cz,
+            {
+              py: 'brass_instrument_trim',
+              pz: 'hazard_bumper',
+              nz: 'hazard_bumper',
+              all: 'highvolt_carbon',
+            },
+            true
+          );
+
+          // Twin hex hold-down anchor bolt caps on shoe deck
+          const boltR = 0.024 * Math.pow(s, 0.72);
+          const boltH = 0.028 * Math.pow(s, 0.72);
+          const boltY = 0.04 + shoeH + boltH * 0.5;
+          addRoofCyl(
+            boltR,
+            boltR * 1.12,
+            boltH,
+            8,
+            sx * (shoeX + 0.036 * s),
+            boltY,
+            cz + (isFront ? 0.035 : -0.035) * s,
+            'brass_instrument_trim',
+            'brass_instrument_trim',
+            true
+          );
+          if (!(isFront && sx > 0)) {
+            addRoofCyl(
+              boltR,
+              boltR * 1.12,
+              boltH,
+              8,
+              sx * (shoeX - 0.036 * s),
+              boltY,
+              cz + (isFront ? 0.042 : -0.042) * s,
+              'brass_instrument_trim',
+              'brass_instrument_trim',
+              true
+            );
+          }
+
+          // Proud 45° diagonal steel gusset bracket anchoring hull into plinth corner
+          addDarkStrut(
+            sx * (shoeX + 0.035 * s),
+            shoeCenterY + 0.015,
+            cz + (isFront ? 0.02 : -0.02) * s,
+            sx * gussetInnerX,
+            gussetTopY,
+            innerZ,
+            gussetThick,
+            gussetThick * 1.28,
+            {
+              py: 'brass_instrument_trim',
+              pz: 'foundry_corten',
+              all: 'slate_armor',
+            },
+            true
+          );
+          addDarkBox(
+            gussetThick * 1.45,
+            0.044 * Math.pow(s, 0.7),
+            gussetThick * 1.45,
+            sx * gussetInnerX,
+            gussetTopY,
+            innerZ,
+            'brass_instrument_trim',
+            true
+          );
+        }
+
+        // Visible side pipe manifold saddle + circular bolted pipe flange on Left (-X) & Right (+X) flanks
+        const pipeX = wTiles >= 4 ? 1.74 : wTiles === 3 ? 1.28 : wTiles === 2 ? 0.82 : 0.4;
+        const flangeOutX = pipeX + 0.058 * Math.pow(s, 0.72);
+        const pipeR = 0.074 * Math.pow(s, 0.75);
+        const flangeR = pipeR * 1.38;
+        const pipeY = 0.06 + flangeR * 1.05;
+
+        addDarkBox(
+          0.13 * Math.pow(s, 0.75),
+          pipeY - 0.03,
+          flangeR * 1.7,
+          sx * (pipeX - 0.015),
+          0.035 + (pipeY - 0.03) * 0.5,
+          flankPipeZ,
+          { py: 'slate_armor', all: 'highvolt_carbon' },
+          true
+        );
+        addRoofCyl(
+          pipeR,
+          pipeR,
+          0.15 * Math.pow(s, 0.75),
+          10,
+          sx * pipeX,
+          pipeY,
+          flankPipeZ,
+          'foundry_corten',
+          'copper_coils',
+          true,
+          0,
+          0,
+          Math.PI * 0.5
+        );
+        addRoofCyl(
+          flangeR,
+          flangeR,
+          0.034 * Math.pow(s, 0.72),
+          12,
+          sx * flangeOutX,
+          pipeY,
+          flankPipeZ,
+          'brass_instrument_trim',
+          'highvolt_carbon',
+          true,
+          0,
+          0,
+          Math.PI * 0.5
+        );
+
+        // Front-chamfer auxiliary pressure pipe flange union (`z = +0.60` on 2x2)
+        if (wTiles >= 2) {
+          const frontUnionZ = wTiles >= 4 ? 1.26 : wTiles === 3 ? 0.94 : 0.6;
+          const frontUnionX = wTiles >= 4 ? 1.7 : wTiles === 3 ? 1.25 : 0.83;
+          const subR = pipeR * 0.74;
+          const subY = 0.055 + subR * 1.25;
+          addRoofCyl(
+            subR,
+            subR,
+            0.11 * Math.pow(s, 0.72),
+            10,
+            sx * frontUnionX,
+            subY,
+            frontUnionZ,
+            'highvolt_carbon',
+            'slate_armor',
+            true,
+            0,
+            0,
+            Math.PI * 0.5
+          );
+          addRoofCyl(
+            subR * 1.38,
+            subR * 1.38,
+            0.028 * Math.pow(s, 0.72),
+            10,
+            sx * (frontUnionX + 0.046 * Math.pow(s, 0.72)),
+            subY,
+            frontUnionZ,
+            'brass_instrument_trim',
+            'foundry_corten',
+            true,
+            0,
+            0,
+            Math.PI * 0.5
+          );
+        }
+      }
     };
 
     switch (type) {
-      case 'refiner': {
-        this.addAtlasBox(parent, 1.28, 0.28, 0.96, 0, 0.21, -0.16, {
-          py: 'furnace_refractory',
-          all: 'highvolt_carbon',
-        }, false);
-        this.addAtlasBox(parent, 0.92, 0.12, 0.44, -0.06, 0.41, -0.26, {
-          py: 'copper_coils',
-          all: 'foundry_corten',
-        }, false);
-        addRoofCyl(0.14, 0.16, 0.18, 10, 0.18, 0.42, -0.34, 'slate_armor', 'highvolt_carbon');
-        addRoofCyl(0.13, 0.15, 0.16, 10, 0.46, 0.41, -0.18, 'slate_armor', 'highvolt_carbon');
-        break;
-      }
-
-      case 'assembler': {
-        this.addAtlasBox(parent, 1.34, 0.28, 0.98, 0, 0.21, -0.16, {
-          py: 'industrial_turbine_roof',
-          all: 'highvolt_carbon',
-        }, false);
-        this.addAtlasBox(parent, 0.88, 0.12, 0.56, 0, 0.41, -0.24, {
-          py: 'louver_vent',
-          all: 'slate_armor',
-        }, false);
-        this.addAtlasBox(parent, 1.06, 0.06, 0.12, 0, 0.48, -0.34, 'brass_instrument_trim', false);
-        break;
-      }
-
       case 'mining_rig': {
-        this.addAtlasBox(parent, 1.28, 0.26, 0.94, 0, 0.2, -0.16, {
-          py: 'steel_ribbing',
-          all: 'highvolt_carbon',
-        }, false);
-        this.addAtlasBox(parent, 0.72, 0.14, 0.58, 0, 0.4, -0.22, {
-          py: 'roof_hatch',
-          all: 'slate_armor',
-        }, false);
-        addRoofCyl(0.16, 0.18, 0.14, 10, 0, 0.44, -0.22, 'copper_coils', 'brass_instrument_trim');
-        break;
-      }
+        addPerimeterAnchorHardware(2, 0.0);
+        addDarkBox(
+          1.28,
+          0.26,
+          0.94,
+          0,
+          0.2,
+          -0.16,
+          { py: 'steel_ribbing', all: 'highvolt_carbon' },
+          false
+        );
+        addDarkBox(
+          0.72,
+          0.14,
+          0.58,
+          0,
+          0.4,
+          -0.22,
+          { py: 'roof_hatch', all: 'slate_armor' },
+          false
+        );
 
-      case 'thermal_bank': {
-        this.addAtlasBox(parent, 1.3, 0.27, 0.96, 0, 0.205, -0.16, {
-          py: 'louver_vent',
-          all: 'highvolt_carbon',
-        }, false);
-        this.addAtlasBox(parent, 0.98, 0.13, 0.46, 0.04, 0.405, -0.24, {
-          py: 'copper_coils',
-          all: 'corten_warm_plate',
-        }, false);
-        addRoofCyl(0.13, 0.15, 0.16, 10, -0.32, 0.42, -0.28, 'slate_armor', 'brass_instrument_trim');
-        break;
-      }
+        // 4 angled Corten/hazard corner outrigger legs (`x = +-0.74, z = +-0.68, y = 0.08..0.68`)
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            const topZ = sz > 0 ? -0.18 : -0.44;
+            addDarkStrut(
+              sx * 0.74,
+              0.12,
+              sz * 0.68,
+              sx * 0.64,
+              0.68,
+              topZ,
+              0.11,
+              0.11,
+              { py: 'brass_instrument_trim', nz: 'hazard_bumper', all: 'foundry_corten' },
+              true
+            );
+            addDarkBox(
+              0.14,
+              0.055,
+              0.14,
+              sx * 0.64,
+              0.68,
+              topZ,
+              'brass_instrument_trim',
+              true
+            );
+          }
+        }
 
-      case 'planter': {
-        addRoofCyl(0.62, 0.66, 0.28, 8, 0, 0.21, -0.15, 'highvolt_carbon', 'botanical_teal');
-        this.addAtlasBox(parent, 0.74, 0.1, 0.52, 0, 0.4, -0.22, {
-          py: 'roof_hatch',
-          all: 'brass_instrument_trim',
-        }, false);
-        break;
-      }
-
-      case 'anchor_core': {
-        addRoofCyl(1.48, 1.56, 0.3, 8, 0, 0.22, -0.18, 'highvolt_carbon', 'industrial_turbine_roof');
-        this.addAtlasBox(parent, 1.92, 0.14, 1.48, 0, 0.44, -0.24, {
-          py: 'roof_hatch',
-          all: 'slate_armor',
-        }, false);
-        this.addAtlasBox(parent, 1.46, 0.07, 0.22, 0, 0.5, -0.52, 'copper_coils', false);
-        break;
-      }
-
-      case 'outpost_alpha': {
-        this.addAtlasBox(parent, 2.04, 0.3, 1.38, 0, 0.22, -0.18, {
-          py: 'industrial_turbine_roof',
-          all: 'highvolt_carbon',
-        }, false);
-        for (const sx of [-0.54, 0.54]) {
-          this.addAtlasBox(parent, 0.68, 0.13, 0.66, sx, 0.435, -0.24, {
-            py: 'louver_vent',
-            all: 'foundry_corten',
-          }, false);
+        // Rear counterweight motor drum (`z = -0.52, y = 0.34`)
+        for (const sx of [-0.28, 0.28]) {
+          addDarkBox(0.12, 0.24, 0.24, sx, 0.2, -0.52, 'slate_armor', true);
+        }
+        addRoofCyl(
+          0.19,
+          0.19,
+          0.66,
+          12,
+          0,
+          0.34,
+          -0.52,
+          'copper_coils',
+          'foundry_corten',
+          true,
+          0,
+          0,
+          Math.PI * 0.5
+        );
+        for (const sx of [-0.34, 0.34]) {
+          addRoofCyl(
+            0.21,
+            0.21,
+            0.045,
+            12,
+            sx,
+            0.34,
+            -0.52,
+            'brass_instrument_trim',
+            'brass_instrument_trim',
+            true,
+            0,
+            0,
+            Math.PI * 0.5
+          );
         }
         break;
       }
 
+      case 'refiner': {
+        addPerimeterAnchorHardware(2, 0.0);
+        addDarkBox(
+          1.28,
+          0.28,
+          0.96,
+          0,
+          0.21,
+          -0.16,
+          { py: 'furnace_refractory', all: 'highvolt_carbon' },
+          false
+        );
+        addDarkBox(
+          0.92,
+          0.12,
+          0.44,
+          -0.06,
+          0.41,
+          -0.26,
+          { py: 'copper_coils', all: 'foundry_corten' },
+          false
+        );
+
+        // 2 heavy side tuyere blast-air manifolds (`x = +-0.76, y = 0.36, z = 0.04`) with copper/brass collars
+        for (const sx of [-1, 1]) {
+          addDarkBox(
+            0.18,
+            0.26,
+            0.26,
+            sx * 0.76,
+            0.21,
+            0.04,
+            { py: 'brass_instrument_trim', all: 'slate_armor' },
+            true
+          );
+          addRoofCyl(
+            0.145,
+            0.145,
+            0.24,
+            10,
+            sx * 0.76,
+            0.36,
+            0.04,
+            'foundry_corten',
+            'copper_coils',
+            true,
+            0,
+            0,
+            Math.PI * 0.5
+          );
+          addRoofCyl(
+            0.168,
+            0.168,
+            0.048,
+            10,
+            sx * 0.85,
+            0.36,
+            0.04,
+            'brass_instrument_trim',
+            'copper_coils',
+            true,
+            0,
+            0,
+            Math.PI * 0.5
+          );
+        }
+
+        // Rear refractory bustle pipe (`z = -0.56, y = 0.52`)
+        for (const sx of [-0.42, 0.42]) {
+          addDarkBox(0.13, 0.44, 0.16, sx, 0.29, -0.56, 'foundry_corten', true);
+        }
+        addRoofCyl(
+          0.155,
+          0.155,
+          1.08,
+          12,
+          0,
+          0.52,
+          -0.56,
+          'furnace_refractory',
+          'brass_instrument_trim',
+          true,
+          0,
+          0,
+          Math.PI * 0.5
+        );
+        for (const sx of [-0.36, 0, 0.36]) {
+          addRoofCyl(
+            0.175,
+            0.175,
+            0.046,
+            10,
+            sx,
+            0.52,
+            -0.56,
+            'copper_coils',
+            'brass_instrument_trim',
+            true,
+            0,
+            0,
+            Math.PI * 0.5
+          );
+        }
+        break;
+      }
+
+      case 'assembler': {
+        addPerimeterAnchorHardware(2, 0.0);
+        addDarkBox(
+          1.34,
+          0.28,
+          0.98,
+          0,
+          0.21,
+          -0.16,
+          { py: 'industrial_turbine_roof', all: 'highvolt_carbon' },
+          false
+        );
+
+        // 4 dark-steel & brass corner CNC gantry stanchions (`x = +-0.78, z = +-0.68, y = 0.08..0.82`)
+        for (const sx of [-1, 1]) {
+          addDarkStrut(
+            sx * 0.78,
+            0.14,
+            0.66,
+            sx * 0.76,
+            0.82,
+            -0.36,
+            0.115,
+            0.115,
+            { py: 'brass_instrument_trim', all: 'slate_armor' },
+            true
+          );
+
+          // Proud vertical rear CNC gantry stanchions + brass servo collars
+          addDarkBox(
+            0.13,
+            0.74,
+            0.13,
+            sx * 0.78,
+            0.45,
+            -0.68,
+            { py: 'brass_instrument_trim', all: 'highvolt_carbon' },
+            true
+          );
+          addDarkBox(
+            0.16,
+            0.06,
+            0.42,
+            sx * 0.77,
+            0.82,
+            -0.52,
+            'brass_instrument_trim',
+            true
+          );
+        }
+
+        // Rear servo bus cabinet (`z = -0.58, y = 0.08..0.64`)
+        addDarkBox(
+          0.86,
+          0.54,
+          0.26,
+          0,
+          0.35,
+          -0.58,
+          {
+            py: 'brass_instrument_trim',
+            pz: 'louver_vent',
+            px: 'louver_vent',
+            nx: 'louver_vent',
+            all: 'slate_armor',
+          },
+          true
+        );
+        break;
+      }
+
+      case 'thermal_bank': {
+        addPerimeterAnchorHardware(2, 0.0);
+        addDarkBox(
+          1.3,
+          0.27,
+          0.96,
+          0,
+          0.205,
+          -0.16,
+          { py: 'louver_vent', all: 'highvolt_carbon' },
+          false
+        );
+
+        // Rear & side riveted Corten boiler saddle cradles (`x = 0.44, z = 0.48` & `-0.48`)
+        addDarkBox(
+          0.62,
+          0.14,
+          0.2,
+          0.44,
+          0.15,
+          0.48,
+          { py: 'brass_instrument_trim', all: 'foundry_corten' },
+          true
+        );
+        addDarkBox(
+          0.66,
+          0.38,
+          0.22,
+          0.44,
+          0.27,
+          -0.48,
+          { py: 'copper_coils', all: 'foundry_corten' },
+          true
+        );
+        addDarkBox(
+          0.14,
+          0.18,
+          1.08,
+          0.73,
+          0.17,
+          0.0,
+          { py: 'brass_instrument_trim', all: 'corten_warm_plate' },
+          true
+        );
+
+        // Brass pressure relief manifold (`x = -0.74, y = 0.48`)
+        addDarkBox(
+          0.2,
+          0.24,
+          0.28,
+          -0.74,
+          0.2,
+          -0.22,
+          { py: 'brass_instrument_trim', all: 'highvolt_carbon' },
+          true
+        );
+        addRoofCyl(
+          0.11,
+          0.125,
+          0.52,
+          10,
+          -0.74,
+          0.34,
+          -0.22,
+          'copper_coils',
+          'brass_instrument_trim',
+          true
+        );
+        addRoofCyl(
+          0.068,
+          0.078,
+          0.16,
+          8,
+          -0.74,
+          0.64,
+          -0.22,
+          'brass_instrument_trim',
+          'slate_armor',
+          true
+        );
+        break;
+      }
+
+      case 'planter': {
+        addPerimeterAnchorHardware(2, 0.0);
+        // Low 8-sided Celadon-Teal & brass planter retaining rim (`r = 0.88, y = 0.08..0.34`)
+        addRoofCyl(
+          0.86,
+          0.88,
+          0.14,
+          8,
+          0,
+          0.15,
+          -0.04,
+          'botanical_teal',
+          'brass_instrument_trim',
+          true,
+          0,
+          Math.PI * 0.125,
+          0
+        );
+        addRoofCyl(
+          0.76,
+          0.8,
+          0.26,
+          8,
+          0,
+          0.21,
+          -0.22,
+          'teal_enamel_plate',
+          'brass_instrument_trim',
+          true,
+          0,
+          Math.PI * 0.125,
+          0
+        );
+
+        // 4 corner irrigation standpipes (`x = +-0.72, z = +-0.68, y = 0.42`)
+        for (const sx of [-1, 1]) {
+          // Rear standpipes
+          addRoofCyl(
+            0.068,
+            0.082,
+            0.42,
+            8,
+            sx * 0.72,
+            0.28,
+            -0.68,
+            'brass_instrument_trim',
+            'botanical_teal',
+            true
+          );
+          addDarkBox(
+            0.15,
+            0.075,
+            0.15,
+            sx * 0.72,
+            0.49,
+            -0.68,
+            { py: 'brass_instrument_trim', all: 'teal_enamel_plate' },
+            true
+          );
+
+          // Front-corner irrigation standpipe bases + swept brass feeder manifolds
+          addRoofCyl(
+            0.068,
+            0.082,
+            0.18,
+            8,
+            sx * 0.72,
+            0.16,
+            0.68,
+            'brass_instrument_trim',
+            'botanical_teal',
+            true
+          );
+          addDarkStrut(
+            sx * 0.72,
+            0.22,
+            0.68,
+            sx * 0.68,
+            0.42,
+            0.04,
+            0.078,
+            0.078,
+            'brass_instrument_trim',
+            true
+          );
+        }
+        break;
+      }
+
+      case 'anchor_core': {
+        addPerimeterAnchorHardware(4, 0.0);
+        addRoofCyl(
+          1.48,
+          1.56,
+          0.3,
+          8,
+          0,
+          0.22,
+          -0.18,
+          'highvolt_carbon',
+          'industrial_turbine_roof',
+          false
+        );
+        addDarkBox(
+          1.92,
+          0.14,
+          1.48,
+          0,
+          0.44,
+          -0.24,
+          { py: 'roof_hatch', all: 'slate_armor' },
+          false
+        );
+
+        // 4 heavy diagonal weathered steel & brass fortress corner buttresses (`x = +-1.68, z = +-1.62, y = 0.08..0.88`)
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            const topZ = sz > 0 ? 0.84 : -1.28;
+            addDarkStrut(
+              sx * 1.68,
+              0.16,
+              sz * 1.62,
+              sx * 1.34,
+              0.88,
+              topZ,
+              0.22,
+              0.22,
+              { py: 'brass_instrument_trim', all: 'foundry_corten' },
+              true
+            );
+            addDarkBox(
+              0.25,
+              0.08,
+              0.25,
+              sx * 1.34,
+              0.88,
+              topZ,
+              'brass_instrument_trim',
+              true
+            );
+          }
+        }
+        break;
+      }
+
+      case 'outpost_alpha': {
+        addPerimeterAnchorHardware(3, 0.5);
+        addDarkBox(
+          2.04,
+          0.3,
+          1.38,
+          0,
+          0.22,
+          -0.18,
+          { py: 'industrial_turbine_roof', all: 'highvolt_carbon' },
+          false
+        );
+
+        // 4 corner supply-bunker steel bollards (`x = +-1.28, z = +-1.22, y = 0.08..0.68`)
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            const bH = sz > 0 ? 0.44 : 0.6;
+            addRoofCyl(
+              0.095,
+              0.108,
+              bH,
+              10,
+              sx * 1.28,
+              0.08 + bH * 0.5,
+              sz * 1.22,
+              'slate_armor',
+              'brass_instrument_trim',
+              true
+            );
+            addRoofCyl(
+              0.112,
+              0.112,
+              0.05,
+              10,
+              sx * 1.28,
+              0.08 + bH,
+              sz * 1.22,
+              'hazard_bumper',
+              'brass_instrument_trim',
+              true
+            );
+          }
+        }
+
+        // Rear cargo rack (`z = -1.12, y = 0.08..0.68`)
+        for (const sx of [-0.78, 0, 0.78]) {
+          addDarkBox(0.11, 0.6, 0.28, sx, 0.38, -1.12, 'foundry_corten', true);
+        }
+        addDarkBox(1.72, 0.06, 0.32, 0, 0.36, -1.12, 'steel_ribbing', true);
+        addDarkBox(1.72, 0.06, 0.32, 0, 0.66, -1.12, 'brass_instrument_trim', true);
+        addDarkBox(0.52, 0.22, 0.24, -0.4, 0.5, -1.12, 'corten_warm_plate', true);
+        addDarkBox(0.52, 0.22, 0.24, 0.4, 0.5, -1.12, 'slate_armor', true);
+        break;
+      }
+
       case 'orbital_spire': {
-        addRoofCyl(1.52, 1.6, 0.3, 8, 0, 0.22, -0.18, 'highvolt_carbon', 'industrial_turbine_roof');
-        this.addAtlasBox(parent, 1.98, 0.14, 1.54, 0, 0.44, -0.24, {
-          py: 'louver_vent',
-          all: 'slate_armor',
-        }, false);
+        addPerimeterAnchorHardware(4, 0.0);
+        addRoofCyl(
+          1.52,
+          1.6,
+          0.3,
+          8,
+          0,
+          0.22,
+          -0.18,
+          'highvolt_carbon',
+          'industrial_turbine_roof',
+          false
+        );
+
+        // 4 heavy corner launch-clamp anchor pylons (`x = +-1.72, z = +-1.66, y = 0.08..1.05`)
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            const topZ = sz > 0 ? 0.78 : -1.38;
+            addDarkStrut(
+              sx * 1.72,
+              0.18,
+              sz * 1.66,
+              sx * 1.46,
+              1.05,
+              topZ,
+              0.23,
+              0.23,
+              { py: 'brass_instrument_trim', all: 'slate_armor' },
+              true
+            );
+            addDarkBox(
+              0.28,
+              0.11,
+              0.28,
+              sx * 1.56,
+              0.68,
+              (sz * 1.66 + topZ) * 0.5,
+              { py: 'brass_instrument_trim', all: 'copper_coils' },
+              true
+            );
+            addDarkBox(
+              0.26,
+              0.09,
+              0.26,
+              sx * 1.46,
+              1.05,
+              topZ,
+              'brass_instrument_trim',
+              true
+            );
+          }
+        }
         break;
       }
 
       case 'pulse_turret': {
-        addRoofCyl(0.31, 0.34, 0.2, 8, 0, 0.17, -0.12, 'highvolt_carbon', 'slate_armor');
-        this.addAtlasBox(parent, 0.38, 0.09, 0.32, 0, 0.315, -0.18, {
-          py: 'roof_hatch',
-          all: 'brass_instrument_trim',
-        }, false);
+        addPerimeterAnchorHardware(1, 0.02);
+        addRoofCyl(0.31, 0.34, 0.2, 8, 0, 0.17, -0.12, 'highvolt_carbon', 'slate_armor', false);
         break;
       }
 
@@ -4456,7 +5836,7 @@ export class FactoryMeshes {
     //    to our NW->SE sun ray (`sunOffset = (-56, 36, -42)`, yaw = `atan2(56, 42)` ~ 0.927 rad)
     const spriteSpec = FACTORIO_MACHINE_SPRITE_SPECS[type];
     if (spriteSpec) {
-      const spriteShadowGeo = this.getCachedSpriteQuadGeo(spriteSpec);
+      const spriteShadowGeo = this.getCachedSpriteQuadGeo(spriteSpec, false);
       const spriteShadowMesh = new THREE.Mesh(
         spriteShadowGeo,
         this.assets.spriteShadowCasterInvisibleMat
@@ -4646,21 +6026,20 @@ export class FactoryMeshes {
   private buildLayer5WorkingVisualisations(vis: BuildingVisual, b: BuildingEntity): void {
     const g = vis.root;
 
-    // 5A. Subdued 3px Factorio Bottleneck Status Diode tucked flush onto chamfered steel plinth
-    const insetX = b.w >= 4 ? 0.48 : b.w === 3 ? 0.38 : b.w === 2 ? 0.26 : 0.22;
-    const insetZ = b.h >= 4 ? 0.56 : b.h === 3 ? 0.44 : b.h === 2 ? 0.28 : 0.22;
-    const lampX = b.w * 0.5 - insetX;
-    const lampZ = b.h * 0.5 - insetZ;
+    // 5A. Subdued 3px Factorio Bottleneck Status Diode mounted onto front-right bolted anchor shoe
+    const lampX = b.w >= 4 ? 1.58 : b.w === 3 ? 1.16 : b.w === 2 ? 0.76 : 0.36;
+    const lampZ = b.h >= 4 ? 1.56 : b.h === 3 ? 1.15 : b.h === 2 ? 0.76 : 0.38;
+    const pedBaseY = b.w >= 4 ? 0.205 : b.w === 3 ? 0.175 : b.w === 2 ? 0.145 : 0.115;
     const pedGeo = this.getCachedAtlasCylGeo(
-      0.044,
-      0.052,
+      0.04,
       0.048,
+      0.036,
       8,
       'highvolt_carbon',
-      'slate_armor'
+      'brass_instrument_trim'
     );
-    const pedMesh = new THREE.Mesh(pedGeo, this.assets.facilityAtlasMat);
-    pedMesh.position.set(lampX, 0.068, lampZ);
+    const pedMesh = new THREE.Mesh(pedGeo, this.assets.facilityDarkWeatheredMat);
+    pedMesh.position.set(lampX, pedBaseY, lampZ);
     pedMesh.castShadow = true;
     pedMesh.receiveShadow = true;
     g.add(pedMesh);
@@ -4685,11 +6064,11 @@ export class FactoryMeshes {
 
     const lensMesh = new THREE.Mesh(this.assets.lampLensGeo, lampLensMat);
     lensMesh.scale.set(1.0, 0.76, 1.0);
-    lensMesh.position.set(lampX, 0.095, lampZ);
+    lensMesh.position.set(lampX, pedBaseY + 0.024, lampZ);
     g.add(lensMesh);
 
     const haloMesh = new THREE.Mesh(this.assets.lampHaloGeo, lampHaloMat);
-    haloMesh.position.set(lampX, 0.075, lampZ);
+    haloMesh.position.set(lampX, pedBaseY + 0.008, lampZ);
     g.add(haloMesh);
 
     // Unpowered floating alert pip (hidden during normal operation, flashes red when `no_power`)
@@ -4755,17 +6134,53 @@ export class FactoryMeshes {
     } else if (b.type === 'pulse_turret') {
       // Subtle 3D rotating target-tracker & recoiling twin muzzle indicator above turret mount
       const head = new THREE.Group();
-      this.addAtlasBox(head, 0.22, 0.09, 0.24, 0, 0, 0.02, {
-        py: 'brass_instrument_trim',
-        all: 'highvolt_carbon',
-      });
-      const optic = this.addBox(head, 0.08, 0.06, 0.08, 0, 0.065, -0.06, this.assets.cyanGlow, false);
+      this.addAtlasBox(
+        head,
+        0.22,
+        0.09,
+        0.24,
+        0,
+        0,
+        0.02,
+        {
+          py: 'brass_instrument_trim',
+          all: 'highvolt_carbon',
+        },
+        true,
+        0,
+        this.assets.facilityDarkWeatheredMat
+      );
+      const optic = this.addBox(head, 0.08, 0.06, 0.08, 0, 0.065, -0.06, this.assets.amberGlow, false);
       optic.rotation.x = 0.15;
 
       const buildBarrel = (bx: number): THREE.Group => {
         const bg = new THREE.Group();
-        this.addAtlasBox(bg, 0.048, 0.048, 0.34, bx, 0.0, -0.22, 'slate_armor', true);
-        this.addAtlasBox(bg, 0.062, 0.062, 0.065, bx, 0.0, -0.38, 'hazard_bumper', true);
+        this.addAtlasBox(
+          bg,
+          0.048,
+          0.048,
+          0.34,
+          bx,
+          0.0,
+          -0.22,
+          'slate_armor',
+          true,
+          0,
+          this.assets.facilityDarkWeatheredMat
+        );
+        this.addAtlasBox(
+          bg,
+          0.062,
+          0.062,
+          0.065,
+          bx,
+          0.0,
+          -0.38,
+          'hazard_bumper',
+          true,
+          0,
+          this.assets.facilityDarkWeatheredMat
+        );
         head.add(bg);
         return bg;
       };
@@ -5011,10 +6426,10 @@ export class FactoryMeshes {
       0.044,
       0.9,
       0.14,
-      'endfield_apron',
+      'highvolt_carbon',
       'slate_armor'
     );
-    const plinth = new THREE.Mesh(plinthGeo, this.assets.facilityAtlasMat);
+    const plinth = new THREE.Mesh(plinthGeo, this.assets.facilityDarkWeatheredMat);
     plinth.position.y = 0.022;
     plinth.castShadow = true;
     plinth.receiveShadow = true;
@@ -5170,7 +6585,7 @@ export class FactoryMeshes {
   /**
    * True Rotatable 3D PBR Belt Merger (`1x1`, solid plinth `0.90m x 0.90m`):
    * 3 scrolling roller intakes (Rear `+Z`, Left `-X`, Right `+X`) converging into 1 Front (`-Z`)
-   * scrolling roller output at `+-0.49m`, Petrol-Cobalt & Brushed Brass tapered collector hood
+   * scrolling roller output at `+-0.49m`, Corten-Iron, Slate & Brushed Brass tapered collector hood
    * (`y = 0.22..0.52m`), angled guide rails, top inspection grate, and animated feed rollers (`vis.animParts`).
    */
   private buildMerger3D(vis: BuildingVisual): void {
@@ -5188,10 +6603,10 @@ export class FactoryMeshes {
       0.044,
       0.9,
       0.14,
-      'endfield_apron',
+      'highvolt_carbon',
       'slate_armor'
     );
-    const plinth = new THREE.Mesh(plinthGeo, this.assets.facilityAtlasMat);
+    const plinth = new THREE.Mesh(plinthGeo, this.assets.facilityDarkWeatheredMat);
     plinth.position.y = 0.022;
     plinth.castShadow = true;
     plinth.receiveShadow = true;
@@ -5228,41 +6643,41 @@ export class FactoryMeshes {
     );
     rightIn.rotation.y = Math.PI * 0.5; // scrolls inward toward -X
 
-    // Corner Petrol-Cobalt & slate guide cheek bolsters (footprint <= 0.90m x 0.90m)
+    // Corner Corten & cast-iron guide cheek bolsters (footprint <= 0.90m x 0.90m)
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         this.addAtlasBox(g, 0.13, 0.16, 0.13, sx * 0.385, 0.09, sz * 0.385, {
           py: 'brass_instrument_trim',
-          all: 'cobalt_robotics',
+          all: 'foundry_corten',
         });
       }
       this.addAtlasBox(g, 0.11, 0.28, 0.11, sx * 0.375, 0.24, 0.35, 'slate_armor');
-      this.addAtlasBox(g, 0.105, 0.27, 0.11, sx * 0.285, 0.235, -0.33, 'cobalt_robotics');
+      this.addAtlasBox(g, 0.105, 0.27, 0.11, sx * 0.285, 0.235, -0.33, 'highvolt_carbon');
     }
 
-    // 3. Angled Brushed-Brass & Cobalt converging funnel guide rails channeling Left/Right into -Z throat
+    // 3. Angled Brushed-Brass & Slate converging funnel guide rails channeling Left/Right into -Z throat
     for (const sx of [-1, 1]) {
       const rail = this.addAtlasBox(g, 0.068, 0.18, 0.48, sx * 0.315, 0.245, -0.11, {
         py: 'brass_instrument_trim',
-        all: 'cobalt_clean_plate',
+        all: 'slate_armor',
       });
       rail.rotation.y = sx * 0.28;
     }
 
-    // Tapered Petrol-Cobalt & Brushed Brass converging hopper hood (wide 0.85m rear -> narrow 0.62m front, y = 0.34..0.52m)
+    // Tapered Corten-Iron, Slate & Brushed Brass converging hopper hood (wide 0.85m rear -> narrow 0.62m front, y = 0.34..0.52m)
     this.addAtlasBox(g, 0.85, 0.125, 0.34, 0, 0.4, 0.15, {
-      py: 'cobalt_clean_plate',
-      pz: 'cobalt_robotics',
-      px: 'cobalt_robotics',
-      nx: 'cobalt_robotics',
-      all: 'slate_armor',
+      py: 'slate_armor',
+      pz: 'foundry_corten',
+      px: 'foundry_corten',
+      nx: 'foundry_corten',
+      all: 'highvolt_carbon',
     });
     this.addAtlasBox(g, 0.62, 0.12, 0.36, 0, 0.395, -0.17, {
-      py: 'cobalt_robotics',
+      py: 'foundry_corten',
       nz: 'brass_instrument_trim',
-      px: 'cobalt_clean_plate',
-      nx: 'cobalt_clean_plate',
-      all: 'slate_armor',
+      px: 'slate_armor',
+      nx: 'slate_armor',
+      all: 'highvolt_carbon',
     });
 
     // Top inspection grate + wound-copper drive stator coils (y = 0.46..0.52m)
@@ -5332,7 +6747,16 @@ export class FactoryMeshes {
     cap.receiveShadow = true;
     starWheel.add(cap);
     for (let k = 0; k < 3; k++) {
-      const spoke = this.addAtlasBox(starWheel, 0.17, 0.02, 0.026, 0, 0.008, 0, 'ivory_clean_trim');
+      const spoke = this.addAtlasBox(
+        starWheel,
+        0.17,
+        0.02,
+        0.026,
+        0,
+        0.008,
+        0,
+        'brass_instrument_trim'
+      );
       spoke.rotation.y = (k * Math.PI) / 3;
     }
     g.add(starWheel);
@@ -5350,8 +6774,8 @@ export class FactoryMeshes {
 
   /**
    * True Rotatable 3D PBR Factorio Logistics Chest (`stash_port`, `1x1`, `0.86m x 0.86m`):
-   * Heavy steel/ivory/cobalt reinforced chest with 4 corner ribs, riveted barrel-domed vault lid
-   * (`y = 0.10..0.66m`), brass lock clasps, sky-cyan/amber stock sight-glass on top, and a single
+   * Heavy Corten-iron & dark-steel reinforced chest with 4 corner ribs, riveted barrel-domed vault lid
+   * (`y = 0.10..0.66m`), brass lock clasps, warm industrial amber stock sight-glass on top, and a single
    * armored loader mouth facing local Front `-Z` (`b.dir`).
    */
   private buildStashPort3D(vis: BuildingVisual): void {
@@ -5363,33 +6787,33 @@ export class FactoryMeshes {
     skirt.renderOrder = 1;
     g.add(skirt);
 
-    // 1. Grounded 0.86m x 0.86m heavy chamfered steel plinth
+    // 1. Grounded 0.86m x 0.86m heavy chamfered dark-iron plinth
     const plinthGeo = this.getCachedChamferedPadGeo(
       0.86,
       0.068,
       0.86,
       0.13,
-      'endfield_apron',
+      'highvolt_carbon',
       'slate_armor'
     );
-    const plinth = new THREE.Mesh(plinthGeo, this.assets.facilityAtlasMat);
+    const plinth = new THREE.Mesh(plinthGeo, this.assets.facilityDarkWeatheredMat);
     plinth.position.set(0, 0.034, 0.02);
     plinth.castShadow = true;
     plinth.receiveShadow = true;
     g.add(plinth);
 
-    // 2. Heavy steel/ivory/cobalt chest body + 4 reinforced corner ribs (strictly <= 0.86m x 0.86m)
+    // 2. Heavy Corten/slate/carbon chest body + 4 reinforced corner ribs (strictly <= 0.86m x 0.86m)
     this.addAtlasBox(g, 0.78, 0.14, 0.76, 0, 0.135, 0.02, {
-      all: 'cobalt_robotics',
+      all: 'highvolt_carbon',
       ny: 'highvolt_carbon',
     });
     this.addAtlasBox(g, 0.76, 0.25, 0.74, 0, 0.33, 0.02, {
-      px: 'endfield_ivory',
-      nx: 'endfield_ivory',
-      pz: 'endfield_ivory',
-      nz: 'cobalt_clean_plate',
+      px: 'foundry_corten',
+      nx: 'foundry_corten',
+      pz: 'foundry_corten',
+      nz: 'slate_armor',
       py: 'slate_armor',
-      ny: 'slate_armor',
+      ny: 'highvolt_carbon',
     });
 
     for (const sx of [-1, 1]) {
@@ -5407,25 +6831,25 @@ export class FactoryMeshes {
       });
     }
 
-    // 3. Riveted barrel-domed vault lid (y = 0.45..0.66m) + brass strapping bands & lock clasps
+    // 3. Riveted barrel-domed turbine-steel vault lid (y = 0.45..0.66m) + brass strapping bands & lock clasps
     this.addAtlasBox(g, 0.81, 0.058, 0.78, 0, 0.478, 0.02, {
-      py: 'cobalt_clean_plate',
+      py: 'brass_instrument_trim',
       all: 'slate_armor',
     });
     this.addAtlasBox(g, 0.66, 0.074, 0.74, 0, 0.542, 0.02, {
-      py: 'endfield_ivory_roof',
-      all: 'endfield_ivory',
+      py: 'industrial_turbine_roof',
+      all: 'slate_armor',
     });
     for (const sx of [-1, 1]) {
       const slope = this.addAtlasBox(g, 0.17, 0.052, 0.73, sx * 0.3, 0.525, 0.02, {
-        py: 'endfield_ivory_roof',
-        all: 'cobalt_clean_plate',
+        py: 'industrial_turbine_roof',
+        all: 'foundry_corten',
       });
       slope.rotation.z = -sx * 0.38;
     }
     this.addAtlasBox(g, 0.44, 0.058, 0.7, 0, 0.605, 0.02, {
-      py: 'endfield_ivory_roof',
-      all: 'ivory_clean_trim',
+      py: 'industrial_turbine_roof',
+      all: 'highvolt_carbon',
     });
 
     // Transverse riveted brass lid strapping bands
@@ -5439,13 +6863,13 @@ export class FactoryMeshes {
       this.addAtlasBox(g, 0.072, 0.068, 0.052, 0, 0.435, lz, 'amber_casing');
     }
 
-    // 4. Compact sky-cyan / amber stock-level sight-glass on top + single Front (-Z) armored loader mouth
+    // 4. Compact warm industrial amber stock-level sight-glass on top + single Front (-Z) armored loader mouth
     const spoutMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0284c7,
+      color: 0xf59e0b,
+      emissive: 0xb45309,
       emissiveIntensity: 0.78,
-      roughness: 0.26,
-      metalness: 0.22,
+      roughness: 0.28,
+      metalness: 0.24,
     });
     vis.disposables.push(spoutMat);
     vis.stashSpoutMat = spoutMat;
@@ -5892,7 +7316,7 @@ export class FactoryMeshes {
   }
 
   // ---------------------------------------------------------------------------
-  // 11 Bespoke 3D Belt Cargo Items (1.14x) + Curved/Sloped/Banked Spline Motion
+  // 11 Painted 3-Slice 2.5D Factorio Belt Cargo Stacks + Curved Spline Motion
   // ---------------------------------------------------------------------------
 
   private pushLaneItemInstance(
@@ -5941,8 +7365,9 @@ export class FactoryMeshes {
     const yaw = Math.atan2(tx, tz);
     let pitchX = 0;
     let rollZ = 0;
+    const coasterRideH = 0.122;
     let wx = cx + ox;
-    let wy = baseY + 0.156;
+    let wy = baseY + coasterRideH;
     let wz = cz + oz;
 
     if (archLift > 0) {
@@ -5960,8 +7385,8 @@ export class FactoryMeshes {
 
       pitchX = -Math.atan2(hFront - hRear, halfSpan * 2);
       const hop =
-        Math.max((hRear + hFront) * 0.5, hMid) + (1 - Math.cos(pitchX)) * 0.14;
-      wy = baseY + 0.156 + hop;
+        Math.max((hRear + hFront) * 0.5, hMid) + (1 - Math.cos(pitchX)) * 0.11;
+      wy = baseY + coasterRideH + hop;
     } else if (bType === 'belt') {
       const qDyEntry = quantizeBeltDeltaY(
         terrainHeightAt(state, cx + entryX, cz + entryZ) - baseY
@@ -6000,21 +7425,29 @@ export class FactoryMeshes {
       const uy = cosP * cosR;
       const uz = sinR * sinY + sinP * cosR * cosY;
 
-      wx = cx + ox + ux * 0.156;
-      wy = baseY + relY + uy * 0.156;
-      wz = cz + oz + uz * 0.156;
+      wx = cx + ox + ux * coasterRideH;
+      wy = baseY + relY + uy * coasterRideH;
+      wz = cz + oz + uz * coasterRideH;
     }
 
-    this.dummyObj.position.set(wx, wy, wz);
-    this.dummyObj.rotation.set(pitchX, yaw, rollZ, 'YXZ');
-    this.dummyObj.scale.setScalar(1);
-    this.dummyObj.updateMatrix();
-    this.beltTrayMesh.setMatrixAt(trayIndex, this.dummyObj.matrix);
-
+    // Crisp 5-slice 2.5D painted Factorio item stack seated flush on moving rubber rollers (zero grey coaster trays!)
     const itemKind = lane.item;
     const itemIdx = this.beltCargoCounts[itemKind];
     if (itemIdx < MAX_ITEMS_PER_KIND) {
-      this.dummyObj.scale.setScalar(CARGO_VISUAL_SCALE);
+      const wyCargo = wy - 0.034;
+      this.dummyObj.position.set(wx, wyCargo, wz);
+      const worldSlopeX = THREE.MathUtils.clamp(
+        -Math.sin(yaw) * rollZ + Math.cos(yaw) * pitchX * 0.22,
+        -0.14,
+        0.14
+      );
+      const worldBankZ = THREE.MathUtils.clamp(
+        Math.cos(yaw) * rollZ + Math.sin(yaw) * pitchX * 0.22,
+        -0.14,
+        0.14
+      );
+      this.dummyObj.rotation.set(worldSlopeX, 0, worldBankZ, 'XYZ');
+      this.dummyObj.scale.setScalar(1);
       this.dummyObj.updateMatrix();
       this.beltCargoMeshes[itemKind].setMatrixAt(itemIdx, this.dummyObj.matrix);
       this.beltCargoCounts[itemKind] = itemIdx + 1;
@@ -6097,11 +7530,9 @@ export class FactoryMeshes {
       }
     }
 
-    this.beltTrayMesh.count = trayCount;
-    this.beltTrayMesh.visible = trayCount > 0;
-    if (trayCount > 0) {
-      this.beltTrayMesh.instanceMatrix.needsUpdate = true;
-    }
+    void trayCount;
+    this.beltTrayMesh.count = 0;
+    this.beltTrayMesh.visible = false;
 
     for (const itemId of ALL_ITEM_IDS) {
       const c = this.beltCargoCounts[itemId];

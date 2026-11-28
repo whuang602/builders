@@ -40,7 +40,10 @@ import {
   sampleBeltSplineWorldPose,
   type VirtualBeltEntry,
 } from './factoryMeshes.ts';
-import { getWorldTextures } from './textureLibrary.ts';
+import {
+  FACTORIO_WORLD_GOODS_ROWS,
+  getWorldTextures,
+} from './textureLibrary.ts';
 import type { WorldTextureSet } from './textureLibrary.ts';
 import {
   TOROIDAL_ATLAS_INNER_SPAN,
@@ -107,7 +110,7 @@ const LANDMARK_PADS: readonly LandmarkPadSpec[] = [
     coreXMax: SPIRE_TILE_X + 3,
     coreZMin: SPIRE_TILE_Z,
     coreZMax: SPIRE_TILE_Z + 3,
-    accentHex: 0x7dd3fc,
+    accentHex: 0xd97706,
   },
 ];
 
@@ -723,7 +726,7 @@ function createRampBollardGeometry(): THREE.BufferGeometry {
     0.088,
     0.082,
     8,
-    'aether_conduit',
+    'amber_casing',
     'brass_instrument_trim',
     false,
     2
@@ -831,151 +834,174 @@ function createMagnetiteMatrixGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
-function createFerriumClusterGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const specs: Array<[number, number, number, number, number, number, number]> = [
-    [0, 0.26, 0, 0.56, 0.15, 0.14, -0.12],
-    [-0.18, 0.19, 0.11, 0.43, 0.125, -0.34, 0.26],
-    [0.19, 0.21, -0.09, 0.46, 0.13, 0.3, -0.32],
-    [0.05, 0.15, 0.19, 0.34, 0.11, 0.4, 0.16],
-    [-0.08, 0.16, -0.17, 0.36, 0.115, -0.26, -0.24],
-  ];
+/**
+ * Builds a 2-layer 3D-relieved Factorio mined resource outcrop mesh mapped into
+ * the halo-free 2048x1536 (4 cols x 3 rows, 512px/cell) `factorioWorldGoodsAtlas`:
+ *  - Main 8x8 curved isometric relief quad tilted `tiltX = -0.70 rad` with bottom flush at `y = 0, z = +0.18m`
+ *  - Recessed dark-rock/bark backing slice `0.09m` behind it for close-up 3D plate thickness
+ *  - Sky-tilted 3D normals `(nx, 0.78, 0.62)` rotated into world space for warm NW->SE sunlight
+ */
+function createWorldGoodOutcropGeometry(
+  row: 0 | 1 | 2,
+  col: 0 | 1 | 2 | 3,
+  width: number,
+  height: number
+): THREE.BufferGeometry {
+  const segX = 8;
+  const segY = 8;
+  const cols = segX + 1;
+  const rows = segY + 1;
+  const layerVerts = cols * rows;
+  const totalVerts = layerVerts * 2;
 
-  for (const [ox, oy, oz, height, rad, rx, rz] of specs) {
-    const bodyH = height * 0.72;
-    const tipH = height * 0.28;
+  const u0 = (col + 20 / 512) / 4;
+  const u1 = (col + 492 / 512) / 4;
+  const v1 = 1 - (row + 28 / 512) / 3;
+  const v0 = 1 - (row + 486 / 512) / 3;
+  const du = u1 - u0;
+  const dv = v1 - v0;
 
-    const prism = new THREE.CylinderGeometry(rad * 0.72, rad, bodyH, 6);
-    prism.translate(0, bodyH * 0.5, 0);
+  const tiltX = -0.7;
+  const cosT = Math.cos(tiltX);
+  const sinT = Math.sin(tiltX);
+  const hingeY = 0.015;
+  const hingeZ = 0.18;
 
-    const tip = new THREE.ConeGeometry(rad * 0.72, tipH, 6);
-    tip.translate(0, bodyH + tipH * 0.5, 0);
+  const backColor: readonly [number, number, number] =
+    row === 0
+      ? [0.3, 0.22, 0.18]
+      : row === 1
+        ? [0.34, 0.36, 0.38]
+        : [0.22, 0.26, 0.17];
 
-    const blade = mergeNonIndexedGeometries([prism, tip]);
-    blade.scale(1.15, 1, 0.78);
-    blade.rotateX(rx);
-    blade.rotateZ(rz);
-    blade.translate(ox, oy - height * 0.34, oz);
-    parts.push(blade);
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const colors = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const indices: number[] = [];
+
+  for (let layer = 0; layer < 2; layer++) {
+    const isBack = layer === 1;
+    const zBackShift = isBack ? -0.09 : 0.0;
+    const cr = isBack ? backColor[0] : 1.0;
+    const cg = isBack ? backColor[1] : 1.0;
+    const cb = isBack ? backColor[2] : 1.0;
+    const vertBase = layer * layerVerts;
+
+    let vOffset = 0;
+    for (let iy = 0; iy < rows; iy++) {
+      const fy = iy / segY;
+      const qy = fy * height;
+      const archY = Math.sin(fy * Math.PI * 0.88);
+      const v = v0 + fy * dv;
+
+      for (let ix = 0; ix < cols; ix++) {
+        const fx = ix / segX;
+        const qx = (fx - 0.5) * width;
+        const qz =
+          0.11 * (1 - Math.pow(Math.abs(fx * 2 - 1), 1.45)) * archY +
+          zBackShift;
+
+        const wx = qx;
+        const rawWy = hingeY + qy * cosT - qz * sinT;
+        const wy = isBack ? Math.max(0.01, rawWy) : rawWy;
+        const wz = hingeZ + qy * sinT + qz * cosT;
+
+        const preNx = (fx * 2 - 1) * 0.24;
+        const preNy = 0.78;
+        const preNz = 0.62;
+        const rotNy = preNy * cosT - preNz * sinT;
+        const rotNz = preNy * sinT + preNz * cosT;
+        const invLen = 1 / Math.hypot(preNx, rotNy, rotNz);
+
+        const idx = vertBase + vOffset;
+        positions[idx * 3] = wx;
+        positions[idx * 3 + 1] = wy;
+        positions[idx * 3 + 2] = wz;
+
+        normals[idx * 3] = preNx * invLen;
+        normals[idx * 3 + 1] = rotNy * invLen;
+        normals[idx * 3 + 2] = rotNz * invLen;
+
+        colors[idx * 3] = cr;
+        colors[idx * 3 + 1] = cg;
+        colors[idx * 3 + 2] = cb;
+
+        uvs[idx * 2] = u0 + fx * du;
+        uvs[idx * 2 + 1] = v;
+
+        vOffset++;
+      }
+    }
+
+    for (let iy = 0; iy < segY; iy++) {
+      for (let ix = 0; ix < segX; ix++) {
+        const a = vertBase + iy * cols + ix;
+        const b = a + 1;
+        const c = a + cols + 1;
+        const d = a + cols;
+        indices.push(a, b, c, a, c, d);
+      }
+    }
   }
-  return mergeNonIndexedGeometries(parts);
-}
 
-function createQuartzClusterGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const specs: Array<[number, number, number, number, number, number, number]> = [
-    [0, 0.0, 0, 0.86, 0.112, 0.08, -0.06],
-    [-0.17, 0.0, 0.11, 0.64, 0.09, -0.32, 0.28],
-    [0.18, 0.0, -0.09, 0.68, 0.095, 0.28, -0.31],
-    [-0.05, 0.0, -0.19, 0.5, 0.078, -0.38, -0.14],
-    [0.13, 0.0, 0.17, 0.46, 0.074, 0.36, 0.25],
-    [-0.22, 0.0, -0.06, 0.38, 0.066, -0.2, 0.44],
-  ];
-
-  for (const [ox, oy, oz, height, rad, rx, rz] of specs) {
-    const shaftH = height * 0.73;
-    const apexH = height * 0.27;
-
-    const shaft = new THREE.CylinderGeometry(rad * 0.86, rad, shaftH, 6);
-    shaft.translate(0, shaftH * 0.5, 0);
-
-    const apex = new THREE.ConeGeometry(rad * 0.86, apexH, 6);
-    apex.translate(0, shaftH + apexH * 0.5, 0);
-
-    const crystal = mergeNonIndexedGeometries([shaft, apex]);
-    crystal.rotateX(rx);
-    crystal.rotateZ(rz);
-    crystal.translate(ox, oy - 0.05, oz);
-    parts.push(crystal);
-  }
-  return mergeNonIndexedGeometries(parts);
-}
-
-function createVitaPadGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-
-  const p1 = new THREE.DodecahedronGeometry(0.42, 1);
-  p1.scale(1.12, 0.24, 1.05);
-  p1.translate(-0.04, 0.03, 0.03);
-  parts.push(p1);
-
-  const p2 = new THREE.DodecahedronGeometry(0.3, 1);
-  p2.scale(1.08, 0.25, 0.98);
-  p2.translate(0.22, 0.025, -0.15);
-  parts.push(p2);
-
-  const p3 = new THREE.DodecahedronGeometry(0.25, 1);
-  p3.scale(0.96, 0.23, 1.1);
-  p3.translate(-0.23, 0.022, -0.16);
-  parts.push(p3);
-
-  return mergeNonIndexedGeometries(parts);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeBoundingSphere();
+  return geo;
 }
 
 /**
- * Tall arched alien fern/calyx rosette (height ~0.34..0.44m) cradling Vita-Bulbs.
+ * Sun-perpendicular (`yaw = atan2(56, 42)`) vertical alpha-cutout shadow caster quad
+ * so every 2.5D Factorio boulder, quartz outcrop, and woody root casts a crisp SE 4096x4096 shadow.
  */
-function createVitaFrondRosetteGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const frondCount = 7;
+function createWorldGoodSunShadowGeometry(
+  row: 0 | 1 | 2,
+  col: 0 | 1 | 2 | 3,
+  width: number,
+  height: number
+): THREE.BufferGeometry {
+  const u0 = (col + 20 / 512) / 4;
+  const u1 = (col + 492 / 512) / 4;
+  const v1 = 1 - (row + 28 / 512) / 3;
+  const v0 = 1 - (row + 486 / 512) / 3;
 
-  for (let i = 0; i < frondCount; i++) {
-    const yaw = (i / frondCount) * Math.PI * 2 + (i % 2) * 0.21;
-    const lenScale = i % 2 === 0 ? 1.12 : 0.86;
-    const archScale = i % 3 === 0 ? 1.15 : 0.95;
+  const hw = width * 0.48;
+  const hTop = height * 0.88;
+  const sunYaw = Math.atan2(56, 42);
+  const cosY = Math.cos(sunYaw);
+  const sinY = Math.sin(sunYaw);
 
-    const seg1 = new THREE.BoxGeometry(0.125, 0.024, 0.22 * lenScale);
-    seg1.rotateX(-0.78);
-    seg1.translate(0, 0.11 * archScale, 0.14 * lenScale);
+  const positions = new Float32Array([
+    -hw * cosY, -0.02, hw * sinY,
+    hw * cosY, -0.02, -hw * sinY,
+    hw * cosY, hTop, -hw * sinY,
+    -hw * cosY, hTop, hw * sinY,
+  ]);
+  const normals = new Float32Array([
+    sinY, 0, cosY,
+    sinY, 0, cosY,
+    sinY, 0, cosY,
+    sinY, 0, cosY,
+  ]);
+  const uvs = new Float32Array([
+    u0, v0,
+    u1, v0,
+    u1, v1,
+    u0, v1,
+  ]);
 
-    const seg2 = new THREE.BoxGeometry(0.105, 0.02, 0.23 * lenScale);
-    seg2.rotateX(-0.24);
-    seg2.translate(0, 0.25 * archScale, 0.31 * lenScale);
-
-    const seg3 = new THREE.ConeGeometry(0.06, 0.22 * lenScale, 4);
-    seg3.scale(1.05, 0.28, 1.0);
-    seg3.rotateX(Math.PI * 0.5 + 0.28);
-    seg3.translate(0, 0.26 * archScale, 0.49 * lenScale);
-
-    const frond = mergeNonIndexedGeometries([seg1, seg2, seg3]);
-    frond.rotateY(yaw);
-    parts.push(frond);
-  }
-
-  return mergeNonIndexedGeometries(parts);
-}
-
-function createVitaCalyxCollarGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const c1 = new THREE.CylinderGeometry(0.18, 0.11, 0.13, 7);
-  c1.translate(-0.05, 0.075, 0.03);
-  parts.push(c1);
-
-  const c2 = new THREE.CylinderGeometry(0.13, 0.08, 0.1, 6);
-  c2.translate(0.18, 0.06, -0.12);
-  parts.push(c2);
-
-  return mergeNonIndexedGeometries(parts);
-}
-
-function createVitaBulbGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const b1 = new THREE.IcosahedronGeometry(0.16, 1);
-  b1.scale(0.9, 1.38, 0.9);
-  b1.translate(-0.05, 0.22, 0.03);
-  parts.push(b1);
-
-  const b2 = new THREE.IcosahedronGeometry(0.115, 1);
-  b2.scale(0.94, 1.28, 0.94);
-  b2.translate(0.18, 0.16, -0.12);
-  parts.push(b2);
-
-  const b3 = new THREE.IcosahedronGeometry(0.094, 1);
-  b3.scale(0.94, 1.22, 0.94);
-  b3.translate(-0.2, 0.13, -0.14);
-  parts.push(b3);
-
-  return mergeNonIndexedGeometries(parts);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  geo.computeBoundingSphere();
+  return geo;
 }
 
 /**
@@ -1087,8 +1113,7 @@ export class WorldRenderer {
   private clearableResourceGroups: ClearableInstancedGroup[];
   private readonly zeroScaleMatrix: THREE.Matrix4;
 
-  private quartzSpireMat: THREE.MeshStandardMaterial | null;
-  private vitaBulbMat: THREE.MeshStandardMaterial | null;
+  private worldGoodsDepthMat: THREE.MeshDepthMaterial | null;
   private vitaSporeMat: THREE.MeshBasicMaterial | null;
   private vitaSporeMesh: THREE.InstancedMesh | null;
   private sporeSeeds: SporeMoteSeed[];
@@ -1216,8 +1241,7 @@ export class WorldRenderer {
     this.clearableResourceGroups = [];
     this.zeroScaleMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 
-    this.quartzSpireMat = null;
-    this.vitaBulbMat = null;
+    this.worldGoodsDepthMat = null;
     this.vitaSporeMat = null;
     this.vitaSporeMesh = null;
     this.sporeSeeds = [];
@@ -2927,21 +2951,15 @@ float edgeFeather = ( fbm2( vWorldXZ * 0.44 + vec2( 13.7, 31.4 ) ) - 0.5 ) * 0.6
 float dFeathered = max( 0.0, dFault + edgeFeather );
 float arteryCore = 1.0 - smoothstep( 0.0, faultHalfWidth * 0.50, dFault );
 float arteryMask = 1.0 - smoothstep( faultHalfWidth * 0.56, faultHalfWidth, dFeathered );
-float ridgeLeyW = clamp( max( max( arteryMask, spireHalo * 0.94 ), quartzW * 1.15 ), 0.0, 1.0 );
+float ridgeLeyW = clamp( max( arteryMask, spireHalo * 0.94 ), 0.0, 1.0 );
 
 vec3 ridgeActiveSample = vec3( 0.0 );
 vec3 ridgeCrystallineCol = vec3( 0.0 );
-float ridgeCrystalVein = 0.0;
 if ( ridgeW > 0.001 || quartzW > 0.002 ) {
   vec3 rColA = sampleToroidalCellGrad( uBiomeAtlas, vec2( ${blX}, ${blY} ), vWorldXZ * 0.19, dWorldX * 0.19, dWorldY * 0.19 ).rgb;
   vec3 rColB = sampleToroidalDual( uBiomeAtlas, vec2( ${blX}, ${blY} ), vWorldXZ, 0.19, dualBlend, dWorldX, dWorldY ).rgb;
   ridgeActiveSample = mix( rColB, max( rColA, rColB ), 0.55 );
-  float veinLuma = dot( ridgeActiveSample, vec3( 0.20, 0.46, 0.34 ) );
-  float cyanDelta = clamp( ( ridgeActiveSample.b + ridgeActiveSample.g * 0.55 ) - ridgeActiveSample.r * 1.18, 0.0, 1.0 );
-  ridgeCrystalVein = clamp( smoothstep( 0.16, 0.44, veinLuma ) * 0.65 + smoothstep( 0.08, 0.32, cyanDelta ) * 0.55, 0.0, 1.0 );
-  vec3 slateMatrix = ridgeActiveSample * vec3( 0.64, 0.80, 0.98 );
-  vec3 crystalCyan = clamp( ridgeActiveSample * vec3( 0.52, 1.18, 1.62 ) + vec3( 0.01, 0.09, 0.18 ), vec3( 0.0 ), vec3( 0.84 ) );
-  ridgeCrystallineCol = mix( slateMatrix, crystalCyan, ridgeCrystalVein );
+  ridgeCrystallineCol = ridgeActiveSample * vec3( 0.94, 0.95, 0.96 );
 }
 
 vec3 ridgeCol = vec3( 0.0 );
@@ -2951,10 +2969,10 @@ if ( ridgeW > 0.001 ) {
   vec3 frostSlateCol = sampleToroidalDual( uCalmBiomeAtlas, vec2( ${brX}, ${brY} ), vWorldXZ, 0.165, dualBlend, dWorldX, dWorldY ).rgb;
   frostSlateCol *= vec3( 0.92, 0.90, 0.88 );
   float coreBoost = max( arteryCore, spireHalo * 0.75 ) * ridgeLeyW;
-  vec3 conduitCol = mix( ridgeCrystallineCol, clamp( ridgeCrystallineCol * vec3( 0.85, 1.12, 1.26 ) + vec3( 0.008, 0.048, 0.098 ), vec3( 0.0 ), vec3( 0.86 ) ), coreBoost * 0.65 );
+  vec3 conduitCol = mix( ridgeCrystallineCol, clamp( ridgeCrystallineCol * vec3( 1.02, 0.99, 0.95 ), vec3( 0.0 ), vec3( 0.84 ) ), coreBoost * 0.35 );
   ridgeCol = mix( frostSlateCol, conduitCol, ridgeLeyW );
-  ridgeRough = mix( 0.88, 0.58, ridgeLeyW );
-  ridgeMetal = mix( 0.08, 0.16, ridgeLeyW );
+  ridgeRough = mix( 0.88, 0.82, ridgeLeyW );
+  ridgeMetal = mix( 0.08, 0.12, ridgeLeyW );
 }
 
 vec3 splatAlbedo = ( basinCol * basinW + canyonCol * canyonW + ridgeCol * ridgeW ) / biomeSum;
@@ -2962,22 +2980,18 @@ float terrainRoughness = ( basinRough * basinW + canyonRough * canyonW + ridgeRo
 float terrainMetalness = ( basinMetal * basinW + canyonMetal * canyonW + ridgeMetal * ridgeW ) / biomeSum;
 vec3 terrainEmissive = vec3( 0.0 );
 
-// Expose fractured crystalline blue Quartz veins inside Quartz seams on any elevation
+// Gritty smoky silicate-limestone & crushed slate ground bed inside Quartz seams (zero emissive!)
 if ( quartzW > 0.002 ) {
-  float qBlend = quartzW * ( 1.0 - ridgeW ) * 0.92;
-  splatAlbedo = mix( splatAlbedo, ridgeCrystallineCol, qBlend );
-  terrainRoughness = mix( terrainRoughness, 0.56, qBlend );
-  terrainMetalness = mix( terrainMetalness, 0.18, qBlend );
+  vec3 quartzLimestoneCol = ridgeActiveSample * vec3( 1.16, 1.17, 1.18 ) + vec3( 0.012, 0.012, 0.011 );
+  float qBlend = quartzW * 0.88;
+  splatAlbedo = mix( splatAlbedo, quartzLimestoneCol, qBlend );
+  terrainRoughness = mix( terrainRoughness, 0.86, qBlend );
+  terrainMetalness = mix( terrainMetalness, 0.10, qBlend );
 }
 
-// Crystalline Quartz vein emissive & low-roughness sheen ONLY inside active ley-line / quartz fissures!
-float leyPresence = max( ridgeW * ridgeLeyW, quartzW * 0.95 );
-if ( leyPresence > 0.01 ) {
-  float coreGlow = ridgeW * arteryCore * 0.45;
-  float activeFissure = clamp( leyPresence * max( ridgeCrystalVein, coreGlow ), 0.0, 1.0 );
-  terrainRoughness = mix( terrainRoughness, 0.38, activeFissure );
-  terrainMetalness = mix( terrainMetalness, 0.22, activeFissure );
-  terrainEmissive += vec3( 0.025, 0.21, 0.36 ) * activeFissure;
+// Tiny subtle warm amber halo strictly at Rocket Stabilizer Silo pad boundary (zero cyan on fault arteries or Quartz!)
+if ( spireHalo * ridgeW > 0.01 ) {
+  terrainEmissive += vec3( 0.06, 0.04, 0.01 ) * ( spireHalo * ridgeW * arteryCore );
 }
 
 // Subtle +-5.5% warm/cool atmospheric ground undulation across open natural terrain
@@ -2985,22 +2999,20 @@ float macroAtmo = fbm2( vWorldXZ * 0.032 + vec2( 9.4, 27.1 ) );
 vec3 warmCoolWash = mix( vec3( 0.95, 0.97, 1.01 ), vec3( 1.06, 1.01, 0.93 ), macroAtmo );
 splatAlbedo *= mix( warmCoolWash, vec3( 1.0 ), max( padW, rampW * 0.75 ) );
 
-// Resource & Corruption Overlays (authentic Factorio rusty-copper Ferrium, lush Alien Biomass & Hive Magma)
+// Resource & Corruption Overlays (matte Factorio ironstone, forest peat/moss & Hive Magma)
 if ( ferriumW > 0.002 ) {
   vec3 ferriumCol = sampleToroidalDual( uOverlayAtlas, vec2( ${blX}, ${blY} ), vWorldXZ, 0.25, dualBlend, dWorldX, dWorldY ).rgb;
-  ferriumCol = ferriumCol * vec3( 1.18, 0.86, 0.62 ) + vec3( 0.032, 0.01, 0.0 );
+  ferriumCol *= vec3( 0.96, 0.92, 0.88 );
   splatAlbedo = mix( splatAlbedo, ferriumCol, ferriumW );
-  terrainRoughness = mix( terrainRoughness, 0.54, ferriumW );
-  terrainMetalness = mix( terrainMetalness, 0.46, ferriumW );
+  terrainRoughness = mix( terrainRoughness, 0.86, ferriumW );
+  terrainMetalness = mix( terrainMetalness, 0.20, ferriumW );
 }
 if ( bioW > 0.002 ) {
   vec3 bioCol = sampleToroidalDual( uOverlayAtlas, vec2( ${trX}, ${trY} ), vWorldXZ, 0.28, dualBlend, dWorldX, dWorldY ).rgb;
-  bioCol *= vec3( 0.88, 1.12, 0.92 );
+  bioCol *= vec3( 0.94, 0.95, 0.88 );
   splatAlbedo = mix( splatAlbedo, bioCol, bioW );
-  terrainRoughness = mix( terrainRoughness, 0.70, bioW );
-  terrainMetalness = mix( terrainMetalness, 0.04, bioW );
-  float bioGlow = clamp( bioCol.g - max( bioCol.r, bioCol.b ) * 0.85, 0.0, 1.0 );
-  terrainEmissive += vec3( 0.018, 0.12, 0.07 ) * bioW * smoothstep( 0.08, 0.32, bioGlow );
+  terrainRoughness = mix( terrainRoughness, 0.88, bioW );
+  terrainMetalness = mix( terrainMetalness, 0.02, bioW );
 }
 if ( corruptW > 0.002 ) {
   vec3 corruptCol = sampleToroidalDual( uOverlayAtlas, vec2( ${brX}, ${brY} ), vWorldXZ, 0.26, dualBlend, dWorldX, dWorldY ).rgb;
@@ -3221,21 +3233,13 @@ totalEmissiveRadiance += terrainEmissive;`
     tools: ClientToolState,
     elapsedSec: number
   ): void {
-    // 0. Dynamically clear 3D ore rocks/crystals, escarpments & flora within 0.62m of any belt, building or ghost
+    // 0. Dynamically clear 2.5D/3D ore boulders, outcrops, escarpments & flora within 0.62m of any belt, building or ghost
     this.syncResourcePropClearance(state);
 
-    // 0A. Subtle crystal & bioluminescent Vita-Bulb shimmer (kept balanced so facets never blow out)
-    if (this.quartzSpireMat) {
-      this.quartzSpireMat.emissiveIntensity = 0.34 + 0.04 * Math.sin(elapsedSec * 2.0);
-    }
-    if (this.vitaBulbMat) {
-      this.vitaBulbMat.emissiveIntensity = 0.47 + 0.05 * Math.sin(elapsedSec * 2.6 + 1.1);
-    }
-
-    // 0B. Animate floating Vita spore motes
+    // 0B. Animate subtle floating amber-olive pollen motes over Vita-Pod patches
     if (this.vitaSporeMesh && this.sporeSeeds.length > 0) {
       if (this.vitaSporeMat) {
-        this.vitaSporeMat.opacity = 0.68 + 0.18 * Math.sin(elapsedSec * 3.2);
+        this.vitaSporeMat.opacity = 0.2 + 0.04 * Math.sin(elapsedSec * 2.4);
       }
       for (let i = 0; i < this.sporeSeeds.length; i++) {
         const sp = this.sporeSeeds[i];
@@ -4382,7 +4386,7 @@ totalEmissiveRadiance += terrainEmissive;`
             0.078,
             0.048,
             8,
-            'aether_conduit',
+            'amber_casing',
             bollardCapCell,
             false,
             2
@@ -4391,8 +4395,8 @@ totalEmissiveRadiance += terrainEmissive;`
           trimParts.push(bGlow);
 
           const cornerPip = createUvBoxGeometry(0.13, 0.008, 0.13, {
-            py: 'aether_conduit',
-            all: 'gold_quantum',
+            py: 'amber_casing',
+            all: 'brass_instrument_trim',
           });
           cornerPip.translate(kx + sxDir * 0.25, padY + 0.022, kz + szDir * 0.25);
           trimParts.push(cornerPip);
@@ -4436,7 +4440,7 @@ totalEmissiveRadiance += terrainEmissive;`
             tw,
             0.008,
             td,
-            { py: 'aether_conduit', all: 'gold_quantum' },
+            { py: 'amber_casing', all: 'brass_instrument_trim' },
             qRot
           );
           guide.translate(tx, padY + 0.018, tz);
@@ -5537,7 +5541,7 @@ totalEmissiveRadiance += terrainEmissive;`
         escClearable.push({ wx: esc.wx, wz: esc.wz, baseMatrix: this.dummyObj.matrix.clone() });
 
         if (esc.isQuartz) {
-          this.scratchColor.setRGB(0.74, 0.86, 0.96);
+          this.scratchColor.setRGB(0.78, 0.79, 0.8);
         } else if (esc.elev === 1) {
           this.scratchColor.setRGB(0.96, 0.82, 0.72);
         } else {
@@ -5551,7 +5555,127 @@ totalEmissiveRadiance += terrainEmissive;`
       this.staticGroup.add(escInst);
     }
 
-    // 2. Ferrium Ore Seams: Low-Relief Craggy Rusty-Ironstone Matrix + Rusty-Copper Factorio Nuggets
+    // Shared Halo-Free Factorio 2.5D World Mined Goods Materials + 4096x4096 Alpha Depth Shadow Caster
+    const worldGoodsMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      map: tex.factorioWorldGoodsAtlas,
+      bumpMap: tex.factorioWorldGoodsBump,
+      bumpScale: 0.045,
+      alphaTest: 0.42,
+      transparent: false,
+      depthWrite: true,
+      roughness: 0.76,
+      metalness: 0.18,
+      side: THREE.DoubleSide,
+    });
+    const worldGoodsShadowInvisibleMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: tex.factorioWorldGoodsAtlas,
+      alphaTest: 0.42,
+      transparent: true,
+      opacity: 0,
+      colorWrite: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const worldGoodsDepthMat = new THREE.MeshDepthMaterial({
+      depthPacking: THREE.RGBADepthPacking,
+      map: tex.factorioWorldGoodsAtlas,
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
+    });
+    this.worldGoodsDepthMat = worldGoodsDepthMat;
+
+    interface OutcropSeed {
+      wx: number;
+      wy: number;
+      wz: number;
+      scaleX: number;
+      scaleY: number;
+      r: number;
+      g: number;
+      b: number;
+    }
+
+    const emitOutcropBuckets = (
+      row: 0 | 1 | 2,
+      buckets: readonly [OutcropSeed[], OutcropSeed[], OutcropSeed[], OutcropSeed[]],
+      width: number,
+      height: number
+    ): void => {
+      for (let c = 0; c < 4; c++) {
+        const col = c as 0 | 1 | 2 | 3;
+        const seeds = buckets[col];
+        if (seeds.length === 0) continue;
+
+        const outcropGeo = createWorldGoodOutcropGeometry(row, col, width, height);
+        const outcropInst = new THREE.InstancedMesh(
+          outcropGeo,
+          worldGoodsMat,
+          seeds.length
+        );
+        outcropInst.castShadow = false;
+        outcropInst.receiveShadow = false;
+        outcropInst.setColorAt(0, new THREE.Color(0xffffff));
+
+        const outcropClearable: ClearablePropInstance[] = [];
+        for (let i = 0; i < seeds.length; i++) {
+          const s = seeds[i];
+          this.dummyObj.position.set(s.wx, s.wy, s.wz);
+          // CRITICAL: Keep world-aligned camera orientation (zero Y yaw) so 2.5D outcrops never face backwards!
+          this.dummyObj.rotation.set(0, 0, 0);
+          this.dummyObj.scale.set(s.scaleX, s.scaleY, s.scaleX);
+          this.dummyObj.updateMatrix();
+          outcropInst.setMatrixAt(i, this.dummyObj.matrix);
+          outcropClearable.push({
+            wx: s.wx,
+            wz: s.wz,
+            baseMatrix: this.dummyObj.matrix.clone(),
+          });
+
+          this.scratchColor.setRGB(s.r, s.g, s.b);
+          outcropInst.setColorAt(i, this.scratchColor);
+        }
+
+        outcropInst.instanceMatrix.needsUpdate = true;
+        if (outcropInst.instanceColor) outcropInst.instanceColor.needsUpdate = true;
+        this.clearableResourceGroups.push({
+          mesh: outcropInst,
+          instances: outcropClearable,
+        });
+        this.staticGroup.add(outcropInst);
+
+        // Sun-perpendicular 4096x4096 SE directional shadow caster sharing outcropInst.instanceMatrix
+        const shadowGeo = createWorldGoodSunShadowGeometry(row, col, width, height);
+        const shadowInst = new THREE.InstancedMesh(
+          shadowGeo,
+          worldGoodsShadowInvisibleMat,
+          seeds.length
+        );
+        shadowInst.instanceMatrix = outcropInst.instanceMatrix;
+        shadowInst.count = seeds.length;
+        shadowInst.castShadow = true;
+        shadowInst.receiveShadow = false;
+        shadowInst.customDepthMaterial = worldGoodsDepthMat;
+        this.staticGroup.add(shadowInst);
+      }
+    };
+
+    const makeWarmValueTint = (
+      hVal: number,
+      hWarm: number
+    ): { r: number; g: number; b: number } => {
+      const val = 0.92 + hVal * 0.14;
+      const warm = (hWarm - 0.5) * 0.045;
+      return {
+        r: THREE.MathUtils.clamp(val + warm, 0.9, 1.07),
+        g: THREE.MathUtils.clamp(val + warm * 0.3, 0.9, 1.06),
+        b: THREE.MathUtils.clamp(val - warm * 0.6, 0.9, 1.07),
+      };
+    };
+
+    // 2. Ferrium Ore Seams: Matte 3D Ironstone Rubble Mound + 4-Variant 2.5D Oxidized Hematite Boulders
     if (ferriumTiles.length > 0) {
       const maxFerriumInstances = ferriumTiles.length * 2;
       const matrixGeo = createMagnetiteMatrixGeometry();
@@ -5560,10 +5684,10 @@ totalEmissiveRadiance += terrainEmissive;`
         tex.overlayAtlasBump,
         TOROIDAL_QUAD_ORIGINS.bottomLeft,
         {
-          color: 0x6e5344,
+          color: 0x4a3b31,
           bumpScale: 0.045,
-          roughness: 0.78,
-          metalness: 0.44,
+          roughness: 0.88,
+          metalness: 0.22,
           flatShading: true,
           cacheKey: 'ferrium-magnetite-matrix',
         }
@@ -5572,65 +5696,64 @@ totalEmissiveRadiance += terrainEmissive;`
       matrixInst.castShadow = true;
       matrixInst.receiveShadow = true;
 
-      const ferriumGeo = createFerriumClusterGeometry();
-      const ferriumMat = new THREE.MeshStandardMaterial({
-        color: 0xd97228,
-        emissive: 0x5c2008,
-        emissiveIntensity: 0.16,
-        metalness: 0.78,
-        roughness: 0.28,
-        flatShading: true,
-      });
-      const ferriumInst = new THREE.InstancedMesh(ferriumGeo, ferriumMat, maxFerriumInstances);
-      ferriumInst.castShadow = true;
-      ferriumInst.receiveShadow = true;
-      ferriumInst.setColorAt(0, new THREE.Color(0xffffff));
-
       const matrixClearable: ClearablePropInstance[] = [];
-      const ferriumClearable: ClearablePropInstance[] = [];
+      const ferriumBuckets: [OutcropSeed[], OutcropSeed[], OutcropSeed[], OutcropSeed[]] = [
+        [],
+        [],
+        [],
+        [],
+      ];
 
       let writeIdx = 0;
       for (const patch of ferriumPatches) {
         for (const [tx, tz] of patch.tiles) {
           const h1 = tileHash(tx, tz);
           const h2 = tileHash2(tx, tz, 31);
-          const wx = tx + 0.5 + (h1 - 0.5) * 0.54;
-          const wz = tz + 0.5 + (h2 - 0.5) * 0.54;
+          const wx = tx + 0.5 + (h1 - 0.5) * 0.52;
+          const wz = tz + 0.5 + (h2 - 0.5) * 0.52;
           if (!isNearNest(wx, wz)) {
             const wy = this.sampleSurfaceHeight(state, wx, wz);
             const distRatio = Math.min(
               1,
               Math.hypot(wx - patch.cx, wz - patch.cz) / Math.max(1, patch.radius)
             );
-            const richness = 1.26 - distRatio * 0.4;
+            const richnessScale = THREE.MathUtils.clamp(
+              (0.92 + h2 * 0.26) * (1.16 - distRatio * 0.26),
+              0.86,
+              1.32
+            );
 
             this.dummyObj.position.set(wx, wy, wz);
             this.dummyObj.rotation.set(0, h1 * Math.PI * 2, 0);
-            const ms = (0.88 + h2 * 0.34) * richness;
-            this.dummyObj.scale.set(ms * 0.82, ms * 0.9 * 0.52, ms * 0.82);
+            this.dummyObj.scale.set(
+              richnessScale * 0.6,
+              richnessScale * 0.36,
+              richnessScale * 0.6
+            );
             this.dummyObj.updateMatrix();
             matrixInst.setMatrixAt(writeIdx, this.dummyObj.matrix);
             matrixClearable.push({ wx, wz, baseMatrix: this.dummyObj.matrix.clone() });
-
-            this.dummyObj.rotation.set(0, h2 * Math.PI * 2, 0);
-            const vs = (0.82 + h1 * 0.4) * richness;
-            this.dummyObj.scale.set(vs * 0.82, vs * (0.95 + h2 * 0.32) * 0.52, vs * 0.82);
-            this.dummyObj.updateMatrix();
-            ferriumInst.setMatrixAt(writeIdx, this.dummyObj.matrix);
-            ferriumClearable.push({ wx, wz, baseMatrix: this.dummyObj.matrix.clone() });
-
-            this.scratchColor
-              .setHex(0xffffff)
-              .offsetHSL((h1 - 0.5) * 0.035, 0, (h2 - 0.5) * 0.12);
-            ferriumInst.setColorAt(writeIdx, this.scratchColor);
             writeIdx++;
+
+            const col = (Math.floor(tileHash2(tx, tz, 71) * 4) % 4) as 0 | 1 | 2 | 3;
+            const tint = makeWarmValueTint(h1, h2);
+            ferriumBuckets[col].push({
+              wx,
+              wy,
+              wz,
+              scaleX: richnessScale,
+              scaleY: richnessScale * (0.95 + h1 * 0.1),
+              r: tint.r,
+              g: tint.g,
+              b: tint.b,
+            });
           }
 
-          // Secondary interstitial rusty-copper ore cluster across tile seams for organic Factorio vein density!
+          // Secondary interstitial scree/boulder cluster across tile seams for organic Factorio vein density
           const h3 = tileHash2(tx, tz, 137);
-          if (h3 < 0.54 && writeIdx < maxFerriumInstances) {
-            const sx = tx + 0.94 + (h2 - 0.5) * 0.28;
-            const sz = tz + 0.92 + (h1 - 0.5) * 0.28;
+          if (h3 < 0.46 && writeIdx < maxFerriumInstances) {
+            const sx = tx + 0.94 + (h2 - 0.5) * 0.26;
+            const sz = tz + 0.92 + (h1 - 0.5) * 0.26;
             const six = Math.floor(sx);
             const siz = Math.floor(sz);
             if (
@@ -5639,115 +5762,123 @@ totalEmissiveRadiance += terrainEmissive;`
               !isNearNest(sx, sz)
             ) {
               const sy = this.sampleSurfaceHeight(state, sx, sz);
-              const subS = 0.56 + h3 * 0.34;
+              const subS = 0.78 + h3 * 0.28;
               this.dummyObj.position.set(sx, sy, sz);
               this.dummyObj.rotation.set(0, h3 * Math.PI * 2, 0);
-              this.dummyObj.scale.set(subS * 0.82, subS * 0.86 * 0.52, subS * 0.82);
+              this.dummyObj.scale.set(subS * 0.55, subS * 0.3, subS * 0.55);
               this.dummyObj.updateMatrix();
-              const subBaseMat = this.dummyObj.matrix.clone();
-              matrixInst.setMatrixAt(writeIdx, subBaseMat);
-              ferriumInst.setMatrixAt(writeIdx, subBaseMat);
-              matrixClearable.push({ wx: sx, wz: sz, baseMatrix: subBaseMat });
-              ferriumClearable.push({ wx: sx, wz: sz, baseMatrix: subBaseMat.clone() });
-              this.scratchColor.setHex(0xfbbf77);
-              ferriumInst.setColorAt(writeIdx, this.scratchColor);
+              matrixInst.setMatrixAt(writeIdx, this.dummyObj.matrix);
+              matrixClearable.push({
+                wx: sx,
+                wz: sz,
+                baseMatrix: this.dummyObj.matrix.clone(),
+              });
               writeIdx++;
+
+              const subCol = (Math.floor(tileHash2(tx + 37, tz + 19, 71) * 4) % 4) as
+                | 0
+                | 1
+                | 2
+                | 3;
+              const tint = makeWarmValueTint(h3, h1);
+              ferriumBuckets[subCol].push({
+                wx: sx,
+                wy: sy,
+                wz: sz,
+                scaleX: subS,
+                scaleY: subS * 0.94,
+                r: tint.r,
+                g: tint.g,
+                b: tint.b,
+              });
             }
           }
         }
       }
 
       matrixInst.count = writeIdx;
-      ferriumInst.count = writeIdx;
       matrixInst.instanceMatrix.needsUpdate = true;
-      ferriumInst.instanceMatrix.needsUpdate = true;
-      if (ferriumInst.instanceColor) ferriumInst.instanceColor.needsUpdate = true;
       if (writeIdx > 0) {
-        this.clearableResourceGroups.push(
-          { mesh: matrixInst, instances: matrixClearable },
-          { mesh: ferriumInst, instances: ferriumClearable }
-        );
+        this.clearableResourceGroups.push({
+          mesh: matrixInst,
+          instances: matrixClearable,
+        });
+        this.staticGroup.add(matrixInst);
       }
-      this.staticGroup.add(matrixInst);
-      this.staticGroup.add(ferriumInst);
+
+      emitOutcropBuckets(FACTORIO_WORLD_GOODS_ROWS.ferrium, ferriumBuckets, 1.18, 1.16);
     }
 
-    // 3. Crystalline Blue Quartz Seams: Low-Relief Craggy Sapphire-Sky Prisms
+    // 3. Raw Quartz Seams: Matte Grey Limestone Base Rubble + 4-Variant 2.5D Silicate/Smoky-Quartz Outcrops
     if (quartzTiles.length > 0) {
       const maxQuartzInstances = quartzTiles.length * 2;
       const geodeGeo = createMagnetiteMatrixGeometry();
       const geodeMat = new THREE.MeshStandardMaterial({
-        color: 0x1e3244,
-        roughness: 0.74,
-        metalness: 0.28,
+        color: 0x5c5e60,
+        roughness: 0.86,
+        metalness: 0.12,
         flatShading: true,
       });
       const geodeInst = new THREE.InstancedMesh(geodeGeo, geodeMat, maxQuartzInstances);
       geodeInst.castShadow = true;
       geodeInst.receiveShadow = true;
 
-      const quartzGeo = createQuartzClusterGeometry();
-      this.quartzSpireMat = new THREE.MeshStandardMaterial({
-        color: 0x38bdf8,
-        emissive: 0x0284c7,
-        emissiveIntensity: 0.28,
-        metalness: 0.18,
-        roughness: 0.18,
-        transparent: false,
-        flatShading: true,
-      });
-      const quartzInst = new THREE.InstancedMesh(
-        quartzGeo,
-        this.quartzSpireMat,
-        maxQuartzInstances
-      );
-      quartzInst.castShadow = true;
-      quartzInst.receiveShadow = true;
-      quartzInst.setColorAt(0, new THREE.Color(0xffffff));
-
       const geodeClearable: ClearablePropInstance[] = [];
-      const quartzClearable: ClearablePropInstance[] = [];
+      const quartzBuckets: [OutcropSeed[], OutcropSeed[], OutcropSeed[], OutcropSeed[]] = [
+        [],
+        [],
+        [],
+        [],
+      ];
 
       let writeIdx = 0;
       for (const patch of quartzPatches) {
         for (const [tx, tz] of patch.tiles) {
           const h1 = tileHash(tx, tz);
           const h2 = tileHash2(tx, tz, 53);
-          const wx = tx + 0.5 + (h1 - 0.5) * 0.54;
-          const wz = tz + 0.5 + (h2 - 0.5) * 0.54;
+          const wx = tx + 0.5 + (h1 - 0.5) * 0.52;
+          const wz = tz + 0.5 + (h2 - 0.5) * 0.52;
           if (!isNearNest(wx, wz)) {
             const wy = this.sampleSurfaceHeight(state, wx, wz);
             const distRatio = Math.min(
               1,
               Math.hypot(wx - patch.cx, wz - patch.cz) / Math.max(1, patch.radius)
             );
-            const richness = 1.24 - distRatio * 0.42;
+            const richnessScale = THREE.MathUtils.clamp(
+              (0.9 + h2 * 0.28) * (1.16 - distRatio * 0.26),
+              0.86,
+              1.32
+            );
 
             this.dummyObj.position.set(wx, wy, wz);
             this.dummyObj.rotation.set(0, h2 * Math.PI * 2, 0);
-            const gs = (0.8 + h1 * 0.28) * richness;
-            this.dummyObj.scale.set(gs * 0.82, gs * 0.8 * 0.52, gs * 0.82);
+            this.dummyObj.scale.set(
+              richnessScale * 0.59,
+              richnessScale * 0.34,
+              richnessScale * 0.59
+            );
             this.dummyObj.updateMatrix();
             geodeInst.setMatrixAt(writeIdx, this.dummyObj.matrix);
             geodeClearable.push({ wx, wz, baseMatrix: this.dummyObj.matrix.clone() });
-
-            this.dummyObj.rotation.set(0, h1 * Math.PI * 2, 0);
-            const qs = (0.8 + h2 * 0.42) * richness;
-            this.dummyObj.scale.set(qs * 0.82, qs * (0.94 + h1 * 0.34) * 0.52, qs * 0.82);
-            this.dummyObj.updateMatrix();
-            quartzInst.setMatrixAt(writeIdx, this.dummyObj.matrix);
-            quartzClearable.push({ wx, wz, baseMatrix: this.dummyObj.matrix.clone() });
-
-            this.scratchColor
-              .setHex(0xffffff)
-              .offsetHSL((h2 - 0.5) * 0.035, 0, (h1 - 0.5) * 0.12);
-            quartzInst.setColorAt(writeIdx, this.scratchColor);
             writeIdx++;
+
+            const col = (Math.floor(tileHash2(tx, tz, 71) * 4) % 4) as 0 | 1 | 2 | 3;
+            const tint = makeWarmValueTint(h2, h1);
+            quartzBuckets[col].push({
+              wx,
+              wy,
+              wz,
+              scaleX: richnessScale,
+              scaleY: richnessScale * (0.95 + h1 * 0.1),
+              r: tint.r,
+              g: tint.g,
+              b: tint.b,
+            });
           }
 
-          // Interstitial secondary crystal sprout across tile seam to break grid regularity
+          // Interstitial secondary silicate outcrop across tile seam to break grid regularity
           const h3 = tileHash2(tx, tz, 179);
-          if (h3 < 0.48 && writeIdx < maxQuartzInstances) {
+          if (h3 < 0.44 && writeIdx < maxQuartzInstances) {
             const sx = tx + 0.94 + (h2 - 0.5) * 0.25;
             const sz = tz + 0.92 + (h1 - 0.5) * 0.25;
             const six = Math.floor(sx);
@@ -5758,243 +5889,155 @@ totalEmissiveRadiance += terrainEmissive;`
               !isNearNest(sx, sz)
             ) {
               const sy = this.sampleSurfaceHeight(state, sx, sz);
-              const subS = 0.52 + h3 * 0.32;
+              const subS = 0.76 + h3 * 0.28;
               this.dummyObj.position.set(sx, sy, sz);
               this.dummyObj.rotation.set(0, h3 * Math.PI * 2, 0);
-              this.dummyObj.scale.set(subS * 0.82, subS * 0.85 * 0.52, subS * 0.82);
+              this.dummyObj.scale.set(subS * 0.54, subS * 0.3, subS * 0.54);
               this.dummyObj.updateMatrix();
-              const subBaseMat = this.dummyObj.matrix.clone();
-              geodeInst.setMatrixAt(writeIdx, subBaseMat);
-              quartzInst.setMatrixAt(writeIdx, subBaseMat);
-              geodeClearable.push({ wx: sx, wz: sz, baseMatrix: subBaseMat });
-              quartzClearable.push({ wx: sx, wz: sz, baseMatrix: subBaseMat.clone() });
-              this.scratchColor.setHex(0xe0f7ff);
-              quartzInst.setColorAt(writeIdx, this.scratchColor);
+              geodeInst.setMatrixAt(writeIdx, this.dummyObj.matrix);
+              geodeClearable.push({
+                wx: sx,
+                wz: sz,
+                baseMatrix: this.dummyObj.matrix.clone(),
+              });
               writeIdx++;
+
+              const subCol = (Math.floor(tileHash2(tx + 29, tz + 43, 71) * 4) % 4) as
+                | 0
+                | 1
+                | 2
+                | 3;
+              const tint = makeWarmValueTint(h3, h2);
+              quartzBuckets[subCol].push({
+                wx: sx,
+                wy: sy,
+                wz: sz,
+                scaleX: subS,
+                scaleY: subS * 0.94,
+                r: tint.r,
+                g: tint.g,
+                b: tint.b,
+              });
             }
           }
         }
       }
 
       geodeInst.count = writeIdx;
-      quartzInst.count = writeIdx;
       geodeInst.instanceMatrix.needsUpdate = true;
-      quartzInst.instanceMatrix.needsUpdate = true;
-      if (quartzInst.instanceColor) quartzInst.instanceColor.needsUpdate = true;
       if (writeIdx > 0) {
-        this.clearableResourceGroups.push(
-          { mesh: geodeInst, instances: geodeClearable },
-          { mesh: quartzInst, instances: quartzClearable }
-        );
+        this.clearableResourceGroups.push({
+          mesh: geodeInst,
+          instances: geodeClearable,
+        });
+        this.staticGroup.add(geodeInst);
       }
-      this.staticGroup.add(geodeInst);
-      this.staticGroup.add(quartzInst);
+
+      emitOutcropBuckets(FACTORIO_WORLD_GOODS_ROWS.quartz, quartzBuckets, 1.18, 1.16);
     }
 
-    // 4. Organic Wild Vita-Pod Groves (wide jitter + interstitial seam clusters + dark moss/calyx contrast!)
+    // 4. Wild Vita-Pod Biomass Groves: 4-Variant 2.5D Woody Root & Amber-Resin Clusters directly over Peat/Moss Terrain Splat
     this.sporeSeeds = [];
     if (vitaTiles.length > 0) {
-      const maxVitaInstances = vitaTiles.length * 2;
-
-      const padGeo = createVitaPadGeometry();
-      const padMat = new THREE.MeshStandardMaterial({
-        color: 0x063e2e,
-        emissive: 0x000000,
-        emissiveIntensity: 0.0,
-        roughness: 0.92,
-        metalness: 0.02,
-        flatShading: true,
-      });
-      const padInst = new THREE.InstancedMesh(padGeo, padMat, maxVitaInstances);
-      padInst.receiveShadow = true;
-
-      const frondGeo = createVitaFrondRosetteGeometry();
-      const frondMat = new THREE.MeshStandardMaterial({
-        color: 0x0f7654,
-        emissive: 0x042f24,
-        emissiveIntensity: 0.05,
-        roughness: 0.52,
-        metalness: 0.06,
-        flatShading: true,
-      });
-      const frondInst = new THREE.InstancedMesh(frondGeo, frondMat, maxVitaInstances);
-      frondInst.castShadow = true;
-      frondInst.receiveShadow = true;
-      frondInst.setColorAt(0, new THREE.Color(0xffffff));
-
-      const calyxGeo = createVitaCalyxCollarGeometry();
-      const calyxMat = new THREE.MeshStandardMaterial({
-        color: 0x052e22,
-        roughness: 0.82,
-        metalness: 0.04,
-        flatShading: true,
-      });
-      const calyxInst = new THREE.InstancedMesh(calyxGeo, calyxMat, maxVitaInstances);
-      calyxInst.receiveShadow = true;
-
-      const bulbGeo = createVitaBulbGeometry();
-      this.vitaBulbMat = new THREE.MeshStandardMaterial({
-        color: 0x10b981,
-        emissive: 0x059669,
-        emissiveIntensity: 0.46,
-        roughness: 0.24,
-        metalness: 0.08,
-      });
-      const bulbInst = new THREE.InstancedMesh(bulbGeo, this.vitaBulbMat, maxVitaInstances);
-      bulbInst.castShadow = true;
-      bulbInst.receiveShadow = true;
-      bulbInst.setColorAt(0, new THREE.Color(0xffffff));
-
-      const padClearable: ClearablePropInstance[] = [];
-      const frondClearable: ClearablePropInstance[] = [];
-      const calyxClearable: ClearablePropInstance[] = [];
-      const bulbClearable: ClearablePropInstance[] = [];
-
-      let padWrite = 0;
-      let bulbWrite = 0;
+      const vitaBuckets: [OutcropSeed[], OutcropSeed[], OutcropSeed[], OutcropSeed[]] = [
+        [],
+        [],
+        [],
+        [],
+      ];
 
       for (const patch of vitaPatches) {
         for (const [tx, tz] of patch.tiles) {
           const h1 = tileHash(tx, tz);
           const h2 = tileHash2(tx, tz, 79);
-          // Generous +-0.28m jitter so groves never look like a 5x5 egg-carton grid!
-          const wx = tx + 0.5 + (h1 - 0.5) * 0.56;
-          const wz = tz + 0.5 + (h2 - 0.5) * 0.56;
+          const wx = tx + 0.5 + (h1 - 0.5) * 0.52;
+          const wz = tz + 0.5 + (h2 - 0.5) * 0.52;
           if (!isNearNest(wx, wz)) {
             const wy = this.sampleSurfaceHeight(state, wx, wz);
             const distRatio = Math.min(
               1,
               Math.hypot(wx - patch.cx, wz - patch.cz) / Math.max(1, patch.radius)
             );
-            const lushScale = (0.78 + h2 * 0.44) * (1.22 - distRatio * 0.34);
+            const richnessScale = THREE.MathUtils.clamp(
+              (0.9 + h2 * 0.28) * (1.16 - distRatio * 0.24),
+              0.86,
+              1.32
+            );
 
-            this.dummyObj.position.set(wx, wy, wz);
-            this.dummyObj.rotation.set(0, h1 * Math.PI * 2, 0);
-            this.dummyObj.scale.set(lushScale * 1.12, lushScale, lushScale * 1.12);
-            this.dummyObj.updateMatrix();
-            padInst.setMatrixAt(padWrite, this.dummyObj.matrix);
-            padClearable.push({ wx, wz, baseMatrix: this.dummyObj.matrix.clone() });
+            const col = (Math.floor(tileHash2(tx, tz, 71) * 4) % 4) as 0 | 1 | 2 | 3;
+            const tint = makeWarmValueTint(h1, h2);
+            vitaBuckets[col].push({
+              wx,
+              wy,
+              wz,
+              scaleX: richnessScale,
+              scaleY: richnessScale * (0.96 + h1 * 0.08),
+              r: tint.r,
+              g: tint.g,
+              b: tint.b,
+            });
 
-            this.dummyObj.rotation.set(0, h2 * Math.PI * 2, 0);
-            this.dummyObj.scale.set(lushScale * 1.06, lushScale * (0.95 + h1 * 0.28), lushScale * 1.06);
-            this.dummyObj.updateMatrix();
-            frondInst.setMatrixAt(padWrite, this.dummyObj.matrix);
-            frondClearable.push({ wx, wz, baseMatrix: this.dummyObj.matrix.clone() });
-            this.scratchColor
-              .setHex(0xffffff)
-              .offsetHSL((h1 - 0.5) * 0.05, 0, (h2 - 0.5) * 0.12);
-            frondInst.setColorAt(padWrite, this.scratchColor);
-            padWrite++;
-
-            this.dummyObj.position.set(wx, wy, wz);
-            this.dummyObj.rotation.set(0, h1 * Math.PI * 2, 0);
-            this.dummyObj.scale.set(lushScale, lushScale, lushScale);
-            this.dummyObj.updateMatrix();
-            const bulbBaseMat = this.dummyObj.matrix.clone();
-            calyxInst.setMatrixAt(bulbWrite, bulbBaseMat);
-            bulbInst.setMatrixAt(bulbWrite, bulbBaseMat);
-            calyxClearable.push({ wx, wz, baseMatrix: bulbBaseMat });
-            bulbClearable.push({ wx, wz, baseMatrix: bulbBaseMat.clone() });
-            bulbInst.setColorAt(bulbWrite, this.scratchColor);
-            bulbWrite++;
-
-            // Floating bioluminescent spore motes
-            for (let m = 0; m < 2; m++) {
-              const hm1 = tileHash2(tx * 13 + m, tz, 521);
-              const hm2 = tileHash2(tx, tz * 17 + m, 733);
+            // Subtle warm amber-olive pollen mote drifting over resinous biomass clusters
+            const hm1 = tileHash2(tx * 13, tz, 521);
+            const hm2 = tileHash2(tx, tz * 17, 733);
+            if (hm1 < 0.75) {
               this.sporeSeeds.push({
-                wx: wx + (hm1 - 0.5) * 0.65,
-                wy: wy + 0.42 + hm2 * 0.55,
-                wz: wz + (hm2 - 0.5) * 0.65,
+                wx: wx + (hm1 - 0.5) * 0.58,
+                wy: wy + 0.36 + hm2 * 0.45,
+                wz: wz + (hm2 - 0.5) * 0.58,
                 phase: hm1 * Math.PI * 2,
-                speed: 1.3 + hm2 * 1.2,
-                amp: 0.08 + hm1 * 0.08,
-                orbit: 0.05 + hm2 * 0.07,
-                scale: 0.025 + hm1 * 0.018,
+                speed: 1.0 + hm2 * 0.9,
+                amp: 0.06 + hm1 * 0.06,
+                orbit: 0.04 + hm2 * 0.06,
+                scale: 0.02 + hm1 * 0.014,
                 occluded: false,
               });
             }
           }
 
-          // Secondary interstitial moss & fern clusters bridging across tile boundaries
+          // Secondary interstitial root cluster bridging across tile boundaries
           const h3 = tileHash2(tx, tz, 263);
-          if (h3 < 0.72 && padWrite < maxVitaInstances) {
-            const ixPos = tx + 0.96 + (h2 - 0.5) * 0.3;
-            const izPos = tz + 0.94 + (h1 - 0.5) * 0.3;
+          if (h3 < 0.48) {
+            const ixPos = tx + 0.94 + (h2 - 0.5) * 0.26;
+            const izPos = tz + 0.92 + (h1 - 0.5) * 0.26;
             const cix = Math.floor(ixPos);
             const ciz = Math.floor(izPos);
             if (
               inBounds(cix, ciz) &&
-              state.elevations[tileIdx(cix, ciz)] === patch.elev &&
-              state.ramps[tileIdx(cix, ciz)] === 0 &&
+              state.resources[tileIdx(cix, ciz)] === 'vita_patch' &&
               !isNearNest(ixPos, izPos)
             ) {
               const iy = this.sampleSurfaceHeight(state, ixPos, izPos);
-              const subS = 0.58 + h3 * 0.38;
-              this.dummyObj.position.set(ixPos, iy, izPos);
-              this.dummyObj.rotation.set(0, h3 * Math.PI * 2, 0);
-              this.dummyObj.scale.set(subS * 1.15, subS * 0.85, subS * 1.15);
-              this.dummyObj.updateMatrix();
-              const subPadMat = this.dummyObj.matrix.clone();
-              padInst.setMatrixAt(padWrite, subPadMat);
-              frondInst.setMatrixAt(padWrite, subPadMat);
-              padClearable.push({ wx: ixPos, wz: izPos, baseMatrix: subPadMat });
-              frondClearable.push({ wx: ixPos, wz: izPos, baseMatrix: subPadMat.clone() });
-              this.scratchColor.setHex(0xd1fae5).offsetHSL(-0.02, 0, -0.06);
-              frondInst.setColorAt(padWrite, this.scratchColor);
-              padWrite++;
-
-              if (h3 < 0.32 && bulbWrite < maxVitaInstances) {
-                this.dummyObj.scale.set(subS * 0.78, subS * 0.78, subS * 0.78);
-                this.dummyObj.updateMatrix();
-                const subBulbMat = this.dummyObj.matrix.clone();
-                calyxInst.setMatrixAt(bulbWrite, subBulbMat);
-                bulbInst.setMatrixAt(bulbWrite, subBulbMat);
-                calyxClearable.push({ wx: ixPos, wz: izPos, baseMatrix: subBulbMat });
-                bulbClearable.push({ wx: ixPos, wz: izPos, baseMatrix: subBulbMat.clone() });
-                bulbInst.setColorAt(bulbWrite, this.scratchColor);
-                bulbWrite++;
-              }
+              const subS = 0.78 + h3 * 0.28;
+              const subCol = (Math.floor(tileHash2(tx + 41, tz + 23, 71) * 4) % 4) as
+                | 0
+                | 1
+                | 2
+                | 3;
+              const tint = makeWarmValueTint(h3, h2);
+              vitaBuckets[subCol].push({
+                wx: ixPos,
+                wy: iy,
+                wz: izPos,
+                scaleX: subS,
+                scaleY: subS * 0.94,
+                r: tint.r,
+                g: tint.g,
+                b: tint.b,
+              });
             }
           }
         }
       }
 
-      padInst.count = padWrite;
-      frondInst.count = padWrite;
-      calyxInst.count = bulbWrite;
-      bulbInst.count = bulbWrite;
-      padInst.instanceMatrix.needsUpdate = true;
-      frondInst.instanceMatrix.needsUpdate = true;
-      calyxInst.instanceMatrix.needsUpdate = true;
-      bulbInst.instanceMatrix.needsUpdate = true;
-      if (frondInst.instanceColor) frondInst.instanceColor.needsUpdate = true;
-      if (bulbInst.instanceColor) bulbInst.instanceColor.needsUpdate = true;
-
-      if (padWrite > 0) {
-        this.clearableResourceGroups.push(
-          { mesh: padInst, instances: padClearable },
-          { mesh: frondInst, instances: frondClearable }
-        );
-      }
-      if (bulbWrite > 0) {
-        this.clearableResourceGroups.push(
-          { mesh: calyxInst, instances: calyxClearable },
-          { mesh: bulbInst, instances: bulbClearable }
-        );
-      }
-
-      this.staticGroup.add(padInst);
-      this.staticGroup.add(frondInst);
-      this.staticGroup.add(calyxInst);
-      this.staticGroup.add(bulbInst);
+      emitOutcropBuckets(FACTORIO_WORLD_GOODS_ROWS.vita_patch, vitaBuckets, 1.18, 1.16);
 
       if (this.sporeSeeds.length > 0) {
         const sporeGeo = new THREE.OctahedronGeometry(1, 0);
         this.vitaSporeMat = new THREE.MeshBasicMaterial({
-          color: 0xa3e635,
+          color: 0xd9a95b,
           transparent: true,
-          opacity: 0.78,
+          opacity: 0.2,
           depthWrite: false,
         });
         const sporeInst = new THREE.InstancedMesh(
@@ -6013,7 +6056,7 @@ totalEmissiveRadiance += terrainEmissive;`
           this.dummyObj.updateMatrix();
           sporeInst.setMatrixAt(i, this.dummyObj.matrix);
 
-          this.scratchColor.setHex(i % 2 === 0 ? 0xa3e635 : 0x34d399);
+          this.scratchColor.setHex(i % 2 === 0 ? 0xfef3c7 : 0xdde09b);
           sporeInst.setColorAt(i, this.scratchColor);
         }
         sporeInst.instanceMatrix.needsUpdate = true;
@@ -6217,11 +6260,11 @@ totalEmissiveRadiance += terrainEmissive;`
     if (ridgeSprouts.length > 0) {
       const sproutGeo = createAmbientCrystalSproutGeometry();
       const sproutMat = new THREE.MeshStandardMaterial({
-        color: 0x38bdf8,
-        emissive: 0x0284c7,
-        emissiveIntensity: 0.25,
-        roughness: 0.2,
-        metalness: 0.16,
+        color: 0x8b8e92,
+        emissive: 0x000000,
+        emissiveIntensity: 0.0,
+        roughness: 0.84,
+        metalness: 0.12,
         flatShading: true,
       });
       const sproutInst = new THREE.InstancedMesh(sproutGeo, sproutMat, ridgeSprouts.length);
@@ -6248,14 +6291,14 @@ totalEmissiveRadiance += terrainEmissive;`
       this.staticGroup.add(sproutInst);
     }
 
-    // Drifting Atmospheric Dust (Lowlands & Badlands) & Sky-Cyan Quartz Motes (High Crater Rim)
+    // Drifting Warm Sunlit Dust across Lowlands, Badlands & High Crater Rim (zero sky-cyan motes!)
     this.atmoMoteSeeds = [];
     const moteCount = 260;
     const moteGeo = new THREE.OctahedronGeometry(1, 0);
     this.atmoMoteMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
+      color: 0xd6b88a,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.22,
       depthWrite: false,
     });
     const moteInst = new THREE.InstancedMesh(moteGeo, this.atmoMoteMat, moteCount);
@@ -6293,11 +6336,11 @@ totalEmissiveRadiance += terrainEmissive;`
       moteInst.setMatrixAt(i, this.dummyObj.matrix);
 
       if (elev >= 2) {
-        this.scratchColor.setHex(i % 2 === 0 ? 0x7dd3fc : 0x38bdf8);
+        this.scratchColor.setHex(i % 2 === 0 ? 0xe7d8c1 : 0xd6c7b2);
       } else if (elev === 1) {
-        this.scratchColor.setHex(i % 2 === 0 ? 0xfbbf24 : 0xfed7aa);
+        this.scratchColor.setHex(i % 2 === 0 ? 0xe8c794 : 0xf2d7ad);
       } else {
-        this.scratchColor.setHex(i % 3 === 0 ? 0x6ee7b7 : 0xfde68a);
+        this.scratchColor.setHex(i % 3 === 0 ? 0xd9b87c : 0xf2dea8);
       }
       moteInst.setColorAt(i, this.scratchColor);
     }
@@ -6331,7 +6374,7 @@ totalEmissiveRadiance += terrainEmissive;`
           cz: b.z + b.h * 0.5,
           baseScale: 2.85,
           auraRadius: CORE_POWER_RADIUS,
-          colorHex: 0x38bdf8,
+          colorHex: 0xd97706,
         });
       } else if (b.type === 'outpost_alpha' && (state.outpostReclaimed || b.powered)) {
         checksum = Math.imul(checksum ^ (b.id * 37 + 3), 16777619);
@@ -6349,7 +6392,7 @@ totalEmissiveRadiance += terrainEmissive;`
           cz: b.z + 0.5,
           baseScale: 0.82,
           auraRadius: PYLON_POWER_RADIUS,
-          colorHex: 0x38bdf8,
+          colorHex: 0xf59e0b,
         });
       }
     }
@@ -7132,8 +7175,10 @@ totalEmissiveRadiance += terrainEmissive;`
     this.clearableResourceGroups = [];
     this.lastOccupancyChecksum = -1;
 
-    this.quartzSpireMat = null;
-    this.vitaBulbMat = null;
+    if (this.worldGoodsDepthMat) {
+      this.worldGoodsDepthMat.dispose();
+      this.worldGoodsDepthMat = null;
+    }
     this.vitaSporeMat = null;
     this.vitaSporeMesh = null;
     this.sporeSeeds = [];

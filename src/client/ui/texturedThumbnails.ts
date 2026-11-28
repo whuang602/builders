@@ -103,8 +103,9 @@ function getThumbnailTheme(id: ThumbnailId): ThumbnailVisualTheme {
         return { accentHex: '#eab308', secondaryHex: '#78350f', silhouetteKind: 'ingot' };
       case 'aether_quartz':
       case 'quartz_powder':
+        return { accentHex: '#94a3b8', secondaryHex: '#334155', silhouetteKind: 'crystal' };
       case 'power_cell':
-        return { accentHex: '#38bdf8', secondaryHex: '#0c4a6e', silhouetteKind: 'crystal' };
+        return { accentHex: '#f59e0b', secondaryHex: '#78350f', silhouetteKind: 'crystal' };
       case 'vita_pod':
       case 'vita_seed':
       case 'bio_fiber':
@@ -131,7 +132,7 @@ function getThumbnailTheme(id: ThumbnailId): ThumbnailVisualTheme {
       case 'pulse_turret':
         return { accentHex: '#eab308', secondaryHex: '#713f12', silhouetteKind: 'logistics' };
       case 'relay_pylon':
-        return { accentHex: '#38bdf8', secondaryHex: '#d97706', silhouetteKind: 'obelisk' };
+        return { accentHex: '#d97706', secondaryHex: '#78350f', silhouetteKind: 'obelisk' };
       case 'planter':
         return { accentHex: '#34d399', secondaryHex: '#065f46', silhouetteKind: 'dome' };
     }
@@ -141,7 +142,7 @@ function getThumbnailTheme(id: ThumbnailId): ThumbnailVisualTheme {
     case 'tool:inspect':
     case 'tool:copy_bp':
     case 'gear:arc_carbine':
-      return { accentHex: '#38bdf8', secondaryHex: '#1e3a5f', silhouetteKind: 'tool' };
+      return { accentHex: '#d97706', secondaryHex: '#78350f', silhouetteKind: 'tool' };
     case 'tool:demolish':
       return { accentHex: '#f97316', secondaryHex: '#dc2626', silhouetteKind: 'tool' };
     case 'tool:inventory':
@@ -2884,7 +2885,7 @@ function bakeWithWebGLRenderer(renderer: THREE.WebGLRenderer): boolean {
   keyLight.position.set(4.2, 6.4, 4.8);
   scene.add(keyLight);
 
-  const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.28);
+  const rimLight = new THREE.DirectionalLight(0xfde68a, 1.15);
   rimLight.position.set(-5.0, 3.8, -4.4);
   scene.add(rimLight);
 

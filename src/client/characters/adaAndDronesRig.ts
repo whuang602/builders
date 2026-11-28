@@ -1218,50 +1218,50 @@ function getSharedAdaDroneAssets(): AdaAndDronesSharedAssets {
     unitBeamCylGeo,
 
     exoRingMat: new THREE.MeshBasicMaterial({
-      color: 0x34d399,
+      color: 0xf59e0b,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.36,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
     botHoverRingMat: new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: 0xd97706,
       transparent: true,
-      opacity: 0.44,
+      opacity: 0.38,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
     cyanJetOuterMat: new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: 0xf59e0b,
       transparent: true,
-      opacity: 0.56,
+      opacity: 0.54,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
     cyanJetCoreMat: new THREE.MeshBasicMaterial({
-      color: 0xe0f2fe,
+      color: 0xfef3c7,
       transparent: true,
-      opacity: 0.84,
+      opacity: 0.86,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
     exoJetPlumeMat: new THREE.MeshBasicMaterial({
-      color: 0x34d399,
+      color: 0xf59e0b,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.66,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
     cyanGlowPipMat: new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0ea5e9,
+      color: 0xf59e0b,
+      emissive: 0xd97706,
       emissiveIntensity: 0.92,
-      roughness: 0.24,
-      metalness: 0.15,
+      roughness: 0.28,
+      metalness: 0.2,
     }),
     amberGlowPipMat: new THREE.MeshStandardMaterial({
       color: 0xfbbf24,
@@ -1271,7 +1271,7 @@ function getSharedAdaDroneAssets(): AdaAndDronesSharedAssets {
       metalness: 0.18,
     }),
     holoScanBarMat: new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: 0xf59e0b,
       transparent: true,
       opacity: 0.78,
       blending: THREE.AdditiveBlending,
@@ -1279,13 +1279,13 @@ function getSharedAdaDroneAssets(): AdaAndDronesSharedAssets {
       side: THREE.DoubleSide,
     }),
     holoAlertBrowMat: new THREE.MeshBasicMaterial({
-      color: 0xf59e0b,
+      color: 0xea580c,
       transparent: true,
       opacity: 0.92,
       depthWrite: false,
     }),
     holoProjectorMat: new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: 0xf59e0b,
       transparent: true,
       opacity: 0.76,
       blending: THREE.AdditiveBlending,
@@ -1293,36 +1293,36 @@ function getSharedAdaDroneAssets(): AdaAndDronesSharedAssets {
       side: THREE.DoubleSide,
     }),
     holoBeamConeMat: new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: 0xf59e0b,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.22,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
     personalRotorBlurMat: new THREE.MeshBasicMaterial({
-      color: 0x7dd3fc,
+      color: 0xd6b88a,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+    gridRotorBlurMat: new THREE.MeshBasicMaterial({
+      color: 0xd97706,
       transparent: true,
       opacity: 0.24,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
-    gridRotorBlurMat: new THREE.MeshBasicMaterial({
-      color: 0xfbbf24,
-      transparent: true,
-      opacity: 0.26,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    }),
     gridWeldOuterMat: new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: 0xf59e0b,
       transparent: true,
       opacity: 0.65,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
     whiteWeldCoreMat: new THREE.MeshBasicMaterial({
-      color: 0xe0f2fe,
+      color: 0xfef3c7,
       transparent: true,
       opacity: 0.88,
       blending: THREE.AdditiveBlending,
@@ -1331,6 +1331,116 @@ function getSharedAdaDroneAssets(): AdaAndDronesSharedAssets {
   };
 
   return cachedAssets;
+}
+
+interface FactorioBotMaterialPalette {
+  ochreShellMat: THREE.MeshStandardMaterial;
+  castIronMat: THREE.MeshStandardMaterial;
+  castIronDoubleMat: THREE.MeshStandardMaterial;
+  amberVisorMat: THREE.MeshStandardMaterial;
+}
+
+const sharedGridBotMatsCache = new WeakMap<
+  CharacterMaterialSet,
+  FactorioBotMaterialPalette
+>();
+
+function createFactorioBotMaterials(
+  charMats: CharacterMaterialSet
+): FactorioBotMaterialPalette {
+  const ochreShellMat = charMats.charSuitMat.clone();
+  ochreShellMat.color.setHex(0xb87a28);
+  ochreShellMat.roughness = 0.78;
+  ochreShellMat.metalness = 0.36;
+  ochreShellMat.emissiveMap = null;
+  ochreShellMat.emissive.setHex(0x000000);
+  ochreShellMat.emissiveIntensity = 0;
+  ochreShellMat.customProgramCacheKey = () => 'factorio-bot-ochre-shell';
+  ochreShellMat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `#ifdef USE_MAP
+  vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+  float shellLum = clamp( dot( sampledDiffuseColor.rgb, vec3( 0.33, 0.44, 0.23 ) ), 0.18, 1.08 );
+  diffuseColor.rgb *= vec3( shellLum );
+#endif`
+    );
+  };
+
+  const applyCastIronLivery = (
+    mat: THREE.MeshStandardMaterial,
+    cacheKey: string
+  ): void => {
+    mat.color.setHex(0x4a443d);
+    mat.roughness = 0.72;
+    mat.metalness = 0.56;
+    mat.emissiveMap = null;
+    mat.emissive.setHex(0x000000);
+    mat.emissiveIntensity = 0;
+    mat.customProgramCacheKey = () => cacheKey;
+    mat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+  vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+  float ironLum = clamp( dot( sampledDiffuseColor.rgb, vec3( 0.30, 0.45, 0.25 ) ) * 1.45 + 0.38, 0.42, 1.15 );
+  diffuseColor.rgb *= vec3( ironLum );
+#endif`
+      );
+    };
+  };
+
+  const castIronMat = charMats.charSuitMat.clone();
+  applyCastIronLivery(castIronMat, 'factorio-bot-cast-iron');
+
+  const castIronDoubleMat = charMats.charDoubleMat.clone();
+  applyCastIronLivery(castIronDoubleMat, 'factorio-bot-cast-iron-double');
+
+  const amberVisorMat = charMats.charVisorMat.clone();
+  amberVisorMat.color.setHex(0xffffff);
+  amberVisorMat.roughness = 0.26;
+  amberVisorMat.metalness = 0.38;
+  amberVisorMat.emissive.setHex(0xf59e0b);
+  amberVisorMat.emissiveIntensity = 1.35;
+  amberVisorMat.customProgramCacheKey = () => 'factorio-bot-amber-oled';
+  amberVisorMat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+  vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+  float visorLum = dot( sampledDiffuseColor.rgb, vec3( 0.16, 0.52, 0.32 ) );
+  vec3 smokedGlass = mix( vec3( 0.035, 0.028, 0.020 ), vec3( 0.88, 0.46, 0.04 ), smoothstep( 0.14, 0.58, visorLum ) );
+  diffuseColor.rgb *= smokedGlass;
+#endif`
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#ifdef USE_EMISSIVEMAP
+  vec4 emissiveColor = texture2D( emissiveMap, vEmissiveMapUv );
+  float oledGlow = dot( emissiveColor.rgb, vec3( 0.16, 0.52, 0.32 ) );
+  totalEmissiveRadiance *= vec3( oledGlow * 1.45 );
+#endif`
+      );
+  };
+
+  return {
+    ochreShellMat,
+    castIronMat,
+    castIronDoubleMat,
+    amberVisorMat,
+  };
+}
+
+function getSharedGridBotMaterials(
+  charMats: CharacterMaterialSet
+): FactorioBotMaterialPalette {
+  let cached = sharedGridBotMatsCache.get(charMats);
+  if (!cached) {
+    cached = createFactorioBotMaterials(charMats);
+    sharedGridBotMatsCache.set(charMats, cached);
+  }
+  return cached;
 }
 
 /**
@@ -1347,16 +1457,26 @@ export function createAdaAutomatonRig(
   const shared = getSharedAdaDroneAssets();
   const disposables: THREE.Material[] = [];
 
-  const companionHex = p.color || '#f59e0b';
+  const botMats = createFactorioBotMaterials(charMats);
+  const companionHex = p.color || '#d97706';
   const squadColor = new THREE.Color(companionHex);
   const squadClothMat = createSquadDyedClothMaterial(companionHex);
+  squadClothMat.color.multiply(new THREE.Color(0xb8864b));
   const footRingMat = new THREE.MeshBasicMaterial({
     color: squadColor,
     transparent: true,
-    opacity: 0.56,
+    opacity: 0.42,
+    depthWrite: false,
     side: THREE.DoubleSide,
   });
-  disposables.push(squadClothMat, footRingMat);
+  disposables.push(
+    squadClothMat,
+    footRingMat,
+    botMats.ochreShellMat,
+    botMats.castIronMat,
+    botMats.castIronDoubleMat,
+    botMats.amberVisorMat
+  );
 
   const avatarRoot = new THREE.Group();
   avatarRoot.name = `AdaAutomaton_${p.id}`;
@@ -1380,26 +1500,26 @@ export function createAdaAutomatonRig(
   bodyRig.position.y = 0.72;
   avatarRoot.add(bodyRig);
 
-  // 1. Contoured Teardrop Upper Chest Pod ('ada_ceramic_shell') + Front Escutcheon + Dorsal Pack
-  const upperChest = new THREE.Mesh(shared.adaUpperChestGeo, charMats.charSuitMat);
+  // 1. Contoured Teardrop Upper Chest Pod (burnt-ochre steel) + Front Escutcheon + Cast-Iron Dorsal Pack
+  const upperChest = new THREE.Mesh(shared.adaUpperChestGeo, botMats.ochreShellMat);
   upperChest.castShadow = true;
   bodyRig.add(upperChest);
 
-  const breastplate = new THREE.Mesh(shared.adaBreastplateGeo, charMats.charSuitMat);
+  const breastplate = new THREE.Mesh(shared.adaBreastplateGeo, botMats.ochreShellMat);
   breastplate.position.set(0, 0.108, 0.168);
   breastplate.rotation.x = -0.09;
   bodyRig.add(breastplate);
 
-  const dorsalPack = new THREE.Mesh(shared.adaDorsalPackGeo, charMats.charSuitMat);
+  const dorsalPack = new THREE.Mesh(shared.adaDorsalPackGeo, botMats.castIronMat);
   dorsalPack.position.set(0, -0.018, -0.13);
   dorsalPack.castShadow = true;
   bodyRig.add(dorsalPack);
 
-  const dorsalSpine = new THREE.Mesh(shared.adaDorsalSpineGeo, charMats.charSuitMat);
+  const dorsalSpine = new THREE.Mesh(shared.adaDorsalSpineGeo, botMats.castIronMat);
   dorsalSpine.position.set(0, 0.048, -0.158);
   bodyRig.add(dorsalSpine);
 
-  // Cute short golden-trimmed Expedition Capelet / Neckerchief ('squad_cloth_banner')
+  // Weathered field-canvas Expedition Capelet / Neckerchief ('squad_cloth_banner')
   const collarWrap = new THREE.Mesh(shared.adaCollarWrapGeo, squadClothMat);
   collarWrap.castShadow = true;
   bodyRig.add(collarWrap);
@@ -1426,33 +1546,33 @@ export function createAdaAutomatonRig(
     bodyRig.add(epaulet);
   }
 
-  // 2. Articulated Narrow Waist Gyro-Gimbal + Flared Vector-Thruster Bell Skirt
+  // 2. Articulated Narrow Waist Gyro-Gimbal + Dark Oiled Cast-Iron Vector-Thruster Bell Skirt
   const waistGimbal = new THREE.Group();
   waistGimbal.position.set(0, -0.045, 0);
   bodyRig.add(waistGimbal);
 
-  const waistSpindle = new THREE.Mesh(shared.adaWaistSpindleGeo, charMats.charSuitMat);
+  const waistSpindle = new THREE.Mesh(shared.adaWaistSpindleGeo, botMats.castIronMat);
   waistGimbal.add(waistSpindle);
 
-  const gimbalRing = new THREE.Mesh(shared.adaWaistGimbalRingGeo, charMats.charSuitMat);
+  const gimbalRing = new THREE.Mesh(shared.adaWaistGimbalRingGeo, botMats.castIronMat);
   waistGimbal.add(gimbalRing);
 
   const lowerSkirtGroup = new THREE.Group();
   lowerSkirtGroup.position.set(0, -0.02, 0);
   waistGimbal.add(lowerSkirtGroup);
 
-  const lowerSkirt = new THREE.Mesh(shared.adaLowerSkirtGeo, charMats.charSuitMat);
+  const lowerSkirt = new THREE.Mesh(shared.adaLowerSkirtGeo, botMats.castIronMat);
   lowerSkirt.castShadow = true;
   lowerSkirtGroup.add(lowerSkirt);
 
-  const innerNozzle = new THREE.Mesh(shared.adaInnerNozzleGeo, charMats.charDoubleMat);
+  const innerNozzle = new THREE.Mesh(shared.adaInnerNozzleGeo, botMats.castIronDoubleMat);
   lowerSkirtGroup.add(innerNozzle);
 
   const nozzleHalo = new THREE.Mesh(shared.nozzleHaloTorusGeo, shared.cyanGlowPipMat);
   nozzleHalo.position.y = -0.228;
   lowerSkirtGroup.add(nozzleHalo);
 
-  // Pulsing sky-cyan plasma plume ('botJetCone' with nested bright inner core)
+  // Pulsing warm industrial amber thruster plume ('botJetCone' with incandescent inner core)
   const botJetCone = new THREE.Mesh(shared.adaJetOuterConeGeo, shared.cyanJetOuterMat);
   botJetCone.position.set(0, -0.225, 0);
   const jetInnerCore = new THREE.Mesh(shared.adaJetInnerConeGeo, shared.cyanJetCoreMat);
@@ -1468,11 +1588,11 @@ export function createAdaAutomatonRig(
     turboMount.rotation.z = sx * -0.32;
     turboMount.rotation.x = -0.14;
 
-    const turboCowl = new THREE.Mesh(shared.adaSideTurboCowlGeo, charMats.charSuitMat);
+    const turboCowl = new THREE.Mesh(shared.adaSideTurboCowlGeo, botMats.ochreShellMat);
     turboCowl.castShadow = true;
     turboMount.add(turboCowl);
 
-    const turboCore = new THREE.Mesh(shared.adaSideTurboCoreGeo, charMats.charSuitMat);
+    const turboCore = new THREE.Mesh(shared.adaSideTurboCoreGeo, botMats.castIronMat);
     turboMount.add(turboCore);
     bootThrusters.push(turboCore);
 
@@ -1487,15 +1607,15 @@ export function createAdaAutomatonRig(
 
   // 3. Dorsal Magnetic Zipline Sky-Clamp ('harnessGroup')
   const harnessGroup = new THREE.Group();
-  const gantryArch = new THREE.Mesh(shared.adaSkyGantryArchGeo, charMats.charSuitMat);
+  const gantryArch = new THREE.Mesh(shared.adaSkyGantryArchGeo, botMats.castIronMat);
   harnessGroup.add(gantryArch);
 
-  const skyClampBody = new THREE.Mesh(shared.adaSkyClampBodyGeo, charMats.charSuitMat);
+  const skyClampBody = new THREE.Mesh(shared.adaSkyClampBodyGeo, botMats.castIronMat);
   skyClampBody.position.set(0, 0.548, 0.0);
   harnessGroup.add(skyClampBody);
 
   for (const sx of [-1, 1]) {
-    const clampJaw = new THREE.Mesh(shared.adaSkyClampJawGeo, charMats.charSuitMat);
+    const clampJaw = new THREE.Mesh(shared.adaSkyClampJawGeo, botMats.ochreShellMat);
     clampJaw.position.set(sx * 0.036, 0.558, 0.0);
     clampJaw.rotation.z = sx * 0.28;
     harnessGroup.add(clampJaw);
@@ -1507,26 +1627,26 @@ export function createAdaAutomatonRig(
   harnessGroup.add(clampBeacon);
   bodyRig.add(harnessGroup);
 
-  // 4. Expressive Rounded Head Pod + Curved OLED Face + Emotion Overlay + Bunny-Ear Antennae
+  // 4. Expressive Rounded Head Pod + Warm Amber OLED Face + Emotion Overlay + Bunny-Ear Antennae
   const botHead = new THREE.Group();
   botHead.position.set(0, 0.274, 0.018);
   bodyRig.add(botHead);
 
-  const neckJoint = new THREE.Mesh(shared.adaNeckJointGeo, charMats.charSuitMat);
+  const neckJoint = new THREE.Mesh(shared.adaNeckJointGeo, botMats.castIronMat);
   neckJoint.position.y = -0.008;
   botHead.add(neckJoint);
 
-  const headPod = new THREE.Mesh(shared.adaHeadPodGeo, charMats.charSuitMat);
+  const headPod = new THREE.Mesh(shared.adaHeadPodGeo, botMats.ochreShellMat);
   headPod.castShadow = true;
   botHead.add(headPod);
 
-  // Side headphone-style rotary sensor pods ('drone_aero_carbon' + brass rings + cyan pips)
+  // Side headphone-style rotary sensor pods (dark cast-iron + amber pips)
   for (const sx of [-1, 1]) {
-    const drum = new THREE.Mesh(shared.adaHeadphoneDrumGeo, charMats.charSuitMat);
+    const drum = new THREE.Mesh(shared.adaHeadphoneDrumGeo, botMats.castIronMat);
     drum.position.set(sx * 0.17, 0.112, 0.002);
     botHead.add(drum);
 
-    const brassRing = new THREE.Mesh(shared.adaHeadphoneRingGeo, charMats.charSuitMat);
+    const brassRing = new THREE.Mesh(shared.adaHeadphoneRingGeo, botMats.ochreShellMat);
     brassRing.position.set(sx * 0.184, 0.112, 0.002);
     botHead.add(brassRing);
 
@@ -1536,12 +1656,12 @@ export function createAdaAutomatonRig(
     botHead.add(earPip);
   }
 
-  // Flush dark cowling + 3D doubly-curved OLED face screen facing +Z ('ada_oled_face')
-  const visorCowl = new THREE.Mesh(shared.adaVisorCowlGeo, charMats.charSuitMat);
+  // Flush dark cast-iron cowling + 3D doubly-curved warm amber OLED face screen facing +Z
+  const visorCowl = new THREE.Mesh(shared.adaVisorCowlGeo, botMats.castIronMat);
   visorCowl.position.set(0, 0.112, 0.0);
   botHead.add(visorCowl);
 
-  const oledVisor = new THREE.Mesh(shared.adaOledVisorGeo, charMats.charVisorMat);
+  const oledVisor = new THREE.Mesh(shared.adaOledVisorGeo, botMats.amberVisorMat);
   oledVisor.position.set(0, 0.112, 0.125);
   botHead.add(oledVisor);
 
@@ -1570,18 +1690,18 @@ export function createAdaAutomatonRig(
     earPivot.rotation.z = sx * -0.24;
     earPivot.rotation.x = -0.16;
 
-    const earHinge = new THREE.Mesh(shared.adaEarHingeGeo, charMats.charSuitMat);
+    const earHinge = new THREE.Mesh(shared.adaEarHingeGeo, botMats.castIronMat);
     earPivot.add(earHinge);
 
     const bladeGeo = sx < 0 ? shared.adaEarBladeLGeo : shared.adaEarBladeRGeo;
-    const blade = new THREE.Mesh(bladeGeo, charMats.charSuitMat);
+    const blade = new THREE.Mesh(bladeGeo, botMats.ochreShellMat);
     blade.position.y = 0.028;
     blade.castShadow = true;
     earPivot.add(blade);
 
-    // Trailing carbon/vermilion fin sleeve cleanly behind blade spine
+    // Trailing cast-iron fin sleeve cleanly behind blade spine
     const finGeo = sx < 0 ? shared.adaEarFinTipLGeo : shared.adaEarFinTipRGeo;
-    const finSleeve = new THREE.Mesh(finGeo, charMats.charSuitMat);
+    const finSleeve = new THREE.Mesh(finGeo, botMats.castIronMat);
     finSleeve.position.set(sx * 0.008, 0.152, -0.018);
     earPivot.add(finSleeve);
 
@@ -1596,14 +1716,14 @@ export function createAdaAutomatonRig(
   const botEarL = makeBunnyEar(-1);
   const botEarR = makeBunnyEar(1);
 
-  // 5. Left Servo Arm: Floating Shoulder Pod + Holographic Build-Projector Ring & Multi-Tool Clamp
+  // 5. Left Servo Arm: Floating Burnt-Ochre Shoulder Pod + Amber Build-Projector Ring & Cast-Iron Clamp
   const botArmL = new THREE.Group();
   botArmL.position.set(-0.278, 0.125, 0.01);
   bodyRig.add(botArmL);
 
   const shoulderPodL = new THREE.Group();
   shoulderPodL.rotation.z = 0.22;
-  const shoulderShellL = new THREE.Mesh(shared.adaShoulderPodGeo, charMats.charSuitMat);
+  const shoulderShellL = new THREE.Mesh(shared.adaShoulderPodGeo, botMats.ochreShellMat);
   shoulderShellL.castShadow = true;
   shoulderPodL.add(shoulderShellL);
   const magRingL = new THREE.Mesh(shared.shoulderMagRingGeo, shared.cyanGlowPipMat);
@@ -1611,11 +1731,11 @@ export function createAdaAutomatonRig(
   shoulderPodL.add(magRingL);
   botArmL.add(shoulderPodL);
 
-  const upperStrutL = new THREE.Mesh(shared.adaUpperArmStrutGeo, charMats.charSuitMat);
+  const upperStrutL = new THREE.Mesh(shared.adaUpperArmStrutGeo, botMats.castIronMat);
   upperStrutL.position.set(-0.012, -0.01, 0.012);
   botArmL.add(upperStrutL);
 
-  const elbowBallL = new THREE.Mesh(shared.jointSphereGeo, charMats.charSuitMat);
+  const elbowBallL = new THREE.Mesh(shared.jointSphereGeo, botMats.castIronMat);
   elbowBallL.scale.setScalar(0.032);
   elbowBallL.position.set(-0.014, -0.112, 0.018);
   botArmL.add(elbowBallL);
@@ -1624,13 +1744,13 @@ export function createAdaAutomatonRig(
   forearmL.position.set(-0.014, -0.112, 0.022);
   botArmL.add(forearmL);
 
-  const gauntletL = new THREE.Mesh(shared.adaForearmGauntletGeo, charMats.charSuitMat);
+  const gauntletL = new THREE.Mesh(shared.adaForearmGauntletGeo, botMats.ochreShellMat);
   gauntletL.castShadow = true;
   forearmL.add(gauntletL);
 
   const holoProjectorRing = new THREE.Group();
   holoProjectorRing.position.set(0, 0, 0.195);
-  const projOuter = new THREE.Mesh(shared.adaProjectorOuterRingGeo, charMats.charSuitMat);
+  const projOuter = new THREE.Mesh(shared.adaProjectorOuterRingGeo, botMats.ochreShellMat);
   const projInner = new THREE.Mesh(shared.adaProjectorInnerRingGeo, shared.holoProjectorMat);
   holoProjectorRing.add(projOuter, projInner);
   for (let n = 0; n < 3; n++) {
@@ -1649,26 +1769,26 @@ export function createAdaAutomatonRig(
 
   const clampJawL = new THREE.Group();
   clampJawL.position.set(-0.046, 0, 0.162);
-  const jawMeshL = new THREE.Mesh(shared.adaMultiToolJawGeo, charMats.charSuitMat);
+  const jawMeshL = new THREE.Mesh(shared.adaMultiToolJawGeo, botMats.castIronMat);
   jawMeshL.rotation.z = -Math.PI * 0.5;
   clampJawL.add(jawMeshL);
   forearmL.add(clampJawL);
 
   const clampJawR = new THREE.Group();
   clampJawR.position.set(0.046, 0, 0.162);
-  const jawMeshR = new THREE.Mesh(shared.adaMultiToolJawGeo, charMats.charSuitMat);
+  const jawMeshR = new THREE.Mesh(shared.adaMultiToolJawGeo, botMats.castIronMat);
   jawMeshR.rotation.z = Math.PI * 0.5;
   clampJawR.add(jawMeshR);
   forearmL.add(clampJawR);
 
-  // 6. Right Servo Arm: Floating Shoulder Pod + Twin-Prong Arc-Blaster ('carbine_weapon_housing')
+  // 6. Right Servo Arm: Floating Burnt-Ochre Shoulder Pod + Cast-Iron Twin-Prong Arc-Blaster
   const botArmR = new THREE.Group();
   botArmR.position.set(0.278, 0.125, 0.01);
   bodyRig.add(botArmR);
 
   const shoulderPodR = new THREE.Group();
   shoulderPodR.rotation.z = -0.22;
-  const shoulderShellR = new THREE.Mesh(shared.adaShoulderPodGeo, charMats.charSuitMat);
+  const shoulderShellR = new THREE.Mesh(shared.adaShoulderPodGeo, botMats.ochreShellMat);
   shoulderShellR.castShadow = true;
   shoulderPodR.add(shoulderShellR);
   const magRingR = new THREE.Mesh(shared.shoulderMagRingGeo, shared.cyanGlowPipMat);
@@ -1676,11 +1796,11 @@ export function createAdaAutomatonRig(
   shoulderPodR.add(magRingR);
   botArmR.add(shoulderPodR);
 
-  const upperStrutR = new THREE.Mesh(shared.adaUpperArmStrutGeo, charMats.charSuitMat);
+  const upperStrutR = new THREE.Mesh(shared.adaUpperArmStrutGeo, botMats.castIronMat);
   upperStrutR.position.set(0.012, -0.01, 0.012);
   botArmR.add(upperStrutR);
 
-  const elbowBallR = new THREE.Mesh(shared.jointSphereGeo, charMats.charSuitMat);
+  const elbowBallR = new THREE.Mesh(shared.jointSphereGeo, botMats.castIronMat);
   elbowBallR.scale.setScalar(0.032);
   elbowBallR.position.set(0.014, -0.112, 0.018);
   botArmR.add(elbowBallR);
@@ -1692,19 +1812,19 @@ export function createAdaAutomatonRig(
   const blasterGroup = new THREE.Group();
   forearmR.add(blasterGroup);
 
-  const blasterReceiver = new THREE.Mesh(shared.adaBlasterReceiverGeo, charMats.charSuitMat);
+  const blasterReceiver = new THREE.Mesh(shared.adaBlasterReceiverGeo, botMats.castIronMat);
   blasterReceiver.position.set(0, 0, 0.125);
   blasterReceiver.castShadow = true;
   blasterGroup.add(blasterReceiver);
 
   for (const sx of [-1, 1]) {
-    const prong = new THREE.Mesh(shared.adaBlasterProngGeo, charMats.charSuitMat);
+    const prong = new THREE.Mesh(shared.adaBlasterProngGeo, botMats.castIronMat);
     prong.position.set(sx * 0.034, 0.0, 0.215);
     blasterGroup.add(prong);
   }
 
   // Central muzzle anchor at bodyRig (x ~ +0.292, y ~ +0.013, z ~ +0.365) matching laser VFX origin
-  const carbineTip = new THREE.Mesh(shared.adaBlasterMuzzleTipGeo, charMats.charSuitMat);
+  const carbineTip = new THREE.Mesh(shared.adaBlasterMuzzleTipGeo, botMats.castIronMat);
   carbineTip.position.set(0, 0, 0.332);
   blasterGroup.add(carbineTip);
 
@@ -1712,7 +1832,7 @@ export function createAdaAutomatonRig(
   const arcUpgradeGroup = new THREE.Group();
   arcUpgradeGroup.visible = false;
   for (const sx of [-1, 1]) {
-    const overdriveFin = new THREE.Mesh(shared.adaArcOverdriveFinGeo, charMats.charSuitMat);
+    const overdriveFin = new THREE.Mesh(shared.adaArcOverdriveFinGeo, botMats.ochreShellMat);
     overdriveFin.position.set(sx * 0.038, 0.028, 0.148);
     overdriveFin.rotation.z = sx * -0.52;
     overdriveFin.rotation.x = -0.35;
@@ -1941,28 +2061,37 @@ export function createPersonalDroneRig(
   const shared = getSharedAdaDroneAssets();
   const disposables: THREE.Material[] = [];
 
-  const hex = squadColorHex || '#38bdf8';
+  const botMats = createFactorioBotMaterials(charMats);
+  const hex = squadColorHex || '#d97706';
   const squadColor = new THREE.Color(hex);
   const squadTrimMat = createSquadDyedClothMaterial(hex);
+  squadTrimMat.color.multiply(new THREE.Color(0xc29b68));
   const weldOuterMat = new THREE.MeshBasicMaterial({
-    color: squadColor.clone().lerp(new THREE.Color(0xffffff), 0.22),
+    color: new THREE.Color(0xf59e0b).lerp(squadColor, 0.22),
     transparent: true,
     opacity: 0.7,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  disposables.push(squadTrimMat, weldOuterMat);
+  disposables.push(
+    squadTrimMat,
+    weldOuterMat,
+    botMats.ochreShellMat,
+    botMats.castIronMat,
+    botMats.castIronDoubleMat,
+    botMats.amberVisorMat
+  );
 
   const group = new THREE.Group();
   const tiltGroup = new THREE.Group();
   group.add(tiltGroup);
 
-  // Aerodynamic teardrop fuselage ('drone_aero_carbon') + pearl-ivory dorsal canopy ('ada_ceramic_shell')
-  const fuselage = new THREE.Mesh(shared.personalFuselageGeo, charMats.charSuitMat);
+  // Aerodynamic teardrop fuselage (dark oiled cast-iron) + weathered burnt-ochre dorsal canopy
+  const fuselage = new THREE.Mesh(shared.personalFuselageGeo, botMats.castIronMat);
   fuselage.castShadow = true;
   tiltGroup.add(fuselage);
 
-  const canopy = new THREE.Mesh(shared.personalCanopyGeo, charMats.charSuitMat);
+  const canopy = new THREE.Mesh(shared.personalCanopyGeo, botMats.ochreShellMat);
   canopy.position.set(0, 0.022, 0.005);
   canopy.castShadow = true;
   tiltGroup.add(canopy);
@@ -1971,12 +2100,12 @@ export function createPersonalDroneRig(
   squadCrest.position.set(0, 0.012, -0.01);
   tiltGroup.add(squadCrest);
 
-  // Front curved 'pioneer_visor_hud' optical sensor eye
-  const sensorEyeMesh = new THREE.Mesh(shared.personalNoseVisorGeo, charMats.charVisorMat);
+  // Front curved warm-amber optical sensor eye
+  const sensorEyeMesh = new THREE.Mesh(shared.personalNoseVisorGeo, botMats.amberVisorMat);
   sensorEyeMesh.position.set(0, 0.014, 0.194);
   tiltGroup.add(sensorEyeMesh);
 
-  // Ventral emitter crystal + articulated Dual Cargo Grapple Claws ('pioneer_leather_gear')
+  // Ventral emitter crystal + articulated Dual Cargo Grapple Claws
   const ventralEmitter = new THREE.Mesh(shared.pipOctaGeo, shared.cyanGlowPipMat);
   ventralEmitter.scale.set(0.048, 0.062, 0.048);
   ventralEmitter.position.set(0, -0.076, 0.015);
@@ -1986,7 +2115,7 @@ export function createPersonalDroneRig(
   for (const sx of [-1, 1]) {
     const clawPivot = new THREE.Group();
     clawPivot.position.set(sx * 0.068, -0.056, 0.015);
-    const clawMesh = new THREE.Mesh(shared.personalCargoClawGeo, charMats.charSuitMat);
+    const clawMesh = new THREE.Mesh(shared.personalCargoClawGeo, botMats.castIronMat);
     clawMesh.rotation.y = sx < 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
     clawPivot.add(clawMesh);
     tiltGroup.add(clawPivot);
@@ -2004,7 +2133,7 @@ export function createPersonalDroneRig(
   ];
 
   for (const [rx, rz] of cornerCoords) {
-    const boom = new THREE.Mesh(shared.personalWingBoomGeo, charMats.charSuitMat);
+    const boom = new THREE.Mesh(shared.personalWingBoomGeo, botMats.castIronMat);
     boom.position.set(rx * 0.24, 0.012, rz * 0.24);
     boom.rotation.y = Math.atan2(rx, rz);
     tiltGroup.add(boom);
@@ -2014,25 +2143,25 @@ export function createPersonalDroneRig(
     tiltGroup.add(nacelle);
     nacelles.push(nacelle);
 
-    const shroudDuct = new THREE.Mesh(shared.personalRotorDuctGeo, charMats.charDoubleMat);
+    const shroudDuct = new THREE.Mesh(shared.personalRotorDuctGeo, botMats.castIronDoubleMat);
     nacelle.add(shroudDuct);
 
-    const ductLip = new THREE.Mesh(shared.personalDuctLipGeo, charMats.charSuitMat);
+    const ductLip = new THREE.Mesh(shared.personalDuctLipGeo, botMats.ochreShellMat);
     ductLip.position.y = 0.028;
     nacelle.add(ductLip);
 
-    const motorPod = new THREE.Mesh(shared.personalMotorPodGeo, charMats.charSuitMat);
+    const motorPod = new THREE.Mesh(shared.personalMotorPodGeo, botMats.castIronMat);
     nacelle.add(motorPod);
 
     const rotorHub = new THREE.Group();
     rotorHub.position.y = 0.018;
-    const spinner = new THREE.Mesh(shared.personalRotorSpinnerGeo, charMats.charSuitMat);
+    const spinner = new THREE.Mesh(shared.personalRotorSpinnerGeo, botMats.ochreShellMat);
     rotorHub.add(spinner);
 
     for (let b = 0; b < 3; b++) {
       const bladeHolder = new THREE.Group();
       bladeHolder.rotation.y = (b / 3) * Math.PI * 2;
-      const blade = new THREE.Mesh(shared.personalRotorBladeGeo, charMats.charSuitMat);
+      const blade = new THREE.Mesh(shared.personalRotorBladeGeo, botMats.castIronMat);
       blade.rotation.x = 0.22;
       bladeHolder.add(blade);
       rotorHub.add(bladeHolder);
@@ -2045,11 +2174,11 @@ export function createPersonalDroneRig(
     nacelle.add(blurDisc);
   }
 
-  // Build Drone Mk.II Upgrade: Swept rescue-vermilion forward canards + squad winglets + twin ventral overdrive emitters
+  // Build Drone Mk.II Upgrade: Cast-iron forward canards + squad winglets + twin ventral overdrive emitters
   const mk2Group = new THREE.Group();
   mk2Group.visible = false;
   for (const sx of [-1, 1]) {
-    const canard = new THREE.Mesh(shared.personalMk2CanardGeo, charMats.charSuitMat);
+    const canard = new THREE.Mesh(shared.personalMk2CanardGeo, botMats.castIronMat);
     canard.position.set(sx * 0.078, 0.004, 0.135);
     canard.rotation.set(-0.22, 0, sx * -1.35, 'YXZ');
     mk2Group.add(canard);
@@ -2059,7 +2188,7 @@ export function createPersonalDroneRig(
     winglet.rotation.set(-0.34, 0, sx * -1.18, 'YXZ');
     mk2Group.add(winglet);
 
-    const prong = new THREE.Mesh(shared.personalMk2ProngGeo, charMats.charSuitMat);
+    const prong = new THREE.Mesh(shared.personalMk2ProngGeo, botMats.castIronMat);
     prong.position.set(sx * 0.058, -0.058, 0.095);
     prong.rotation.set(-0.34, 0, sx * 0.18);
 
@@ -2098,13 +2227,14 @@ export function createPersonalDroneRig(
 
 /**
  * Builds one of the 6 Autonomous AIC Grid Logistics Tilt-Rotor Aircraft (`createGridLogisticsDroneRig`)
- * in high-visibility rescue-vermilion/carbon `'drone_aero_carbon'` & pearl-ivory `'ada_ceramic_shell'`.
+ * in weathered Factorio dark oiled cast-iron (`0x4a443d`), burnt-ochre (`0xb87a28`) & warm amber (`0xf59e0b`).
  */
 export function createGridLogisticsDroneRig(
   index: number,
   charMats: CharacterMaterialSet
 ): TiltRotorDroneRigInstance {
   const shared = getSharedAdaDroneAssets();
+  const botMats = getSharedGridBotMaterials(charMats);
 
   const group = new THREE.Group();
   group.visible = false;
@@ -2112,37 +2242,37 @@ export function createGridLogisticsDroneRig(
   const tiltGroup = new THREE.Group();
   group.add(tiltGroup);
 
-  // Heavy-lift aerodynamic teardrop fuselage + pearl-ivory dorsal avionics canopy + twin V-tail fins
-  const fuselage = new THREE.Mesh(shared.gridFuselageGeo, charMats.charSuitMat);
+  // Heavy-lift aerodynamic teardrop fuselage + burnt-ochre dorsal avionics canopy + twin V-tail fins
+  const fuselage = new THREE.Mesh(shared.gridFuselageGeo, botMats.castIronMat);
   fuselage.castShadow = true;
   tiltGroup.add(fuselage);
 
-  const canopy = new THREE.Mesh(shared.gridCanopyGeo, charMats.charSuitMat);
+  const canopy = new THREE.Mesh(shared.gridCanopyGeo, botMats.ochreShellMat);
   canopy.position.set(0, 0.028, 0.005);
   canopy.castShadow = true;
   tiltGroup.add(canopy);
 
   for (const sx of [-1, 1]) {
-    const tailFin = new THREE.Mesh(shared.gridTailFinGeo, charMats.charSuitMat);
+    const tailFin = new THREE.Mesh(shared.gridTailFinGeo, botMats.castIronMat);
     tailFin.position.set(sx * 0.086, 0.068, -0.205);
     tailFin.rotation.z = sx * -0.34;
     tailFin.rotation.x = -0.22;
     tiltGroup.add(tailFin);
   }
 
-  // Wide front 'pioneer_visor_hud' optical sensor eye
-  const sensorEyeMesh = new THREE.Mesh(shared.gridNoseVisorGeo, charMats.charVisorMat);
+  // Wide front warm-amber optical sensor eye
+  const sensorEyeMesh = new THREE.Mesh(shared.gridNoseVisorGeo, botMats.amberVisorMat);
   sensorEyeMesh.position.set(0, 0.018, 0.238);
   tiltGroup.add(sensorEyeMesh);
 
-  // Ventral emitter crystal + heavy-duty Dual Cargo Grapple Claws ('pioneer_leather_gear')
+  // Ventral emitter crystal + heavy-duty Dual Cargo Grapple Claws
   const ventralEmitter = new THREE.Mesh(shared.pipOctaGeo, shared.amberGlowPipMat);
   ventralEmitter.scale.set(0.058, 0.076, 0.058);
   ventralEmitter.position.set(0, -0.098, 0.01);
   tiltGroup.add(ventralEmitter);
 
   for (const cz of [-0.078, 0.088]) {
-    const rail = new THREE.Mesh(shared.gridClampRailGeo, charMats.charSuitMat);
+    const rail = new THREE.Mesh(shared.gridClampRailGeo, botMats.castIronMat);
     rail.position.set(0, -0.078, cz);
     tiltGroup.add(rail);
   }
@@ -2152,7 +2282,7 @@ export function createGridLogisticsDroneRig(
     const clawPivot = new THREE.Group();
     clawPivot.position.set(sx * 0.092, -0.082, 0.005);
     for (const cz of [-0.082, 0.082]) {
-      const clawMesh = new THREE.Mesh(shared.gridCargoClawGeo, charMats.charSuitMat);
+      const clawMesh = new THREE.Mesh(shared.gridCargoClawGeo, botMats.castIronMat);
       clawMesh.position.z = cz;
       clawMesh.rotation.y = sx < 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
       clawPivot.add(clawMesh);
@@ -2172,7 +2302,7 @@ export function createGridLogisticsDroneRig(
   ];
 
   for (const [rx, rz] of cornerCoords) {
-    const boom = new THREE.Mesh(shared.gridWingBoomGeo, charMats.charSuitMat);
+    const boom = new THREE.Mesh(shared.gridWingBoomGeo, botMats.castIronMat);
     boom.position.set(rx * 0.24, 0.018, rz * 0.24);
     boom.rotation.y = Math.atan2(rx, rz);
     tiltGroup.add(boom);
@@ -2182,25 +2312,25 @@ export function createGridLogisticsDroneRig(
     tiltGroup.add(nacelle);
     nacelles.push(nacelle);
 
-    const shroudDuct = new THREE.Mesh(shared.gridRotorDuctGeo, charMats.charDoubleMat);
+    const shroudDuct = new THREE.Mesh(shared.gridRotorDuctGeo, botMats.castIronDoubleMat);
     nacelle.add(shroudDuct);
 
-    const ductLip = new THREE.Mesh(shared.gridDuctLipGeo, charMats.charSuitMat);
+    const ductLip = new THREE.Mesh(shared.gridDuctLipGeo, botMats.ochreShellMat);
     ductLip.position.y = 0.034;
     nacelle.add(ductLip);
 
-    const motorPod = new THREE.Mesh(shared.gridMotorPodGeo, charMats.charSuitMat);
+    const motorPod = new THREE.Mesh(shared.gridMotorPodGeo, botMats.castIronMat);
     nacelle.add(motorPod);
 
     const rotorHub = new THREE.Group();
     rotorHub.position.y = 0.022;
-    const spinner = new THREE.Mesh(shared.gridRotorSpinnerGeo, charMats.charSuitMat);
+    const spinner = new THREE.Mesh(shared.gridRotorSpinnerGeo, botMats.ochreShellMat);
     rotorHub.add(spinner);
 
     for (let b = 0; b < 3; b++) {
       const bladeHolder = new THREE.Group();
       bladeHolder.rotation.y = (b / 3) * Math.PI * 2;
-      const blade = new THREE.Mesh(shared.gridRotorBladeGeo, charMats.charSuitMat);
+      const blade = new THREE.Mesh(shared.gridRotorBladeGeo, botMats.castIronMat);
       blade.rotation.x = 0.24;
       bladeHolder.add(blade);
       rotorHub.add(bladeHolder);
@@ -2213,21 +2343,21 @@ export function createGridLogisticsDroneRig(
     nacelle.add(blurDisc);
   }
 
-  // Build Drone Mk.II Upgrade: Swept rescue-vermilion forward canards + outboard strakes + twin ventral overdrive emitters
+  // Build Drone Mk.II Upgrade: Cast-iron forward canards + burnt-ochre strakes + twin ventral overdrive emitters
   const mk2Group = new THREE.Group();
   mk2Group.visible = false;
   for (const sx of [-1, 1]) {
-    const canard = new THREE.Mesh(shared.gridMk2CanardGeo, charMats.charSuitMat);
+    const canard = new THREE.Mesh(shared.gridMk2CanardGeo, botMats.castIronMat);
     canard.position.set(sx * 0.098, 0.006, 0.165);
     canard.rotation.set(-0.24, 0, sx * -1.36, 'YXZ');
     mk2Group.add(canard);
 
-    const strake = new THREE.Mesh(shared.gridMk2StrakeGeo, charMats.charSuitMat);
+    const strake = new THREE.Mesh(shared.gridMk2StrakeGeo, botMats.ochreShellMat);
     strake.position.set(sx * 0.128, 0.038, -0.045);
     strake.rotation.set(-0.32, 0, sx * -1.2, 'YXZ');
     mk2Group.add(strake);
 
-    const prong = new THREE.Mesh(shared.gridMk2ProngGeo, charMats.charSuitMat);
+    const prong = new THREE.Mesh(shared.gridMk2ProngGeo, botMats.castIronMat);
     prong.position.set(sx * 0.072, -0.072, 0.118);
     prong.rotation.set(-0.34, 0, sx * 0.18);
 
