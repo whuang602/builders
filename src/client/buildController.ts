@@ -1,5 +1,9 @@
 import { inBounds, MAP_SIZE, rotateDir, tileIdx } from '../shared/constants.ts';
-import { canPlaceBuilding, isBuildingUnlocked } from '../shared/mapGen.ts';
+import {
+  canPlaceBuilding,
+  hasAnchorCoreDeployedOrQueued,
+  isBuildingUnlocked,
+} from '../shared/mapGen.ts';
 import { BUILDINGS } from '../shared/registry.ts';
 import type {
   BlueprintEntry,
@@ -10,7 +14,7 @@ import type {
   WorldState,
 } from '../shared/types.ts';
 import { sfx } from './audioSynth.ts';
-import type { ClientToolState, DragBeltNode } from './clientTypes.ts';
+import type { ClientToolState, DragBeltNode, QuickbarEntry } from './clientTypes.ts';
 import type { NetClient } from './netClient.ts';
 
 export interface CameraAdapter {
@@ -68,6 +72,22 @@ export class BuildController {
   }
 
   updateFrame(dt: number): { panX: number; panZ: number } {
+    if (!this.tools.gameStarted) {
+      return { panX: 0, panZ: 0 };
+    }
+    // Once an Anchor Core is deployed/queued (e.g. by a co-op teammate), auto-swap slot 0 & active tool
+    if (hasAnchorCoreDeployedOrQueued(this.net.state)) {
+      if (this.tools.activeTool === 'anchor_core') {
+        this.tools.activeTool = 'belt';
+        this.refreshHoverValidity();
+      }
+      if (this.tools.quickbar[0] === 'anchor_core') {
+        this.tools.quickbar[0] = isBuildingUnlocked(this.net.state, 'assembler')
+          ? 'assembler'
+          : 'merger';
+      }
+    }
+
     let rawX = 0;
     let rawZ = 0;
     if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) rawZ -= 1;
@@ -135,6 +155,7 @@ export class BuildController {
     this.canvas.addEventListener(
       'wheel',
       (e) => {
+        if (!this.tools.gameStarted) return;
         e.preventDefault();
         this.cameraRig.zoomBy(e.deltaY * 0.02);
       },
@@ -174,7 +195,39 @@ export class BuildController {
     }
   }
 
+  private equipQuickbarEntry(entry: QuickbarEntry | null): void {
+    if (!entry) return;
+    this.tools.activeBlueprint = null;
+    this.tools.dragBeltPath = [];
+    this.tools.boxSelectStart = null;
+    this.beltDragStart = null;
+
+    if (entry === 'inspect') {
+      this.tools.activeTool = null;
+      this.refreshHoverValidity();
+      return;
+    }
+    if (entry === 'demolish' || entry === 'copy_bp') {
+      this.tools.activeTool = entry;
+      this.refreshHoverValidity();
+      return;
+    }
+    const def = BUILDINGS[entry];
+    if (!isBuildingUnlocked(this.net.state, entry)) {
+      this.onToast(`${def.name} is locked — complete the active Sector Milestone to unlock!`);
+      return;
+    }
+    if (entry === 'anchor_core' && hasAnchorCoreDeployedOrQueued(this.net.state)) {
+      this.onToast('Anchor Core (PAC) is already deployed in Sector 01');
+      return;
+    }
+    this.tools.activeTool = entry;
+    this.refreshHoverValidity();
+  }
+
   private onKeyDown(e: KeyboardEvent): void {
+    if (!this.tools.gameStarted) return;
+
     if (this.isFormElement(e.target)) {
       if (e.key === 'Escape' && e.target instanceof HTMLElement) {
         e.target.blur();
@@ -184,8 +237,38 @@ export class BuildController {
 
     if (e.ctrlKey || e.metaKey) return;
 
+    const lower = e.key.toLowerCase();
+    if (lower === 'i' && !e.repeat) {
+      this.tools.inventoryOpen = !this.tools.inventoryOpen;
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      if (e.repeat) return;
+      if (this.tools.inventoryOpen) {
+        this.tools.inventoryOpen = false;
+        return;
+      }
+      const hadTransient =
+        this.tools.activeBlueprint !== null ||
+        this.tools.dragBeltPath.length > 0 ||
+        this.tools.boxSelectStart !== null;
+      this.tools.activeBlueprint = null;
+      this.tools.dragBeltPath = [];
+      this.tools.boxSelectStart = null;
+      this.beltDragStart = null;
+      if (this.tools.activeTool !== null || hadTransient) {
+        this.tools.activeTool = null;
+      } else {
+        this.tools.selectedBuildingId = null;
+      }
+      this.refreshHoverValidity();
+      return;
+    }
+
+    // While Inventory modal is open, number keys [1-8] allow quick-equipping without walking
     const moveCode = this.normalizeMoveKey(e);
-    if (moveCode) {
+    if (moveCode && !this.tools.inventoryOpen) {
       if (moveCode.startsWith('Arrow')) {
         e.preventDefault();
       }
@@ -205,27 +288,6 @@ export class BuildController {
       );
       return;
     }
-
-    if (e.key === 'Escape') {
-      if (e.repeat) return;
-      const hadTransient =
-        this.tools.activeBlueprint !== null ||
-        this.tools.dragBeltPath.length > 0 ||
-        this.tools.boxSelectStart !== null;
-      this.tools.activeBlueprint = null;
-      this.tools.dragBeltPath = [];
-      this.tools.boxSelectStart = null;
-      this.beltDragStart = null;
-      if (this.tools.activeTool !== null || hadTransient) {
-        this.tools.activeTool = null;
-      } else {
-        this.tools.selectedBuildingId = null;
-      }
-      this.refreshHoverValidity();
-      return;
-    }
-
-    const lower = e.key.toLowerCase();
 
     if (lower === 'f') {
       this.harvestNearestOrHovered();
@@ -282,12 +344,7 @@ export class BuildController {
     }
 
     if (lower === 'c') {
-      this.tools.activeBlueprint = null;
-      this.tools.dragBeltPath = [];
-      this.tools.boxSelectStart = null;
-      this.beltDragStart = null;
-      this.tools.activeTool = 'copy_bp';
-      this.refreshHoverValidity();
+      this.equipQuickbarEntry('copy_bp');
       this.onToast('Blueprint Copy [C]: Drag a box over built facilities to save for the team');
       return;
     }
@@ -298,28 +355,21 @@ export class BuildController {
     }
 
     if (lower === 'x') {
-      this.tools.activeBlueprint = null;
-      this.tools.dragBeltPath = [];
-      this.tools.boxSelectStart = null;
-      this.beltDragStart = null;
-      this.tools.activeTool = 'demolish';
-      this.refreshHoverValidity();
+      this.equipQuickbarEntry('demolish');
+      return;
+    }
+
+    // Quick-Belt slots [1..8]
+    if (e.key >= '1' && e.key <= '8') {
+      const slotIdx = Number(e.key) - 1;
+      const entry = this.tools.quickbar[slotIdx] ?? null;
+      this.equipQuickbarEntry(entry);
       return;
     }
 
     const mappedBuilding = BUILDABLE_HOTKEY_MAP.get(e.key);
     if (mappedBuilding) {
-      const def = BUILDINGS[mappedBuilding];
-      if (!isBuildingUnlocked(this.net.state, mappedBuilding)) {
-        this.onToast(`${def.name} is locked — complete the active Sector Milestone to unlock!`);
-        return;
-      }
-      this.tools.activeBlueprint = null;
-      this.tools.dragBeltPath = [];
-      this.tools.boxSelectStart = null;
-      this.beltDragStart = null;
-      this.tools.activeTool = mappedBuilding;
-      this.refreshHoverValidity();
+      this.equipQuickbarEntry(mappedBuilding);
     }
   }
 
@@ -331,6 +381,7 @@ export class BuildController {
   }
 
   private updateHoverFromPointer(e: PointerEvent): boolean {
+    if (!this.tools.gameStarted) return false;
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return false;
 
@@ -424,6 +475,7 @@ export class BuildController {
   }
 
   private onPointerMove(e: PointerEvent): void {
+    if (!this.tools.gameStarted || this.tools.inventoryOpen) return;
     if (!this.updateHoverFromPointer(e)) return;
 
     const tx = this.tools.hoverTileX;
@@ -450,6 +502,7 @@ export class BuildController {
   }
 
   private onPointerDown(e: PointerEvent): void {
+    if (!this.tools.gameStarted || this.tools.inventoryOpen) return;
     this.updateHoverFromPointer(e);
     const tx = this.tools.hoverTileX;
     const tz = this.tools.hoverTileZ;
@@ -548,6 +601,13 @@ export class BuildController {
         recipeId,
         filterItem,
       });
+      if (tool === 'anchor_core') {
+        this.tools.activeTool = 'belt';
+        if (this.tools.quickbar[0] === 'anchor_core') {
+          this.tools.quickbar[0] = 'merger';
+        }
+        this.onToast('Deploying Anchor Core (PAC) — Stand by for orbital calibration!');
+      }
       sfx.playPlaceGhost();
       return;
     }
@@ -700,7 +760,7 @@ export class BuildController {
 
     const entries: BlueprintEntry[] = [];
     for (const b of Object.values(this.net.state.buildings)) {
-      if (!BUILDINGS[b.type].buildable) continue;
+      if (!BUILDINGS[b.type].buildable || b.type === 'anchor_core') continue;
       const overlaps =
         b.x + b.w - 1 >= minX &&
         b.x <= maxX &&

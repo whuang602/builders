@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { canAffordCost } from '../../shared/droneSystem.ts';
 import {
   defaultRecipeForBuilding,
+  hasAnchorCoreDeployedOrQueued,
   isBuildingUnlocked,
   isRecipeUnlocked,
 } from '../../shared/mapGen.ts';
@@ -27,19 +28,23 @@ import type {
   WorldState,
 } from '../../shared/types.ts';
 import { sfx } from '../audioSynth.ts';
-import type { ClientToolState, WorldLabelItem } from '../clientTypes.ts';
+import type {
+  ClientToolState,
+  InventoryTabId,
+  QuickbarEntry,
+  WorldLabelItem,
+} from '../clientTypes.ts';
 import type { NetClient } from '../netClient.ts';
+import { getTextureLoadState } from '../textureLibrary.ts';
 import {
-  renderChevronSvg,
-  renderGearIcon,
-  renderItemIcon,
-  renderToolIcon,
-} from './icons.ts';
+  type ThumbnailId,
+  areThumbnailsBaked,
+  bakeInventoryThumbnails,
+  renderTexturedIconHtml,
+} from './texturedThumbnails.ts';
 
-/**
- * Strict sequential left-to-right physical keyboard order: 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, -, =
- */
-const HOTBAR_BUILDING_ORDER: readonly BuildingType[] = [
+const BUILDABLE_KIT_ORDER: readonly BuildingType[] = [
+  'anchor_core',
   'belt',
   'splitter',
   'merger',
@@ -54,6 +59,32 @@ const HOTBAR_BUILDING_ORDER: readonly BuildingType[] = [
   'stash_port',
 ];
 
+const HANDHELD_TOOLS: ReadonlyArray<{
+  entry: 'inspect' | 'demolish' | 'copy_bp';
+  name: string;
+  badge: string;
+  summary: string;
+}> = [
+  {
+    entry: 'inspect',
+    name: 'Omni-Scanner & Blaster',
+    badge: 'TOOL',
+    summary: 'Inspect facilities, configure recipes/spouts, harvest ore, or fire pulse blaster.',
+  },
+  {
+    entry: 'demolish',
+    name: 'Plasma Deconstructor',
+    badge: '100% REFUND',
+    summary: 'Dismantle built structures with full material refund or clear ghosts [X].',
+  },
+  {
+    entry: 'copy_bp',
+    name: 'Blueprint Holo-Slate',
+    badge: 'MODULE [C]',
+    summary: 'Drag a selection box over built facilities to save a Shared Team Blueprint.',
+  },
+];
+
 const CONTRACT_PROGRESSION: readonly ContractId[] = [
   'tier1_bootstrap',
   'tier2_outpost_alpha',
@@ -62,11 +93,13 @@ const CONTRACT_PROGRESSION: readonly ContractId[] = [
 ];
 
 const CORE_SPOUT_LABELS: readonly [string, string, string, string] = [
-  'North (-Z) Output Spout',
-  'East (+X) Output Spout',
-  'South (+Z) Output Spout',
-  'West (-X) Output Spout',
+  'North (-Z) Spout',
+  'East (+X) Spout',
+  'South (+Z) Spout',
+  'West (-X) Spout',
 ];
+
+const DIR_SHORT_LABELS: readonly ['N', 'E', 'S', 'W'] = ['N', 'E', 'S', 'W'];
 
 interface PooledLabelEntry {
   el: HTMLDivElement;
@@ -96,37 +129,107 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function formatCostSummary(cost: Partial<Record<ItemId, number>>): string {
-  const parts: string[] = [];
-  for (const [itemKey, qty] of Object.entries(cost)) {
-    if (!qty) continue;
-    const def = ITEMS[itemKey as ItemId];
-    parts.push(`${qty} ${def.short}`);
+function quickbarThumbId(entry: QuickbarEntry): ThumbnailId {
+  switch (entry) {
+    case 'inspect':
+      return 'tool:inspect';
+    case 'demolish':
+      return 'tool:demolish';
+    case 'copy_bp':
+      return 'tool:copy_bp';
+    default:
+      return `building:${entry}`;
   }
-  return parts.length > 0 ? parts.join(' · ') : 'Free';
 }
 
-function renderInlineCostChips(
+function entryDisplayName(entry: QuickbarEntry): string {
+  switch (entry) {
+    case 'inspect':
+      return 'Omni-Scanner';
+    case 'demolish':
+      return 'Deconstructor';
+    case 'copy_bp':
+      return 'Holo-Slate [C]';
+    default:
+      return shortBuildingName(BUILDINGS[entry]);
+  }
+}
+
+function shortBuildingName(def: BuildingDef): string {
+  switch (def.type) {
+    case 'anchor_core':
+      return 'Anchor Core';
+    case 'belt':
+      return 'Conveyor Belt';
+    case 'splitter':
+      return 'Splitter';
+    case 'merger':
+      return 'Merger';
+    case 'belt_bridge':
+      return 'Cross-Bridge';
+    case 'mining_rig':
+      return 'Mining Rig';
+    case 'refiner':
+      return 'Refiner';
+    case 'relay_pylon':
+      return 'Relay Pylon';
+    case 'assembler':
+      return 'Assembler';
+    case 'thermal_bank':
+      return 'Thermal Bank';
+    case 'planter':
+      return 'Planter Dome';
+    case 'pulse_turret':
+      return 'Pulse Turret';
+    case 'stash_port':
+      return 'Stash Port';
+    default:
+      return def.name;
+  }
+}
+
+function computeCraftableCount(state: WorldState, type: BuildingType): number {
+  if (type === 'anchor_core') {
+    return hasAnchorCoreDeployedOrQueued(state) ? 0 : 1;
+  }
+  const def = BUILDINGS[type];
+  const entries = Object.entries(def.cost).filter(([, q]) => (q ?? 0) > 0) as Array<
+    [ItemId, number]
+  >;
+  if (entries.length === 0) return 99;
+  let minCount = Infinity;
+  for (const [itemId, req] of entries) {
+    const have = state.depot[itemId] ?? 0;
+    const possible = Math.floor(have / req);
+    if (possible < minCount) minCount = possible;
+  }
+  return Number.isFinite(minCount) ? Math.max(0, minCount) : 0;
+}
+
+function renderTexturedCostChips(
   cost: Partial<Record<ItemId, number>>,
   depot?: Record<ItemId, number>,
-  iconSize = 14,
+  iconSize = 18,
   includeShortName = true
 ): string {
   const entries = Object.entries(cost).filter(([, qty]) => Boolean(qty)) as Array<[ItemId, number]>;
   if (entries.length === 0) {
-    return '<span class="cost-chip">Free</span>';
+    return '<span class="cost-chip">Starter Kit</span>';
   }
   return entries
     .map(([itemId, qty]) => {
       const def = ITEMS[itemId];
       const have = depot ? (depot[itemId] ?? 0) : qty;
       const shortClass = depot && have < qty ? ' is-short' : '';
-      return `<span class="cost-chip${shortClass}" title="${escapeHtml(def.name)}: ${have} / ${qty}">${renderItemIcon(itemId, iconSize)}<span class="cost-qty">${qty}</span>${includeShortName ? `<span class="cost-name">${escapeHtml(def.short)}</span>` : ''}</span>`;
+      return `<span class="cost-chip${shortClass}" title="${escapeHtml(def.name)}: ${have} / ${qty}">${renderTexturedIconHtml(`item:${itemId}`, iconSize, def.name)}<strong class="tabular">${qty}</strong>${includeShortName ? `<span>${escapeHtml(def.short)}</span>` : ''}</span>`;
     })
     .join('');
 }
 
-function formatStatusLabel(status: MachineStatus, powered: boolean): { text: string; color: string } {
+function formatStatusLabel(
+  status: MachineStatus,
+  powered: boolean
+): { text: string; color: string } {
   if (!powered && status === 'no_power') {
     return { text: 'NO POWER', color: 'var(--signal-danger)' };
   }
@@ -134,44 +237,13 @@ function formatStatusLabel(status: MachineStatus, powered: boolean): { text: str
     case 'working':
       return { text: 'WORKING', color: 'var(--signal-emerald)' };
     case 'starved':
-      return { text: 'STARVED · AWAITING INPUT', color: 'var(--signal-amber)' };
+      return { text: 'STARVED', color: 'var(--signal-amber)' };
     case 'output_full':
       return { text: 'OUTPUT FULL', color: 'var(--signal-amber)' };
     case 'no_power':
       return { text: 'NO POWER', color: 'var(--signal-danger)' };
     case 'idle':
-      return { text: 'READY / IDLE', color: 'var(--signal-cyan)' };
-  }
-}
-
-function shortHotbarName(def: BuildingDef): string {
-  switch (def.type) {
-    case 'belt':
-      return 'Belt';
-    case 'splitter':
-      return 'Splitter';
-    case 'merger':
-      return 'Merger';
-    case 'belt_bridge':
-      return 'Bridge';
-    case 'mining_rig':
-      return 'Miner';
-    case 'refiner':
-      return 'Refiner';
-    case 'relay_pylon':
-      return 'Relay';
-    case 'assembler':
-      return 'Assembler';
-    case 'thermal_bank':
-      return 'Thermal';
-    case 'planter':
-      return 'Planter';
-    case 'pulse_turret':
-      return 'Turret';
-    case 'stash_port':
-      return 'Stash';
-    default:
-      return def.name;
+      return { text: 'READY', color: 'var(--signal-cyan)' };
   }
 }
 
@@ -180,56 +252,43 @@ export class HudController {
   private readonly tools: ClientToolState;
   private readonly onToggleCamera: () => void;
 
-  // Persistent DOM elements
   private readonly worldLabelsLayer: HTMLElement;
-  private readonly topbarEl: HTMLElement;
-  private readonly cameraBadgeEl: HTMLElement;
-  private readonly depotStripEl: HTMLElement;
+  private readonly objectivePillEl: HTMLElement;
+  private readonly coopRosterEl: HTMLElement;
+
+  private readonly statusPillEl: HTMLElement;
   private readonly powerReadoutEl: HTMLElement;
   private readonly powerNumbersEl: HTMLElement;
   private readonly powerMeterFillEl: HTMLElement;
+  private readonly cameraBadgeEl: HTMLElement;
   private readonly btnToggleBotEl: HTMLButtonElement;
   private readonly btnCopyRoomEl: HTMLButtonElement;
   private readonly roomCodeTextEl: HTMLElement;
 
-  private readonly waveBannerEl: HTMLElement;
-  private readonly contractCardEl: HTMLElement;
-  private readonly coopRosterEl: HTMLElement;
-
-  private readonly rightRailEl: HTMLElement;
-  private readonly panelTabsEl: HTMLElement;
-  private readonly tabArmoryBtn: HTMLButtonElement;
-  private readonly tabCodexBtn: HTMLButtonElement;
-  private readonly tabControlsBtn: HTMLButtonElement;
-  private readonly tabCollapseBtn: HTMLButtonElement | null;
-  private readonly sideDrawerEl: HTMLElement;
   private readonly inspectorEl: HTMLElement;
-
   private readonly minimapPanelEl: HTMLElement | null;
   private readonly toastStackEl: HTMLElement;
-  private readonly blueprintBarEl: HTMLElement;
-  private readonly buildHotbarEl: HTMLElement;
+  private readonly activeBpBannerEl: HTMLElement;
+  private readonly quickbeltEl: HTMLElement;
 
-  // Cached state signatures for zero-flicker DOM updates
-  private lastCameraSig = '';
-  private lastDepotSig = '';
-  private lastPowerSig = '';
-  private lastBotSig = '';
-  private lastRoomSig = '';
-  private lastWaveSig = '';
-  private lastContractSig = '';
+  private readonly inventoryModalEl: HTMLElement;
+  private readonly inventoryTierBadgeEl: HTMLElement;
+  private readonly inventoryTabsEl: HTMLElement;
+  private readonly inventoryBodyEl: HTMLElement;
+
+  // Cached signatures for zero-flicker reactive DOM updates
+  private lastObjectiveSig = '';
   private lastRosterSig = '';
-  private lastDrawerSig = '';
+  private lastStatusSig = '';
   private lastInspectorSig = '';
   private lastInspectorLiveSig = '';
-  private lastBpSig = '';
-  private lastHotbarSig = '';
-  private lastTopbarOffsetPx = 0;
+  private lastQuickbeltSig = '';
+  private lastBpBannerSig = '';
+  private lastInvOpen = false;
+  private lastInvTab: InventoryTabId = 'kits';
+  private lastInvBodySig = '';
 
-  private activeTab: 'armory' | 'codex' | 'controls' = 'armory';
-  private drawerCollapsed = false;
-  private userDrawerCollapsedPref = false;
-  private inspectorActive = false;
+  private hoveredInventoryEntry: QuickbarEntry | null = null;
 
   private readonly labelPool = new Map<string, PooledLabelEntry>();
   private readonly seenLabelIds = new Set<string>();
@@ -243,33 +302,28 @@ export class HudController {
     this.onToggleCamera = onToggleCamera;
 
     this.worldLabelsLayer = this.mustEl('world-labels-layer');
-    this.topbarEl = this.mustEl('hud-topbar');
-    this.cameraBadgeEl = this.mustEl('camera-mode-badge');
-    this.depotStripEl = this.mustEl('depot-strip');
+    this.objectivePillEl = this.mustEl('hud-objective-pill');
+    this.coopRosterEl = this.mustEl('coop-roster');
+
+    this.statusPillEl = this.mustEl('hud-status-pill');
     this.powerReadoutEl = this.mustEl('power-readout');
     this.powerNumbersEl = this.mustEl('power-numbers');
     this.powerMeterFillEl = this.mustEl('power-meter-fill');
+    this.cameraBadgeEl = this.mustEl('camera-mode-badge');
     this.btnToggleBotEl = this.mustEl('btn-toggle-bot') as HTMLButtonElement;
     this.btnCopyRoomEl = this.mustEl('btn-copy-room') as HTMLButtonElement;
     this.roomCodeTextEl = this.mustEl('room-code-text');
 
-    this.waveBannerEl = this.mustEl('wave-alert-banner');
-    this.contractCardEl = this.mustEl('contract-card');
-    this.coopRosterEl = this.mustEl('coop-roster');
-
-    this.rightRailEl = this.mustEl('hud-right-rail');
-    this.tabArmoryBtn = this.mustEl('tab-btn-armory') as HTMLButtonElement;
-    this.tabCodexBtn = this.mustEl('tab-btn-codex') as HTMLButtonElement;
-    this.tabControlsBtn = this.mustEl('tab-btn-controls') as HTMLButtonElement;
-    this.tabCollapseBtn = document.getElementById('tab-btn-collapse') as HTMLButtonElement | null;
-    this.panelTabsEl = (this.rightRailEl.querySelector('.panel-tabs') as HTMLElement | null) ?? this.rightRailEl;
-    this.sideDrawerEl = this.mustEl('side-drawer-body');
     this.inspectorEl = this.mustEl('building-inspector');
-
     this.minimapPanelEl = document.getElementById('minimap-panel');
     this.toastStackEl = this.mustEl('milestone-toast-stack');
-    this.blueprintBarEl = this.mustEl('blueprint-bar');
-    this.buildHotbarEl = this.mustEl('build-hotbar');
+    this.activeBpBannerEl = this.mustEl('active-blueprint-banner');
+    this.quickbeltEl = this.mustEl('hud-quickbelt');
+
+    this.inventoryModalEl = this.mustEl('inventory-modal');
+    this.inventoryTierBadgeEl = this.mustEl('inventory-tier-badge');
+    this.inventoryTabsEl = this.mustEl('inventory-tabs');
+    this.inventoryBodyEl = this.mustEl('inventory-body');
 
     this.bindDelegatedListeners();
   }
@@ -279,7 +333,7 @@ export class HudController {
     el.className = 'toast-banner';
     el.textContent = text;
     this.toastStackEl.appendChild(el);
-    this.activeToasts.push({ el, expiresAt: performance.now() + 3400 });
+    this.activeToasts.push({ el, expiresAt: performance.now() + 3300 });
 
     while (this.activeToasts.length > 2) {
       const oldest = this.activeToasts.shift();
@@ -290,17 +344,22 @@ export class HudController {
   update(_dt: number, camera: THREE.Camera, labels: WorldLabelItem[]): void {
     const state = this.net.state;
 
+    if (this.tools.inventoryOpen && !areThumbnailsBaked()) {
+      bakeInventoryThumbnails();
+    }
+
     this.tickToasts();
-    this.updateTopBar(state);
-    this.updateWaveBanner(state);
-    this.updateContractCard(state);
+    this.updateObjectivePill(state);
     this.updateCoopRoster(state);
-    // Run inspector first so auto-collapse/restore updates drawerCollapsed on the same frame
+    this.updateStatusPill(state);
     this.updateBuildingInspector(state);
-    this.updateRightDrawer(state);
-    this.updateBlueprintBar(state);
-    this.updateBuildHotbar(state);
-    this.updateWorldLabels(camera, labels);
+    this.updateActiveBlueprintBanner();
+    this.updateQuickbelt(state);
+    this.updateInventoryModal(state);
+
+    if (this.tools.gameStarted) {
+      this.updateWorldLabels(camera, labels);
+    }
   }
 
   private mustEl(id: string): HTMLElement {
@@ -311,26 +370,51 @@ export class HudController {
     return el;
   }
 
-  private applyDrawerCollapsed(collapsed: boolean): void {
-    this.drawerCollapsed = collapsed;
-    this.sideDrawerEl.classList.toggle('hidden', collapsed);
-    this.rightRailEl.classList.toggle('drawer-collapsed', collapsed);
-    if (this.tabCollapseBtn) {
-      this.tabCollapseBtn.textContent = collapsed ? '▾' : '▴';
-      this.tabCollapseBtn.setAttribute('aria-expanded', String(!collapsed));
-      this.tabCollapseBtn.title = collapsed ? 'Expand right drawer' : 'Collapse right drawer';
+  private isEntryActive(entry: QuickbarEntry): boolean {
+    if (this.tools.activeBlueprint !== null) return false;
+    if (entry === 'inspect') return this.tools.activeTool === null;
+    return this.tools.activeTool === entry;
+  }
+
+  private equipEntry(entry: QuickbarEntry, ensureOnQuickbelt = false): void {
+    const state = this.net.state;
+    if (
+      entry !== 'inspect' &&
+      entry !== 'demolish' &&
+      entry !== 'copy_bp' &&
+      !isBuildingUnlocked(state, entry)
+    ) {
+      this.pushMilestoneToast(`${BUILDINGS[entry].name} is locked — complete the active Milestone!`);
+      return;
     }
-    if (!collapsed) {
-      this.lastDrawerSig = '';
+
+    if (entry === 'anchor_core' && hasAnchorCoreDeployedOrQueued(state)) {
+      this.pushMilestoneToast('Anchor Core (PAC) is already deployed in Sector 01');
+      return;
     }
+
+    if (ensureOnQuickbelt && !this.tools.quickbar.includes(entry)) {
+      const emptyIdx = this.tools.quickbar.findIndex((s) => s === null);
+      if (emptyIdx !== -1) {
+        this.tools.quickbar[emptyIdx] = entry;
+      } else {
+        const curEntry: QuickbarEntry =
+          this.tools.activeTool === null ? 'inspect' : this.tools.activeTool;
+        const activeIdx = this.tools.quickbar.indexOf(curEntry);
+        const replaceIdx = activeIdx >= 0 && activeIdx < 6 ? activeIdx : 5;
+        this.tools.quickbar[replaceIdx] = entry;
+      }
+    }
+
+    this.tools.activeBlueprint = null;
+    this.tools.dragBeltPath = [];
+    this.tools.boxSelectStart = null;
+    this.tools.activeTool = entry === 'inspect' ? null : entry;
+    sfx.playPlaceGhost();
   }
 
   private bindDelegatedListeners(): void {
-    this.cameraBadgeEl.addEventListener('click', () => {
-      this.onToggleCamera();
-    });
-
-    this.powerReadoutEl.style.cursor = 'pointer';
+    // Status Pill: Power Overlay, Camera Mode, ADA-7 Bot, Room Invite
     this.powerReadoutEl.addEventListener('click', () => {
       this.tools.showPowerOverlay = !this.tools.showPowerOverlay;
       this.pushMilestoneToast(
@@ -340,14 +424,18 @@ export class HudController {
       );
     });
 
+    this.cameraBadgeEl.addEventListener('click', () => {
+      this.onToggleCamera();
+    });
+
     this.btnToggleBotEl.addEventListener('click', () => {
       const botActive = Object.values(this.net.state.players).some((p) => p.isBot);
       this.net.send({ type: 'toggle_bot', playerId: this.net.playerId });
       sfx.playPlaceGhost();
       this.pushMilestoneToast(
         botActive
-          ? 'ADA-7 Co-op Companion Bot dismissed'
-          : 'ADA-7 Co-op Companion Bot deployed to assist!'
+          ? 'ADA-7 Co-op Companion dismissed'
+          : 'ADA-7 Co-op Companion deployed!'
       );
     });
 
@@ -356,19 +444,19 @@ export class HudController {
       const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(code)}`;
       if (navigator.clipboard && navigator.clipboard.writeText) {
         void navigator.clipboard.writeText(inviteUrl).catch(() => {
-          // Ignore clipboard permission errors in headless/sandboxed contexts
+          // Ignore clipboard restrictions in headless contexts
         });
       }
-      this.pushMilestoneToast('Copied Invite Link!');
+      this.pushMilestoneToast(`Copied Room ${code} Invite Link!`);
     });
 
-    // Contract Milestone submission delegation
-    this.contractCardEl.addEventListener('click', (e) => {
-      const target = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(
+    // Objective Pill: Complete Milestone button
+    this.objectivePillEl.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(
         'button[data-action="submit-contract"]'
       );
-      if (!target || target.disabled) return;
-      const contractId = target.dataset.contractId as ContractId | undefined;
+      if (!btn || btn.disabled) return;
+      const contractId = btn.dataset.contractId as ContractId | undefined;
       if (!contractId) return;
       this.net.send({
         type: 'submit_contract',
@@ -378,93 +466,74 @@ export class HudController {
       sfx.playPlaceGhost();
     });
 
-    // Right Drawer Tabs + Collapse Toggle
-    const setTab = (tab: 'armory' | 'codex' | 'controls'): void => {
-      const sameTab = this.activeTab === tab;
-      this.activeTab = tab;
-      this.tabArmoryBtn.classList.toggle('active', tab === 'armory');
-      this.tabCodexBtn.classList.toggle('active', tab === 'codex');
-      this.tabControlsBtn.classList.toggle('active', tab === 'controls');
-
-      // If a clicked facility was being inspected, dismiss it when user switches to a drawer tab
-      if (this.tools.selectedBuildingId !== null) {
-        this.tools.selectedBuildingId = null;
-        this.inspectorActive = false;
-        this.lastInspectorSig = 'hidden';
-        this.lastInspectorLiveSig = '';
-        this.inspectorEl.classList.add('hidden');
-      }
-
-      if (this.drawerCollapsed) {
-        this.userDrawerCollapsedPref = false;
-        this.applyDrawerCollapsed(false);
-        this.updateRightDrawer(this.net.state);
-      } else if (sameTab && this.inspectorActive) {
-        this.applyDrawerCollapsed(true);
-      } else {
-        this.userDrawerCollapsedPref = false;
-        this.updateRightDrawer(this.net.state);
-      }
-    };
-
-    this.tabArmoryBtn.addEventListener('click', () => setTab('armory'));
-    this.tabCodexBtn.addEventListener('click', () => setTab('codex'));
-    this.tabControlsBtn.addEventListener('click', () => setTab('controls'));
-
-    if (this.tabCollapseBtn) {
-      this.tabCollapseBtn.addEventListener('click', () => {
-        const nextCollapsed = !this.drawerCollapsed;
-        if (!this.inspectorActive) {
-          this.userDrawerCollapsedPref = nextCollapsed;
-        }
-        this.applyDrawerCollapsed(nextCollapsed);
-        if (!nextCollapsed) {
-          this.updateRightDrawer(this.net.state);
-        }
-      });
-    }
-
-    // Armory Gear unlock delegation
-    this.sideDrawerEl.addEventListener('click', (e) => {
+    // Active Blueprint Cancel Banner
+    this.activeBpBannerEl.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(
-        'button[data-action="unlock-gear"]'
+        'button[data-action="cancel-blueprint"]'
       );
-      if (!btn || btn.disabled) return;
-      const gearId = btn.dataset.gearId as GearId | undefined;
-      if (!gearId) return;
-      this.net.send({
-        type: 'unlock_gear',
-        playerId: this.net.playerId,
-        gearId,
-      });
-      sfx.playPlaceGhost();
+      if (!btn) return;
+      this.tools.activeBlueprint = null;
     });
 
-    // Building Inspector buttons & <select> controls delegation
-    this.inspectorEl.addEventListener('click', (e) => {
-      const closeBtn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(
-        'button[data-action="close-inspector"]'
+    // Bottom Quick-Belt Slots [1..8] + [I] Backpack Slot
+    this.quickbeltEl.addEventListener('click', (e) => {
+      const backpackBtn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(
+        'button[data-action="toggle-inventory"]'
       );
-      if (!closeBtn) return;
-      this.tools.selectedBuildingId = null;
-      if (
-        this.tools.activeTool === 'refiner' ||
-        this.tools.activeTool === 'assembler' ||
-        this.tools.activeTool === 'stash_port'
-      ) {
-        this.tools.activeTool = null;
+      if (backpackBtn) {
+        this.tools.inventoryOpen = !this.tools.inventoryOpen;
+        sfx.playPlaceGhost();
+        return;
       }
+
+      const slotBtn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(
+        'button[data-action="quickbelt-slot"]'
+      );
+      if (!slotBtn) return;
+      const idx = Number(slotBtn.dataset.slotIndex);
+      if (!Number.isFinite(idx) || idx < 0 || idx >= 8) return;
+      const entry = this.tools.quickbar[idx] ?? null;
+      if (!entry) {
+        this.tools.inventoryTab = 'kits';
+        this.tools.inventoryOpen = true;
+        sfx.playPlaceGhost();
+        return;
+      }
+      this.equipEntry(entry, false);
     });
 
-    this.inspectorEl.addEventListener('change', (e) => {
-      const sel = e.target;
-      if (!(sel instanceof HTMLSelectElement)) return;
-      const action = sel.dataset.action;
+    // Contextual Right Floating Facility Inspector
+    this.inspectorEl.addEventListener('click', (e) => {
+      const target = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-action]');
+      if (!target) return;
+      const action = target.dataset.action;
 
-      if (action === 'config-recipe') {
-        const bId = Number(sel.dataset.buildingId);
-        const machine = sel.dataset.machine as BuildingType | undefined;
-        const recipeId = sel.value as RecipeId;
+      if (action === 'close-inspector') {
+        this.tools.selectedBuildingId = null;
+        return;
+      }
+
+      if (action === 'demolish-inspected') {
+        const bId = Number(target.dataset.buildingId);
+        const b = this.net.state.buildings[bId];
+        if (b && BUILDINGS[b.type].buildable) {
+          this.net.send({
+            type: 'demolish',
+            playerId: this.net.playerId,
+            x: b.x,
+            z: b.z,
+          });
+          sfx.playDemolish();
+          this.tools.selectedBuildingId = null;
+        }
+        return;
+      }
+
+      if (action === 'pick-recipe') {
+        const bId = Number(target.dataset.buildingId);
+        const machine = target.dataset.machine as BuildingType | undefined;
+        const recipeId = target.dataset.recipeId as RecipeId | undefined;
+        if (!recipeId) return;
         if (machine) {
           this.tools.selectedRecipeByMachine[machine] = recipeId;
         }
@@ -477,14 +546,15 @@ export class HudController {
           });
           sfx.playPlaceGhost();
         }
-      } else if (action === 'preconfig-recipe') {
-        const machine = sel.dataset.machine as BuildingType | undefined;
-        const recipeId = sel.value as RecipeId;
-        if (machine) {
-          this.tools.selectedRecipeByMachine[machine] = recipeId;
-          sfx.playPlaceGhost();
-        }
-      } else if (action === 'config-stash') {
+      }
+    });
+
+    this.inspectorEl.addEventListener('change', (e) => {
+      const sel = e.target;
+      if (!(sel instanceof HTMLSelectElement)) return;
+      const action = sel.dataset.action;
+
+      if (action === 'config-stash') {
         const bId = Number(sel.dataset.buildingId);
         const filterItem = sel.value ? (sel.value as ItemId) : null;
         this.tools.selectedStashFilter = filterItem;
@@ -497,9 +567,6 @@ export class HudController {
           });
           sfx.playPlaceGhost();
         }
-      } else if (action === 'preconfig-stash') {
-        this.tools.selectedStashFilter = sel.value ? (sel.value as ItemId) : null;
-        sfx.playPlaceGhost();
       } else if (action === 'config-core-spout') {
         const bId = Number(sel.dataset.buildingId);
         const dir = Number(sel.dataset.dir) as Dir;
@@ -516,81 +583,124 @@ export class HudController {
       }
     });
 
-    // Shared Blueprint Bar delegation
-    this.blueprintBarEl.addEventListener('click', (e) => {
-      const chip = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-action]');
-      if (!chip) return;
-      const action = chip.dataset.action;
+    // Inventory Modal: Backdrop / Close, Tabs, Kit Equip, Hover + [1-8] Bind, Armory Gear, Blueprints
+    this.inventoryModalEl.addEventListener('click', (e) => {
+      const target = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-action]');
+      if (!target) return;
+      const action = target.dataset.action;
 
-      if (action === 'copy-bp') {
-        this.tools.activeBlueprint = null;
-        this.tools.dragBeltPath = [];
-        this.tools.boxSelectStart = null;
-        this.tools.activeTool = this.tools.activeTool === 'copy_bp' ? null : 'copy_bp';
-        if (this.tools.activeTool === 'copy_bp') {
-          this.pushMilestoneToast('Drag a box over built facilities to save a Team Blueprint!');
+      if (action === 'close-inventory') {
+        this.tools.inventoryOpen = false;
+        this.hoveredInventoryEntry = null;
+        return;
+      }
+
+      if (action === 'switch-inv-tab') {
+        const tab = target.dataset.invTab as InventoryTabId | undefined;
+        if (tab) {
+          this.tools.inventoryTab = tab;
+          this.hoveredInventoryEntry = null;
+          sfx.playPlaceGhost();
         }
         return;
       }
 
-      if (action === 'select-bp') {
-        const bpId = chip.dataset.bpId;
+      if (action === 'equip-kit') {
+        const entry = target.dataset.kitEntry as QuickbarEntry | undefined;
+        if (!entry) return;
+        if (entry === 'anchor_core' && hasAnchorCoreDeployedOrQueued(this.net.state)) {
+          this.pushMilestoneToast('Anchor Core (PAC) is already deployed in Sector 01');
+          return;
+        }
+        this.equipEntry(entry, true);
+        this.tools.inventoryOpen = false;
+        this.hoveredInventoryEntry = null;
+        return;
+      }
+
+      if (action === 'unlock-gear') {
+        const btn = target as HTMLButtonElement;
+        if (btn.disabled) return;
+        const gearId = btn.dataset.gearId as GearId | undefined;
+        if (!gearId) return;
+        this.net.send({
+          type: 'unlock_gear',
+          playerId: this.net.playerId,
+          gearId,
+        });
+        sfx.playPlaceGhost();
+        return;
+      }
+
+      if (action === 'stamp-blueprint') {
+        const bpId = target.dataset.bpId;
         const found = this.net.state.blueprints.find((b) => b.id === bpId) ?? null;
         if (!found) return;
-        if (this.tools.activeBlueprint?.id === found.id) {
-          this.tools.activeBlueprint = null;
-        } else {
-          this.tools.activeBlueprint = found;
-          this.tools.activeTool = null;
-          this.tools.dragBeltPath = [];
-          this.tools.boxSelectStart = null;
-          sfx.playPlaceGhost();
-          this.pushMilestoneToast(`Blueprint Selected: ${found.name} — Click to stamp, [R] rotate`);
-        }
-      }
-    });
-
-    // Bottom Facility Hotbar delegation
-    this.buildHotbarEl.addEventListener('click', (e) => {
-      const slot = (e.target as HTMLElement | null)?.closest<HTMLElement>(
-        '[data-action="select-tool"]'
-      );
-      if (!slot) return;
-      const rawTool = slot.dataset.tool;
-      if (!rawTool) return;
-
-      if (rawTool === 'inspect') {
-        this.tools.activeBlueprint = null;
-        this.tools.dragBeltPath = [];
-        this.tools.boxSelectStart = null;
+        this.tools.activeBlueprint = found;
         this.tools.activeTool = null;
-        return;
-      }
-
-      if (rawTool === 'demolish') {
-        this.tools.activeBlueprint = null;
         this.tools.dragBeltPath = [];
         this.tools.boxSelectStart = null;
-        this.tools.activeTool = 'demolish';
+        this.tools.inventoryOpen = false;
+        sfx.playPlaceGhost();
+        this.pushMilestoneToast(
+          `Blueprint Equipped: ${found.name} — Click to stamp, [R] rotate, [Esc] cancel`
+        );
         return;
       }
 
-      const bType = rawTool as BuildingType;
-      if (!isBuildingUnlocked(this.net.state, bType)) {
-        const def = BUILDINGS[bType];
-        const reqMsg = def.requireBootstrap
-          ? 'Complete Phase 1 Bootstrap Milestone to unlock'
-          : `Reach Tier ${def.unlockTier} to unlock`;
-        this.pushMilestoneToast(`${def.name} Locked — ${reqMsg}!`);
-        return;
+      if (action === 'start-copy-bp') {
+        this.equipEntry('copy_bp', true);
+        this.tools.inventoryOpen = false;
+        this.pushMilestoneToast(
+          'Blueprint Holo-Slate [C]: Drag a box over built facilities to save for the squad!'
+        );
       }
-
-      this.tools.activeBlueprint = null;
-      this.tools.dragBeltPath = [];
-      this.tools.boxSelectStart = null;
-      this.tools.activeTool = bType;
-      sfx.playPlaceGhost();
     });
+
+    this.inventoryBodyEl.addEventListener('pointerover', (e) => {
+      const card = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-kit-entry]');
+      this.hoveredInventoryEntry = (card?.dataset.kitEntry as QuickbarEntry | undefined) ?? null;
+    });
+
+    this.inventoryBodyEl.addEventListener('pointerleave', () => {
+      this.hoveredInventoryEntry = null;
+    });
+
+    // Capture-phase [1-8] Quick-Belt binding while hovering a Kit/Tool inside Inventory
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (
+          !this.tools.gameStarted ||
+          !this.tools.inventoryOpen ||
+          this.tools.inventoryTab !== 'kits' ||
+          !this.hoveredInventoryEntry ||
+          e.ctrlKey ||
+          e.metaKey ||
+          e.repeat
+        ) {
+          return;
+        }
+        if (e.key >= '1' && e.key <= '8') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          const slotIdx = Number(e.key) - 1;
+          const entry = this.hoveredInventoryEntry;
+          const prevIdx = this.tools.quickbar.indexOf(entry);
+          if (prevIdx !== -1 && prevIdx !== slotIdx) {
+            this.tools.quickbar[prevIdx] = this.tools.quickbar[slotIdx];
+          }
+          this.tools.quickbar[slotIdx] = entry;
+          this.lastInvBodySig = '';
+          this.lastQuickbeltSig = '';
+          sfx.playPlaceGhost();
+          this.pushMilestoneToast(
+            `Bound ${entryDisplayName(entry)} to Quick-Belt Slot [${e.key}]`
+          );
+        }
+      },
+      { capture: true }
+    );
   }
 
   private tickToasts(): void {
@@ -607,140 +717,6 @@ export class HudController {
     }
   }
 
-  private updateTopBar(state: WorldState): void {
-    // 1. Camera Mode Badge
-    const camSig = this.tools.cameraMode;
-    if (camSig !== this.lastCameraSig) {
-      this.lastCameraSig = camSig;
-      const isArch = camSig === 'architect';
-      this.cameraBadgeEl.textContent = isArch ? 'ARCHITECT VIEW [Tab]' : 'PIONEER CAM [Tab]';
-      this.cameraBadgeEl.classList.toggle('architect', isArch);
-    }
-
-    // 2. Shared Depot Strip with Crisp 15px Item SVGs & Multi-Row Wrap Support
-    const displayItems: ItemId[] = [];
-    const rawCandidates: ItemId[] = ['ferrium_ore', 'aether_quartz', 'vita_pod', 'vita_seed'];
-    for (const rawId of rawCandidates) {
-      if ((state.depot[rawId] ?? 0) > 0 || (state.depotRates[rawId] ?? 0) > 0) {
-        displayItems.push(rawId);
-      }
-    }
-
-    displayItems.push('ferrium_plate', 'bio_fiber');
-    if (state.bootstrapDone || (state.depot.mech_frame ?? 0) > 0 || (state.depotRates.mech_frame ?? 0) > 0) {
-      displayItems.push('mech_frame');
-    }
-    if (state.techTier >= 2 || (state.depot.quartz_powder ?? 0) > 0 || (state.depotRates.quartz_powder ?? 0) > 0) {
-      displayItems.push('quartz_powder');
-    }
-    if (state.techTier >= 2 || (state.depot.power_cell ?? 0) > 0 || (state.depotRates.power_cell ?? 0) > 0) {
-      displayItems.push('power_cell');
-    }
-    if (state.techTier >= 2 || (state.depot.pulse_cartridge ?? 0) > 0 || (state.depotRates.pulse_cartridge ?? 0) > 0) {
-      displayItems.push('pulse_cartridge');
-    }
-    if (state.techTier >= 3 || (state.depot.stabilizer_core ?? 0) > 0 || (state.depotRates.stabilizer_core ?? 0) > 0) {
-      displayItems.push('stabilizer_core');
-    }
-
-    const depotSig = displayItems
-      .map((id) => `${id}:${state.depot[id] ?? 0}:${Math.round(state.depotRates[id] ?? 0)}`)
-      .join('|');
-
-    if (depotSig !== this.lastDepotSig) {
-      this.lastDepotSig = depotSig;
-      this.depotStripEl.innerHTML = displayItems
-        .map((id) => {
-          const def = ITEMS[id];
-          const qty = state.depot[id] ?? 0;
-          const rate = Math.round(state.depotRates[id] ?? 0);
-          const tooltip = `${def.name}: ${qty}${rate > 0 ? ` (+${rate}/min)` : ''}`;
-          return `<div class="depot-chip" title="${escapeHtml(tooltip)}">
-            ${renderItemIcon(id, 15)}
-            <span class="depot-name">${escapeHtml(def.short)}</span>
-            <span class="depot-qty">${qty}</span>
-            ${rate > 0 ? `<span class="depot-rate">+${rate}/m</span>` : ''}
-          </div>`;
-        })
-        .join('');
-    }
-
-    // 3. Power Grid Telemetry
-    const gen = Math.round(state.powerStats.generatedKw);
-    const load = Math.round(state.powerStats.consumedKw);
-    const powerSig = `${gen}:${load}:${this.tools.showPowerOverlay ? 1 : 0}`;
-    if (powerSig !== this.lastPowerSig) {
-      this.lastPowerSig = powerSig;
-      this.powerNumbersEl.textContent = `${gen} / ${load} kW`;
-      this.powerReadoutEl.classList.toggle('overlay-active', this.tools.showPowerOverlay);
-      const overloaded = load > gen;
-      const highLoad = !overloaded && gen > 0 && load >= gen * 0.85;
-      const pct = gen > 0 ? Math.min(100, Math.round((load / gen) * 100)) : load > 0 ? 100 : 0;
-
-      const barColor = overloaded
-        ? load > gen * 1.25
-          ? 'var(--signal-danger)'
-          : 'var(--signal-amber)'
-        : highLoad
-          ? 'var(--signal-amber)'
-          : 'var(--signal-cyan)';
-
-      this.powerMeterFillEl.style.width = `${pct}%`;
-      this.powerMeterFillEl.style.background = barColor;
-      this.powerNumbersEl.style.color = overloaded ? barColor : 'var(--signal-cyan)';
-    }
-
-    // 4. Bot Button & Room Code
-    const botActive = Object.values(state.players).some((p) => p.isBot);
-    const botSig = botActive ? 'active' : 'idle';
-    if (botSig !== this.lastBotSig) {
-      this.lastBotSig = botSig;
-      this.btnToggleBotEl.textContent = botActive ? 'Dismiss Bot' : '+ Co-op Bot';
-      this.btnToggleBotEl.classList.toggle('active', botActive);
-    }
-
-    const roomCode = state.roomCode || this.net.roomCode;
-    if (roomCode !== this.lastRoomSig) {
-      this.lastRoomSig = roomCode;
-      this.roomCodeTextEl.textContent = roomCode;
-    }
-  }
-
-  private updateWaveBanner(state: WorldState): void {
-    if (!state.wave.active) {
-      if (this.lastWaveSig !== 'inactive') {
-        this.lastWaveSig = 'inactive';
-        this.waveBannerEl.classList.add('hidden');
-      }
-      return;
-    }
-
-    const secs = Math.max(0, Math.ceil(state.wave.timer));
-    const pct = Math.max(
-      0,
-      Math.min(100, Math.round((state.wave.timer / Math.max(1, state.wave.duration)) * 100))
-    );
-    const sig = `active:${state.wave.kind}:${secs}:${pct}`;
-    if (sig === this.lastWaveSig) return;
-    this.lastWaveSig = sig;
-
-    this.waveBannerEl.classList.remove('hidden');
-    const title =
-      state.wave.kind === 'spire'
-        ? 'SPIRE RESONANCE FINALE'
-        : 'OUTPOST STABILIZATION WAVE';
-
-    this.waveBannerEl.innerHTML = `
-      <div class="wave-title">
-        <span>${title}</span>
-        <span class="tabular">${secs}s</span>
-      </div>
-      <div class="wave-bar">
-        <div class="wave-bar-fill" style="width:${pct}%"></div>
-      </div>
-    `;
-  }
-
   private resolveActiveContract(state: WorldState): ContractDef | null {
     if (state.spireCompleted) return null;
     for (const id of CONTRACT_PROGRESSION) {
@@ -751,27 +727,80 @@ export class HudController {
     return null;
   }
 
-  private updateContractCard(state: WorldState): void {
-    const active = this.resolveActiveContract(state);
+  private iconStateToken(): string {
+    return `${areThumbnailsBaked() ? 1 : 0}:${getTextureLoadState().done ? 1 : 0}`;
+  }
 
-    if (!active) {
-      const victorySig = `victory:${state.tick > 0 ? 1 : 0}`;
-      if (victorySig !== this.lastContractSig) {
-        this.lastContractSig = victorySig;
-        this.contractCardEl.innerHTML = `
-          <div class="section-kicker">SECTOR 01 STATUS</div>
-          <div class="contract-heading">Sector 01 Reclaimed — Endless Co-op Mode</div>
-          <p class="contract-desc">
-            The Orbital Stabilizer Spire is online! Expand high-throughput megafactories, share custom blueprints, and optimize depot rates together.
-          </p>
-          <div class="req-list">
-            <div class="req-row met">
-              <span class="req-label">${renderItemIcon('stabilizer_core', 16)}<span>All Sector Contracts</span></span>
-              <span class="req-val">COMPLETED</span>
-            </div>
+  private updateObjectivePill(state: WorldState): void {
+    const iconTok = this.iconStateToken();
+    const wavePart = state.wave.active
+      ? `w:${state.wave.kind}:${Math.max(0, Math.ceil(state.wave.timer))}`
+      : 'calm';
+
+    let waveHtml = '';
+    if (state.wave.active) {
+      const secs = Math.max(0, Math.ceil(state.wave.timer));
+      const pct = Math.max(
+        0,
+        Math.min(100, Math.round((state.wave.timer / Math.max(1, state.wave.duration)) * 100))
+      );
+      const waveTitle =
+        state.wave.kind === 'spire' ? 'SPIRE FINALE WAVE' : 'OUTPOST DEFENSE WAVE';
+      waveHtml = `
+        <div class="obj-wave-strip">
+          <div class="obj-wave-row">
+            <span class="obj-wave-label"><span class="obj-wave-pip"></span><span>${waveTitle}</span></span>
+            <strong class="tabular">${secs}s</strong>
           </div>
-        `;
-      }
+          <div class="obj-wave-bar"><div class="obj-wave-fill" style="width:${pct}%"></div></div>
+        </div>
+      `;
+    }
+
+    // Phase 0: Before Anchor Core (PAC) is solid in world
+    if (!hasAnchorCoreDeployedOrQueued(state, false)) {
+      const pacGhost = Object.values(state.ghosts).find((g) => g.type === 'anchor_core') ?? null;
+      const weldPct = pacGhost
+        ? Math.max(4, Math.min(100, Math.round(pacGhost.buildProgress * 100)))
+        : -1;
+      const sig = `phase0|${iconTok}|${wavePart}|${weldPct}`;
+      if (sig === this.lastObjectiveSig) return;
+      this.lastObjectiveSig = sig;
+
+      this.objectivePillEl.innerHTML = `
+        ${waveHtml}
+        <div class="obj-kicker">OBJECTIVE &middot; PHASE 0</div>
+        <div class="obj-header-row">
+          ${renderTexturedIconHtml('building:anchor_core', 28, 'Anchor Core (PAC)')}
+          <div class="obj-title">Deploy Anchor Core (PAC)</div>
+        </div>
+        ${
+          pacGhost
+            ? `<div class="obj-hint">Deploying Orbital PAC... <strong class="tabular">${weldPct}%</strong></div>
+               <div class="obj-weld-track"><div class="obj-weld-fill" style="width:${weldPct}%"></div></div>`
+            : '<div class="obj-hint">Select Slot [1] and place your 4&times;4 Hub on flat ground.</div>'
+        }
+      `;
+      return;
+    }
+
+    const active = this.resolveActiveContract(state);
+    if (!active) {
+      const sig = `victory|${iconTok}|${wavePart}`;
+      if (sig === this.lastObjectiveSig) return;
+      this.lastObjectiveSig = sig;
+
+      this.objectivePillEl.innerHTML = `
+        ${waveHtml}
+        <div class="obj-kicker">SECTOR 01 &middot; RECLAIMED</div>
+        <div class="obj-title">Orbital Spire Stabilized</div>
+        <div class="obj-req-chips">
+          <span class="obj-req-chip is-met">
+            ${renderTexturedIconHtml('item:stabilizer_core', 20, 'Stabilizer Core')}
+            <span>Endless Sandbox Active</span>
+          </span>
+        </div>
+      `;
       return;
     }
 
@@ -785,354 +814,145 @@ export class HudController {
     }
 
     const costEntries = Object.entries(active.cost) as Array<[ItemId, number]>;
-    const stockParts = costEntries.map(([id, req]) => `${id}:${Math.min(req, state.depot[id] ?? 0)}/${req}`);
-    const sig = [
-      active.id,
-      state.techTier,
-      state.wave.active ? 'wave' : 'calm',
-      outpostPowered ? 'op1' : 'op0',
-      spirePowered ? 'sp1' : 'sp0',
-      ...stockParts,
-    ].join('|');
+    const stockSig = costEntries
+      .map(([id, req]) => `${id}:${Math.min(req, state.depot[id] ?? 0)}/${req}`)
+      .join(',');
 
-    if (sig === this.lastContractSig) return;
-    this.lastContractSig = sig;
+    const sig = `ms|${iconTok}|${wavePart}|${active.id}|${state.techTier}|${outpostPowered ? 1 : 0}|${spirePowered ? 1 : 0}|${stockSig}`;
+    if (sig === this.lastObjectiveSig) return;
+    this.lastObjectiveSig = sig;
 
     let allMet = true;
-    const rowsHtml: string[] = [];
+    const chips: string[] = [];
 
     for (const [itemId, needed] of costEntries) {
       const have = state.depot[itemId] ?? 0;
       const met = have >= needed;
       if (!met) allMet = false;
-      rowsHtml.push(`
-        <div class="req-row ${met ? 'met' : 'unmet'}">
-          <span class="req-label">${renderItemIcon(itemId, 16)}<span>${escapeHtml(ITEMS[itemId].name)}</span></span>
-          <span class="req-val">${have} / ${needed}</span>
-        </div>
+      const itemDef = ITEMS[itemId];
+      chips.push(`
+        <span class="obj-req-chip ${met ? 'is-met' : ''}" title="${escapeHtml(itemDef.name)}: ${have} / ${needed}">
+          ${renderTexturedIconHtml(`item:${itemId}`, 20, itemDef.name)}
+          <span class="tabular">${have} / ${needed}</span>
+        </span>
       `);
     }
 
     if (active.requiresOutpostPower) {
       if (!outpostPowered) allMet = false;
-      rowsHtml.push(`
-        <div class="req-row ${outpostPowered ? 'met' : 'unmet'}">
-          <span class="req-label">${renderToolIcon('relay_pylon', 16)}<span>Outpost Alpha Grid</span></span>
-          <span class="req-val">${outpostPowered ? 'LINKED' : 'UNPOWERED'}</span>
-        </div>
+      chips.push(`
+        <span class="obj-req-chip ${outpostPowered ? 'is-met' : ''}">
+          ${renderTexturedIconHtml('building:relay_pylon', 20, 'Outpost Power')}
+          <span>${outpostPowered ? 'Outpost Linked' : 'Power Outpost'}</span>
+        </span>
       `);
     }
 
     if (active.requiresSpirePower) {
       if (!spirePowered) allMet = false;
-      rowsHtml.push(`
-        <div class="req-row ${spirePowered ? 'met' : 'unmet'}">
-          <span class="req-label">${renderToolIcon('orbital_spire', 16)}<span>Orbital Spire Grid</span></span>
-          <span class="req-val">${spirePowered ? 'LINKED' : 'UNPOWERED'}</span>
-        </div>
+      chips.push(`
+        <span class="obj-req-chip ${spirePowered ? 'is-met' : ''}">
+          ${renderTexturedIconHtml('building:orbital_spire', 20, 'Spire Power')}
+          <span>${spirePowered ? 'Spire Linked' : 'Power Spire'}</span>
+        </span>
       `);
     }
 
-    let btnLabel = 'Complete Milestone';
-    if (state.wave.active) {
-      btnLabel = 'Defense Wave Active...';
-    } else if (active.id === 'tier2_outpost_alpha') {
-      btnLabel = 'Initiate 45s Stabilization Wave';
-    } else if (active.id === 'spire_activation') {
-      btnLabel = 'Activate Orbital Spire Finale';
-    }
-
     const canSubmit = allMet && !state.wave.active;
+    const btnHtml = canSubmit
+      ? `<button type="button" class="hud-btn primary" data-action="submit-contract" data-contract-id="${active.id}">Complete Milestone</button>`
+      : '';
 
-    this.contractCardEl.innerHTML = `
-      <div class="section-kicker">ACTIVE MILESTONE · TIER ${state.techTier}</div>
-      <div class="contract-heading">${escapeHtml(active.title)}</div>
-      <p class="contract-desc">${escapeHtml(active.subtitle)}</p>
-      <div class="req-list">${rowsHtml.join('')}</div>
-      <p class="contract-reward">
-        Reward: ${escapeHtml(active.rewardText)}
-      </p>
-      <button
-        type="button"
-        class="hud-btn primary"
-        data-action="submit-contract"
-        data-contract-id="${active.id}"
-        ${canSubmit ? '' : 'disabled'}
-      >
-        ${btnLabel}
-      </button>
+    this.objectivePillEl.innerHTML = `
+      ${waveHtml}
+      <div class="obj-kicker">MILESTONE &middot; TIER ${state.techTier}</div>
+      <div class="obj-title">${escapeHtml(active.title)}</div>
+      <div class="obj-req-chips">${chips.join('')}</div>
+      ${btnHtml}
     `;
   }
 
   private updateCoopRoster(state: WorldState): void {
     const players = Object.values(state.players);
-    const sig = players
-      .map((p) => {
-        const status = p.zipline
-          ? 'zip'
-          : p.droneTargetGhostId !== null
-            ? 'weld'
-            : p.selectedTool ?? 'inspect';
-        return `${p.id}:${p.name}:${p.color}:${status}:${Math.ceil(p.hp)}:${p.maxHp}`;
-      })
-      .join('|');
+    if (players.length <= 1) {
+      if (this.lastRosterSig !== 'hidden') {
+        this.lastRosterSig = 'hidden';
+        this.coopRosterEl.classList.add('hidden');
+      }
+      return;
+    }
 
+    const sig = players
+      .map((p) => `${p.id}:${p.name}:${p.color}:${Math.ceil(p.hp)}:${p.maxHp}`)
+      .join('|');
     if (sig === this.lastRosterSig) return;
     this.lastRosterSig = sig;
 
-    const rows = players
+    this.coopRosterEl.classList.remove('hidden');
+    this.coopRosterEl.innerHTML = players
       .map((p) => {
-        let activity = 'Inspecting';
-        if (p.zipline) {
-          activity = 'Ziplining';
-        } else if (p.droneTargetGhostId !== null) {
-          activity = 'Welding';
-        } else if (p.selectedTool && BUILDINGS[p.selectedTool]) {
-          activity = shortHotbarName(BUILDINGS[p.selectedTool]);
-        }
-
-        const isYou = p.id === this.net.playerId;
         const hpCur = Math.max(0, Math.ceil(p.hp));
         const hpMax = Math.max(1, Math.ceil(p.maxHp));
         const hpPct = Math.max(0, Math.min(100, Math.round((hpCur / hpMax) * 100)));
-        const hpState =
-          hpPct <= 35 ? 'critical' : hpPct <= 68 ? 'caution' : 'nominal';
-
+        const hpState = hpPct <= 35 ? 'critical' : hpPct <= 68 ? 'caution' : '';
+        const roleTag = p.isBot ? 'BOT' : p.id === this.net.playerId ? 'YOU' : 'CO-OP';
         return `
-          <div class="roster-item ${isYou ? 'is-local' : ''}">
-            <div class="roster-row-top">
-              <span class="roster-ident">
-                <span class="roster-dot" style="background:${p.color}"></span>
-                <span class="roster-name">${escapeHtml(p.name)}</span>
-                ${isYou ? '<span class="roster-you">YOU</span>' : ''}
-              </span>
-              <span class="roster-activity">${escapeHtml(activity)}</span>
-            </div>
-            <div class="roster-hp-row" title="Suit Integrity: ${hpCur} / ${hpMax} HP">
-              <span class="roster-hp-label">SUIT</span>
-              <div class="roster-hp-track">
-                <div class="roster-hp-fill ${hpState}" style="width:${hpPct}%"></div>
-              </div>
-              <span class="roster-hp-val ${hpState}">${hpCur}/${hpMax}</span>
-            </div>
-          </div>
-        `;
-      })
-      .join('');
-
-    this.coopRosterEl.innerHTML = `
-      <div class="section-kicker">CO-OP SQUAD (${players.length})</div>
-      <div class="roster-list">${rows}</div>
-      <div class="roster-hint">
-        Share Room invite above to synchronize live co-op pioneers.
-      </div>
-    `;
-  }
-
-  private updateRightDrawer(state: WorldState): void {
-    if (this.drawerCollapsed) return;
-
-    if (this.activeTab === 'controls') {
-      const sig = 'controls-v2';
-      if (sig === this.lastDrawerSig) return;
-      this.lastDrawerSig = sig;
-      this.sideDrawerEl.innerHTML = `
-        <div class="section-kicker">TACTICAL CONTROLS</div>
-        <div class="controls-list">
-          <div><kbd>WASD</kbd> Move Pioneer / Pan Architect</div>
-          <div><kbd>Tab</kbd> Toggle Architect View</div>
-          <div><kbd>L-Drag</kbd> Route L-Shaped Belt Path</div>
-          <div><kbd>R-Click</kbd> Demolish Facility / Ghost</div>
-          <div><kbd>R</kbd> Rotate Facility / Blueprint</div>
-          <div><kbd>E</kbd> Ride Zipline Along Relay Cable</div>
-          <div><kbd>F</kbd> Hand-Harvest Resource Patch</div>
-          <div><kbd>B</kbd> Summon / Dismiss ADA-7 Bot</div>
-          <div><kbd>P</kbd> Toggle Power Coverage Overlay</div>
-          <div><kbd>C</kbd> Drag-Copy Shared Blueprint</div>
-          <div><kbd>G</kbd> / <kbd>Alt+Click</kbd> Co-op Ping</div>
-          <div><kbd>Esc</kbd> Inspect Facility / Combat Mode</div>
-        </div>
-      `;
-      return;
-    }
-
-    if (this.activeTab === 'codex') {
-      const unlockedRecipes = Object.values(RECIPES).filter((r) => isRecipeUnlocked(state, r.id));
-      const sig = `codex:${unlockedRecipes.map((r) => r.id).join(',')}`;
-      if (sig === this.lastDrawerSig) return;
-      this.lastDrawerSig = sig;
-
-      const cards = unlockedRecipes
-        .map((r) => {
-          const inHtml = Object.entries(r.inputs)
-            .map(([id, qty]) => {
-              const itemId = id as ItemId;
-              return `<span class="recipe-io-chip">${renderItemIcon(itemId, 16)}<span class="tabular">${qty}</span><span>${escapeHtml(ITEMS[itemId].short)}</span></span>`;
-            })
-            .join('<span class="recipe-plus">+</span>');
-
-          const outPerMin = Math.round((60 / r.craftTime) * r.outputCount);
-          const outDef = ITEMS[r.output];
-          const machineLabel = r.machine === 'refiner' ? 'Refiner' : 'Assembler';
-
-          return `
-            <div class="recipe-card">
-              <div class="gear-header">
-                <span>${escapeHtml(r.name)}</span>
-                <span class="badge-owned tabular">${outPerMin}/m · ${machineLabel}</span>
-              </div>
-              <div class="recipe-flow">
-                ${inHtml}
-                <span class="recipe-arrow">${renderChevronSvg(12)}</span>
-                <span class="recipe-io-chip is-output" style="color:${outDef.color}">
-                  ${renderItemIcon(r.output, 16)}
-                  <strong class="tabular">${r.outputCount} ${escapeHtml(outDef.short)}</strong>
-                </span>
-                <span class="recipe-cycle tabular">(${r.craftTime}s)</span>
-              </div>
-            </div>
-          `;
-        })
-        .join('');
-
-      this.sideDrawerEl.innerHTML = `
-        <div class="section-kicker">AIC PRODUCTION RATIOS</div>
-        <div class="recipe-card">
-          <div class="gear-header">
-            <span>Golden Factory Ratios</span>
-            <span class="badge-owned">TELEMETRY</span>
-          </div>
-          <div class="ratio-notes">
-            <div>2 Mining Rigs ${renderChevronSvg(11)} 1 Full Belt (60/m)</div>
-            <div>1 Seed Refiner ${renderChevronSvg(11)} 2 Planters = Net +Vita</div>
-            <div>1 Power Cell ${renderChevronSvg(11)} 350 kW for 20s</div>
-          </div>
-        </div>
-        ${cards}
-      `;
-      return;
-    }
-
-    // Squad Armory tab
-    const gears = Object.values(ARMORY_GEAR);
-    const sig =
-      'armory:' +
-      gears
-        .map((g) => {
-          const owned = state.unlockedGear[g.id] ? '1' : '0';
-          const tierOk = state.techTier >= g.unlockTier ? '1' : '0';
-          const afford = canAffordCost(state.depot, g.cost) ? '1' : '0';
-          const itemBits = Object.entries(g.cost)
-            .map(([k, q]) => ((state.depot[k as ItemId] ?? 0) >= (q ?? 0) ? '1' : '0'))
-            .join('');
-          return `${g.id}:${owned}:${tierOk}:${afford}:${itemBits}`;
-        })
-        .join('|');
-
-    if (sig === this.lastDrawerSig) return;
-    this.lastDrawerSig = sig;
-
-    this.sideDrawerEl.innerHTML = gears
-      .map((g) => {
-        const owned = state.unlockedGear[g.id];
-        const tierLocked = g.unlockTier > state.techTier;
-        const affordable = canAffordCost(state.depot, g.cost);
-
-        let actionMarkup = '';
-        if (!owned) {
-          if (tierLocked) {
-            actionMarkup = `
-              <div class="armory-cost-row locked">
-                <span class="badge-locked">Unlocks Tier ${g.unlockTier}:</span>
-                <div class="cost-chip-group">${renderInlineCostChips(g.cost, undefined, 14, true)}</div>
-              </div>
-            `;
-          } else {
-            actionMarkup = `
-              <div class="armory-cost-row">
-                <span class="cost-kicker">COST</span>
-                <div class="cost-chip-group">${renderInlineCostChips(g.cost, state.depot, 16, true)}</div>
-              </div>
-              <button
-                type="button"
-                class="hud-btn primary"
-                data-action="unlock-gear"
-                data-gear-id="${g.id}"
-                ${affordable ? '' : 'disabled'}
-              >
-                Craft &amp; Equip Team
-              </button>
-            `;
-          }
-        }
-
-        return `
-          <div class="gear-card">
-            <div class="gear-header">
-              <span class="gear-title-wrap">${renderGearIcon(g.id, 16)}<span>${escapeHtml(g.name)}</span></span>
-              ${
-                owned
-                  ? '<span class="badge-owned">EQUIPPED</span>'
-                  : `<span class="badge-locked">TIER ${g.unlockTier}</span>`
-              }
-            </div>
-            <p class="gear-benefit">${escapeHtml(g.benefit)}</p>
-            ${actionMarkup}
+          <div class="squad-pill-row" title="${escapeHtml(p.name)} — ${hpCur}/${hpMax} HP">
+            <span class="squad-dot" style="background:${p.color}"></span>
+            <span class="squad-name">${escapeHtml(p.name)}</span>
+            <span class="squad-role-tag">${roleTag}</span>
+            <div class="squad-hp-mini"><div class="squad-hp-fill ${hpState}" style="width:${hpPct}%"></div></div>
           </div>
         `;
       })
       .join('');
   }
 
-  private renderRecipePreviewStrip(recipeId: RecipeId | undefined): string {
-    if (!recipeId || !RECIPES[recipeId]) return '';
-    const r = RECIPES[recipeId];
-    const inHtml = Object.entries(r.inputs)
-      .map(([id, qty]) => {
-        const itemId = id as ItemId;
-        return `<span class="recipe-io-chip">${renderItemIcon(itemId, 16)}<span class="tabular">${qty}</span><span>${escapeHtml(ITEMS[itemId].short)}</span></span>`;
-      })
-      .join('<span class="recipe-plus">+</span>');
-    const outDef = ITEMS[r.output];
-    return `
-      <div class="inspector-recipe-preview">
-        ${inHtml}
-        <span class="recipe-arrow">${renderChevronSvg(12)}</span>
-        <span class="recipe-io-chip is-output" style="color:${outDef.color}">
-          ${renderItemIcon(r.output, 16)}
-          <strong class="tabular">${r.outputCount} ${escapeHtml(outDef.short)}</strong>
-        </span>
-      </div>
-    `;
+  private updateStatusPill(state: WorldState): void {
+    const gen = Math.round(state.powerStats.generatedKw);
+    const load = Math.round(state.powerStats.consumedKw);
+    const isArch = this.tools.cameraMode === 'architect';
+    const botActive = Object.values(state.players).some((p) => p.isBot);
+    const roomCode = state.roomCode || this.net.roomCode;
+
+    const sig = `${gen}:${load}:${this.tools.showPowerOverlay ? 1 : 0}:${isArch ? 1 : 0}:${botActive ? 1 : 0}:${roomCode}`;
+    if (sig === this.lastStatusSig) return;
+    this.lastStatusSig = sig;
+
+    this.powerNumbersEl.textContent = `${gen} / ${load} kW`;
+    this.powerReadoutEl.classList.toggle('overlay-active', this.tools.showPowerOverlay);
+
+    const overloaded = load > gen;
+    const highLoad = !overloaded && gen > 0 && load >= gen * 0.85;
+    const pct = gen > 0 ? Math.min(100, Math.round((load / gen) * 100)) : load > 0 ? 100 : 0;
+    const barColor = overloaded
+      ? 'var(--signal-danger)'
+      : highLoad
+        ? 'var(--signal-amber)'
+        : 'var(--signal-cyan)';
+
+    this.powerMeterFillEl.style.width = `${pct}%`;
+    this.powerMeterFillEl.style.background = barColor;
+    this.powerNumbersEl.style.color = overloaded ? barColor : 'var(--signal-cyan)';
+
+    this.cameraBadgeEl.textContent = isArch ? 'Architect [Tab]' : 'Pioneer [Tab]';
+    this.cameraBadgeEl.classList.toggle('architect', isArch);
+
+    this.btnToggleBotEl.textContent = 'ADA-7 [B]';
+    this.btnToggleBotEl.classList.toggle('active', botActive);
+
+    this.roomCodeTextEl.textContent = roomCode;
   }
 
   private updateBuildingInspector(state: WorldState): void {
-    // Clean up stale building reference if demolished
-    if (this.tools.selectedBuildingId !== null && !state.buildings[this.tools.selectedBuildingId]) {
+    if (
+      this.tools.selectedBuildingId !== null &&
+      !state.buildings[this.tools.selectedBuildingId]
+    ) {
       this.tools.selectedBuildingId = null;
     }
 
-    const preconfigTool =
-      this.tools.activeTool === 'refiner' ||
-      this.tools.activeTool === 'assembler' ||
-      this.tools.activeTool === 'stash_port'
-        ? this.tools.activeTool
-        : null;
-
-    const selectedBuilding: BuildingEntity | null =
-      this.tools.selectedBuildingId !== null
-        ? (state.buildings[this.tools.selectedBuildingId] ?? null)
-        : null;
-
-    // Show pre-placement config if a configurable build tool is actively held (unless inspecting same machine type)
-    const showPreconfig =
-      preconfigTool !== null && (!selectedBuilding || selectedBuilding.type !== preconfigTool);
-
-    if (!selectedBuilding && !showPreconfig) {
-      if (this.inspectorActive) {
-        this.inspectorActive = false;
-        this.applyDrawerCollapsed(this.userDrawerCollapsedPref);
-      }
+    if (this.tools.selectedBuildingId === null) {
       if (this.lastInspectorSig !== 'hidden') {
         this.lastInspectorSig = 'hidden';
         this.lastInspectorLiveSig = '';
@@ -1141,87 +961,16 @@ export class HudController {
       return;
     }
 
-    // Auto-collapse #side-drawer-body when #building-inspector opens so they never crush vertically
-    if (!this.inspectorActive) {
-      this.inspectorActive = true;
-      this.applyDrawerCollapsed(true);
-    }
+    const b: BuildingEntity | undefined = state.buildings[this.tools.selectedBuildingId];
+    if (!b) return;
 
     this.inspectorEl.classList.remove('hidden');
 
-    if (showPreconfig && preconfigTool) {
-      const def = BUILDINGS[preconfigTool];
-      const selectedRecipe =
-        this.tools.selectedRecipeByMachine[preconfigTool] ?? defaultRecipeForBuilding(preconfigTool);
-      const stashVal = (this.tools.selectedStashFilter ?? '') as ItemId | '';
-      const structSig = `pre:${preconfigTool}:${selectedRecipe ?? ''}:${stashVal}:${state.techTier}:${state.bootstrapDone ? 1 : 0}`;
-
-      if (structSig === this.lastInspectorSig) return;
-      this.lastInspectorSig = structSig;
-      this.lastInspectorLiveSig = '';
-
-      let controlHtml = '';
-      if (preconfigTool === 'refiner' || preconfigTool === 'assembler') {
-        const options = Object.values(RECIPES)
-          .filter((r) => r.machine === preconfigTool && isRecipeUnlocked(state, r.id))
-          .map(
-            (r) =>
-              `<option value="${r.id}" ${r.id === selectedRecipe ? 'selected' : ''}>${escapeHtml(r.name)} (${Math.round((60 / r.craftTime) * r.outputCount)}/m)</option>`
-          )
-          .join('');
-        controlHtml = `
-          <div class="inspector-row">
-            <span class="section-kicker" style="margin-bottom:0;">DEFAULT PLACEMENT RECIPE</span>
-            <select class="inspector-select" data-action="preconfig-recipe" data-machine="${preconfigTool}">
-              ${options}
-            </select>
-            ${this.renderRecipePreviewStrip(selectedRecipe)}
-          </div>
-        `;
-      } else if (preconfigTool === 'stash_port') {
-        const itemOptions = ALL_ITEM_IDS.map(
-          (id) =>
-            `<option value="${id}" ${stashVal === id ? 'selected' : ''}>Source \u2192 Output ${escapeHtml(ITEMS[id].name)}</option>`
-        ).join('');
-        const stashPreview =
-          stashVal && ITEMS[stashVal]
-            ? `<div class="inspector-recipe-preview"><span class="recipe-io-chip">Depot</span><span class="recipe-arrow">${renderChevronSvg(12)}</span><span class="recipe-io-chip">${renderItemIcon(stashVal, 16)}<span>${escapeHtml(ITEMS[stashVal].name)}</span></span></div>`
-            : `<div class="inspector-recipe-preview"><span class="recipe-io-chip">Belt Input</span><span class="recipe-arrow">${renderChevronSvg(12)}</span><span class="recipe-io-chip">Shared Depot</span></div>`;
-        controlHtml = `
-          <div class="inspector-row">
-            <span class="section-kicker" style="margin-bottom:0;">DEFAULT STASH I/O MODE</span>
-            <select class="inspector-select" data-action="preconfig-stash">
-              <option value="" ${stashVal === '' ? 'selected' : ''}>Sink \u2192 Store in Depot</option>
-              ${itemOptions}
-            </select>
-            ${stashPreview}
-          </div>
-        `;
-      }
-
-      this.inspectorEl.innerHTML = `
-        <div class="section-kicker">PLACEMENT CONFIG</div>
-        <div class="gear-header">
-          <span class="gear-title-wrap">${renderToolIcon(preconfigTool, 18)}<span>${escapeHtml(def.name)}</span></span>
-          <span class="badge-owned tabular">${def.powerDrawKw} kW</span>
-        </div>
-        <p class="gear-benefit insp-summary">${escapeHtml(def.summary.replace(/->/g, '\u2192'))}</p>
-        ${controlHtml}
-        <button type="button" class="hud-btn subtle insp-close-btn" data-action="close-inspector">
-          Close [Esc]
-        </button>
-      `;
-      return;
-    }
-
-    if (!selectedBuilding) return;
-
-    const b = selectedBuilding;
     const def = BUILDINGS[b.type];
     const coreSig = b.coreOutFilters ? b.coreOutFilters.map((x) => x ?? '').join(',') : '';
-    const structSig = `b:${b.id}:${b.type}:${b.recipeId ?? ''}:${b.filterItem ?? ''}:${coreSig}:${state.techTier}:${state.bootstrapDone ? 1 : 0}`;
+    const iconTok = this.iconStateToken();
+    const structSig = `b:${b.id}:${b.type}:${b.recipeId ?? ''}:${b.filterItem ?? ''}:${coreSig}:${state.techTier}:${state.bootstrapDone ? 1 : 0}:${iconTok}`;
 
-    // Only rebuild controls DOM when building identity or selected recipe/filter configuration changes!
     if (structSig !== this.lastInspectorSig) {
       this.lastInspectorSig = structSig;
       this.lastInspectorLiveSig = '';
@@ -1229,42 +978,63 @@ export class HudController {
       let controlsHtml = '';
       if (b.type === 'refiner' || b.type === 'assembler') {
         const curRecipe = b.recipeId ?? defaultRecipeForBuilding(b.type);
-        const options = Object.values(RECIPES)
+        const recipeRows = Object.values(RECIPES)
           .filter((r) => r.machine === b.type && isRecipeUnlocked(state, r.id))
-          .map(
-            (r) =>
-              `<option value="${r.id}" ${r.id === curRecipe ? 'selected' : ''}>${escapeHtml(r.name)} (${Math.round((60 / r.craftTime) * r.outputCount)}/m)</option>`
-          )
+          .map((r) => {
+            const inIcons = Object.entries(r.inputs)
+              .map(
+                ([id, qty]) =>
+                  `${renderTexturedIconHtml(`item:${id as ItemId}`, 20, ITEMS[id as ItemId].name)}<span>${qty}</span>`
+              )
+              .join('<span class="codex-arrow">+</span>');
+            const outRate = Math.round((60 / r.craftTime) * r.outputCount);
+            const active = r.id === curRecipe ? 'active' : '';
+            return `
+              <button
+                type="button"
+                class="insp-recipe-btn ${active}"
+                data-action="pick-recipe"
+                data-building-id="${b.id}"
+                data-machine="${b.type}"
+                data-recipe-id="${r.id}"
+              >
+                <span>${escapeHtml(r.name)}</span>
+                <span class="insp-recipe-flow tabular">
+                  ${inIcons}
+                  <span class="codex-arrow">&rarr;</span>
+                  ${renderTexturedIconHtml(`item:${r.output}`, 20, ITEMS[r.output].name)}
+                  <strong>${outRate}/m</strong>
+                </span>
+              </button>
+            `;
+          })
           .join('');
+
         controlsHtml = `
           <div class="inspector-row">
-            <span class="section-kicker" style="margin-bottom:0;">ACTIVE RECIPE</span>
-            <select
-              class="inspector-select"
-              data-action="config-recipe"
-              data-building-id="${b.id}"
-              data-machine="${b.type}"
-            >
-              ${options}
-            </select>
-            ${this.renderRecipePreviewStrip(curRecipe)}
+            <div class="insp-section-label">SELECT RECIPE</div>
+            <div class="insp-recipe-list">${recipeRows}</div>
           </div>
         `;
       } else if (b.type === 'stash_port') {
         const curFilter = b.filterItem ?? '';
         const itemOptions = ALL_ITEM_IDS.map(
           (id) =>
-            `<option value="${id}" ${curFilter === id ? 'selected' : ''}>Source \u2192 Output ${escapeHtml(ITEMS[id].name)}</option>`
+            `<option value="${id}" ${curFilter === id ? 'selected' : ''}>Source &rarr; ${escapeHtml(ITEMS[id].name)}</option>`
         ).join('');
+        const activeIcon =
+          curFilter && ITEMS[curFilter]
+            ? `<span class="spout-active-item">${renderTexturedIconHtml(`item:${curFilter}`, 18, ITEMS[curFilter].name)}<span>${escapeHtml(ITEMS[curFilter].short)}</span></span>`
+            : '<span class="spout-closed-tag">SINK TO DEPOT</span>';
+
         controlsHtml = `
           <div class="inspector-row">
-            <span class="section-kicker" style="margin-bottom:0;">WIRELESS DEPOT PROTOCOL</span>
-            <select
-              class="inspector-select"
-              data-action="config-stash"
-              data-building-id="${b.id}"
-            >
-              <option value="" ${curFilter === '' ? 'selected' : ''}>Sink \u2192 Store in Depot</option>
+            <div class="spout-label-row">
+              <span class="insp-section-label">WIRELESS PROTOCOL</span>
+              ${activeIcon}
+            </div>
+            <select class="inspector-select" data-action="config-stash" data-building-id="${b.id}">
+              <option value="" ${curFilter === '' ? 'selected' : ''}>Sink &rarr; Store in Shared Depot</option>
               ${itemOptions}
             </select>
           </div>
@@ -1276,11 +1046,11 @@ export class HudController {
             const cur = filters[dir] ?? '';
             const opts = ALL_ITEM_IDS.map(
               (id) =>
-                `<option value="${id}" ${cur === id ? 'selected' : ''}>Output \u2192 ${escapeHtml(ITEMS[id].name)}</option>`
+                `<option value="${id}" ${cur === id ? 'selected' : ''}>Output &rarr; ${escapeHtml(ITEMS[id].name)}</option>`
             ).join('');
             const spoutBadge =
               cur && ITEMS[cur]
-                ? `<span class="spout-active-item">${renderItemIcon(cur, 14)}<span>${escapeHtml(ITEMS[cur].short)}</span></span>`
+                ? `<span class="spout-active-item">${renderTexturedIconHtml(`item:${cur}`, 16, ITEMS[cur].name)}<span>${escapeHtml(ITEMS[cur].short)}</span></span>`
                 : '<span class="spout-closed-tag">IN ONLY</span>';
             return `
               <div class="inspector-row">
@@ -1302,29 +1072,35 @@ export class HudController {
           })
           .join('');
         controlsHtml = `
-          <div class="spouts-group">
-            <div class="section-kicker" style="margin-bottom:1px;">DIRECTIONAL DEPOT SPOUTS</div>
+          <div class="inspector-row">
+            <div class="insp-section-label">DIRECTIONAL OUTPUT SPOUTS</div>
             ${spouts}
           </div>
         `;
       }
 
+      const demolishBtn = def.buildable
+        ? `<button type="button" class="hud-btn danger" data-action="demolish-inspected" data-building-id="${b.id}">Demolish</button>`
+        : '';
+
       this.inspectorEl.innerHTML = `
-        <div class="section-kicker">FACILITY INSPECTOR</div>
-        <div class="gear-header">
-          <span class="gear-title-wrap">${renderToolIcon(b.type, 18)}<span>${escapeHtml(def.name)}</span></span>
-          <span data-insp-status class="insp-status-tag"></span>
+        <div class="insp-head">
+          <div class="insp-tex-icon">${renderTexturedIconHtml(`building:${b.type}`, 36, def.name)}</div>
+          <div class="insp-title-col">
+            <div class="insp-kicker">FACILITY INSPECTOR</div>
+            <div class="insp-name">${escapeHtml(def.name)}</div>
+            <div data-insp-status class="insp-status-tag"></div>
+          </div>
         </div>
-        <p class="gear-benefit insp-summary">${escapeHtml(def.summary.replace(/->/g, '\u2192'))}</p>
         <div data-insp-buffers class="insp-buffers-box"></div>
         ${controlsHtml}
-        <button type="button" class="hud-btn subtle insp-close-btn" data-action="close-inspector">
-          Close [Esc]
-        </button>
+        <div class="insp-actions-row">
+          ${demolishBtn}
+          <button type="button" class="hud-btn subtle" data-action="close-inspector">Close [Esc]</button>
+        </div>
       `;
     }
 
-    // Update live telemetry buffers with crisp SVG icons without touching <select> elements
     const inEntries = (Object.entries(b.inputs) as Array<[ItemId, number | undefined]>).filter(
       ([, count]) => (count ?? 0) > 0
     );
@@ -1337,29 +1113,31 @@ export class HudController {
           : null;
     const outCount = b.outputItem && b.outputCount > 0 ? b.outputCount : b.beltItem ? 1 : 0;
     const pct = Math.round(b.progress * 100);
-    const liveSig = `${b.status}:${b.powered ? 1 : 0}:${Math.ceil(b.hp)}:${inSig}:${outItem ?? 'none'}:${outCount}:${pct}:${state.spireCoresDelivered}`;
+    const liveSig = `${b.status}:${b.powered ? 1 : 0}:${Math.ceil(b.hp)}:${inSig}:${outItem ?? 'none'}:${outCount}:${pct}:${state.spireCoresDelivered}:${iconTok}`;
 
     if (liveSig !== this.lastInspectorLiveSig) {
       this.lastInspectorLiveSig = liveSig;
       const statusEl = this.inspectorEl.querySelector<HTMLElement>('[data-insp-status]');
       const bufEl = this.inspectorEl.querySelector<HTMLElement>('[data-insp-buffers]');
+
       if (statusEl) {
         const st = formatStatusLabel(b.status, b.powered);
-        statusEl.textContent = st.text;
+        statusEl.textContent = `${st.text}${def.powerDrawKw > 0 ? ` · ${def.powerDrawKw} kW` : ''}`;
         statusEl.style.color = st.color;
       }
+
       if (bufEl) {
         if (b.type === 'orbital_spire') {
           bufEl.innerHTML = `
             <div class="insp-io-line">
-              <span class="recipe-io-chip">${renderItemIcon('stabilizer_core', 16)}<span class="tabular">${state.spireCoresDelivered} / 20</span><span>Cores</span></span>
+              <span class="insp-io-side">${renderTexturedIconHtml('item:stabilizer_core', 18, 'Stabilizer Core')}<strong class="tabular">${state.spireCoresDelivered} / 20</strong><span>Cores</span></span>
               <span class="tabular">HP ${Math.ceil(b.hp)}/${b.maxHp}</span>
             </div>
           `;
         } else if (b.type === 'anchor_core' || b.type === 'outpost_alpha') {
           bufEl.innerHTML = `
             <div class="insp-io-line">
-              <span>Shared Depot Hub Linked</span>
+              <span>Shared Depot Linked</span>
               <span class="tabular">HP ${Math.ceil(b.hp)}/${b.maxHp}</span>
             </div>
           `;
@@ -1369,22 +1147,22 @@ export class HudController {
               ? inEntries
                   .map(
                     ([id, count]) =>
-                      `<span class="recipe-io-chip">${renderItemIcon(id, 16)}<span class="tabular">${count}</span><span>${escapeHtml(ITEMS[id].short)}</span></span>`
+                      `<span class="insp-io-side">${renderTexturedIconHtml(`item:${id}`, 18, ITEMS[id].name)}<strong class="tabular">${count}</strong></span>`
                   )
                   .join(' ')
-              : '<span class="insp-empty">Empty</span>';
+              : '<span class="insp-io-tag">Empty</span>';
 
           const outMarkup =
             outItem && outCount > 0
-              ? `<span class="recipe-io-chip">${renderItemIcon(outItem, 16)}<span class="tabular">${outCount}</span><span>${escapeHtml(ITEMS[outItem].short)}</span></span>`
-              : '<span class="insp-empty">Empty</span>';
+              ? `<span class="insp-io-side">${renderTexturedIconHtml(`item:${outItem}`, 18, ITEMS[outItem].name)}<strong class="tabular">${outCount}</strong></span>`
+              : '<span class="insp-io-tag">Empty</span>';
 
           bufEl.innerHTML = `
             <div class="insp-io-line">
               <span class="insp-io-side"><span class="insp-io-tag">IN</span>${inMarkup}</span>
-              <span class="recipe-arrow">${renderChevronSvg(12)}</span>
+              <span class="codex-arrow">&rarr;</span>
               <span class="insp-io-side"><span class="insp-io-tag">OUT</span>${outMarkup}</span>
-              <span class="insp-cycle tabular">${pct}%</span>
+              <span class="tabular">${pct}%</span>
             </div>
             <div class="insp-progress-track"><div class="insp-progress-fill" style="width:${pct}%"></div></div>
           `;
@@ -1393,183 +1171,497 @@ export class HudController {
     }
   }
 
-  private updateBlueprintBar(state: WorldState): void {
-    const activeBpId = this.tools.activeBlueprint?.id ?? '';
-    const copyActive = this.tools.activeTool === 'copy_bp' ? '1' : '0';
-    const sig = `${copyActive}|${activeBpId}|${state.blueprints.map((b) => `${b.id}:${b.name}`).join('|')}`;
+  private updateActiveBlueprintBanner(): void {
+    const bp = this.tools.activeBlueprint;
+    const sig = bp ? `${bp.id}:${this.tools.rotation}` : 'none';
+    if (sig === this.lastBpBannerSig) return;
+    this.lastBpBannerSig = sig;
 
-    if (sig === this.lastBpSig) return;
-    this.lastBpSig = sig;
+    if (!bp) {
+      this.activeBpBannerEl.classList.add('hidden');
+      return;
+    }
 
-    const chips = state.blueprints
-      .map((bp) => {
-        const isActive = bp.id === activeBpId;
+    this.activeBpBannerEl.classList.remove('hidden');
+    const dirTag = DIR_SHORT_LABELS[this.tools.rotation];
+    this.activeBpBannerEl.innerHTML = `
+      <span>Stamping <strong>${escapeHtml(bp.name)}</strong> [${dirTag} &middot; R]</span>
+      <button type="button" class="bp-cancel-mini" data-action="cancel-blueprint">Cancel [Esc]</button>
+    `;
+  }
+
+  private updateQuickbelt(state: WorldState): void {
+    const totalStock = ALL_ITEM_IDS.reduce((sum, id) => sum + (state.depot[id] ?? 0), 0);
+    const activeKey = this.tools.activeBlueprint
+      ? `bp:${this.tools.activeBlueprint.id}`
+      : `tool:${this.tools.activeTool ?? 'inspect'}`;
+
+    const slotsSig = Array.from({ length: 8 }, (_, i) => {
+      const entry = this.tools.quickbar[i] ?? null;
+      if (!entry) return 'empty';
+      if (entry === 'inspect' || entry === 'demolish' || entry === 'copy_bp') {
+        return entry;
+      }
+      const unlocked = isBuildingUnlocked(state, entry) ? 1 : 0;
+      const count = computeCraftableCount(state, entry);
+      return `${entry}:${unlocked}:${count}`;
+    }).join('|');
+
+    const sig = `${this.iconStateToken()}|${activeKey}|rot:${this.tools.rotation}|inv:${this.tools.inventoryOpen ? 1 : 0}|stock:${totalStock}|${slotsSig}`;
+    if (sig === this.lastQuickbeltSig) return;
+    this.lastQuickbeltSig = sig;
+
+    const rotLabel = DIR_SHORT_LABELS[this.tools.rotation];
+
+    const slotsHtml = Array.from({ length: 8 }, (_, idx) => {
+      const entry = this.tools.quickbar[idx] ?? null;
+      const keyNum = idx + 1;
+
+      if (!entry) {
         return `
           <button
             type="button"
-            class="bp-chip ${isActive ? 'active' : ''}"
-            data-action="select-bp"
-            data-bp-id="${escapeHtml(bp.id)}"
-            title="Shared by ${escapeHtml(bp.author)} (${bp.entries.length} facilities)"
+            class="qbelt-slot is-empty"
+            data-action="quickbelt-slot"
+            data-slot-index="${idx}"
+            title="Empty Quick-Belt Slot [${keyNum}] — Click to assign from Inventory"
           >
-            ${escapeHtml(bp.name)}
+            <span class="qbelt-key">${keyNum}</span>
+            <span class="qbelt-caption">Empty [${keyNum}]</span>
+          </button>
+        `;
+      }
+
+      const isActive = this.isEntryActive(entry);
+      const isBuild = entry !== 'inspect' && entry !== 'demolish' && entry !== 'copy_bp';
+      const unlocked = !isBuild || isBuildingUnlocked(state, entry);
+      const label = entryDisplayName(entry);
+
+      let qtyBadge = '';
+      if (isBuild) {
+        const count = computeCraftableCount(state, entry);
+        const qtyClass =
+          entry === 'anchor_core' && count > 0
+            ? 'is-ready'
+            : count === 0
+              ? 'is-zero'
+              : '';
+        qtyBadge = `<span class="qbelt-qty tabular ${qtyClass}">&times;${count}</span>`;
+      }
+
+      const rotBadge =
+        isActive && isBuild
+          ? `<span class="qbelt-rot" title="Press [R] to rotate">${rotLabel} [R]</span>`
+          : '';
+
+      const classes = [
+        'qbelt-slot',
+        isActive ? 'active' : '',
+        entry === 'demolish' ? 'is-demolish' : '',
+        !unlocked ? 'is-locked' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      return `
+        <button
+          type="button"
+          class="${classes}"
+          data-action="quickbelt-slot"
+          data-slot-index="${idx}"
+          title="${escapeHtml(label)} [${keyNum}]"
+        >
+          <span class="qbelt-key">${keyNum}</span>
+          ${rotBadge}
+          <span class="qbelt-art">${renderTexturedIconHtml(quickbarThumbId(entry), 46, label)}</span>
+          ${qtyBadge}
+          <span class="qbelt-caption">${escapeHtml(label)}</span>
+        </button>
+      `;
+    }).join('');
+
+    this.quickbeltEl.innerHTML = `
+      <div class="qbelt-slots-row">${slotsHtml}</div>
+      <div class="qbelt-divider" aria-hidden="true"></div>
+      <button
+        id="btn-open-inventory"
+        type="button"
+        class="qbelt-backpack-btn ${this.tools.inventoryOpen ? 'active' : ''}"
+        data-action="toggle-inventory"
+        title="Open Pioneer Inventory &amp; Fabrication Satchel [I]"
+      >
+        <span class="backpack-top">
+          <span class="backpack-key">I</span>
+          <span class="backpack-stock tabular">${totalStock}</span>
+        </span>
+        <span class="backpack-art">${renderTexturedIconHtml('tool:inventory', 30, 'Inventory')}</span>
+        <span class="backpack-label">INVENTORY</span>
+      </button>
+    `;
+  }
+
+  private updateInventoryModal(state: WorldState): void {
+    const isOpen = this.tools.inventoryOpen;
+    if (isOpen !== this.lastInvOpen) {
+      this.lastInvOpen = isOpen;
+      this.inventoryModalEl.classList.toggle('hidden', !isOpen);
+      if (!isOpen) {
+        this.hoveredInventoryEntry = null;
+        return;
+      }
+      this.lastInvBodySig = '';
+    }
+
+    if (!isOpen) return;
+
+    const tab = this.tools.inventoryTab;
+    if (tab !== this.lastInvTab) {
+      this.lastInvTab = tab;
+      this.lastInvBodySig = '';
+    }
+
+    const tabButtons = this.inventoryTabsEl.querySelectorAll<HTMLButtonElement>('.inv-tab-btn');
+    for (const btn of tabButtons) {
+      const match = btn.dataset.invTab === tab;
+      btn.classList.toggle('active', match);
+      btn.setAttribute('aria-selected', String(match));
+    }
+
+    this.inventoryTierBadgeEl.textContent = `TIER ${state.techTier}`;
+
+    if (tab === 'kits') {
+      this.renderKitsTab(state);
+    } else if (tab === 'materials') {
+      this.renderMaterialsTab(state);
+    } else if (tab === 'armory') {
+      this.renderArmoryTab(state);
+    } else {
+      this.renderCodexTab(state);
+    }
+  }
+
+  private renderKitsTab(state: WorldState): void {
+    const unlockedBuildings = BUILDABLE_KIT_ORDER.filter((t) => isBuildingUnlocked(state, t));
+    const pacDeployed = hasAnchorCoreDeployedOrQueued(state);
+    const qbSig = this.tools.quickbar.map((x) => x ?? '_').join(',');
+    const activeSig = this.tools.activeBlueprint
+      ? `bp:${this.tools.activeBlueprint.id}`
+      : `t:${this.tools.activeTool ?? 'inspect'}`;
+    const countsSig = unlockedBuildings
+      .map((t) => `${t}:${computeCraftableCount(state, t)}`)
+      .join(',');
+
+    const sig = `kits|${this.iconStateToken()}|${pacDeployed ? 1 : 0}|${qbSig}|${activeSig}|${countsSig}`;
+    if (sig === this.lastInvBodySig) return;
+    this.lastInvBodySig = sig;
+
+    const toolCardsHtml = HANDHELD_TOOLS.map((tool) => {
+      const slotIdx = this.tools.quickbar.indexOf(tool.entry);
+      const slotBadge =
+        slotIdx !== -1 ? `<span class="kit-slot-pill">[${slotIdx + 1}]</span>` : '';
+      const equipped = this.isEntryActive(tool.entry) ? 'is-equipped' : '';
+      return `
+        <button
+          type="button"
+          class="kit-card ${equipped}"
+          data-action="equip-kit"
+          data-kit-entry="${tool.entry}"
+        >
+          ${slotBadge}
+          <div class="kit-portrait">${renderTexturedIconHtml(quickbarThumbId(tool.entry), 64, tool.name)}</div>
+          <div class="kit-info">
+            <div class="kit-top-row">
+              <span class="kit-name">${escapeHtml(tool.name)}</span>
+              <span class="kit-dim-badge">${escapeHtml(tool.badge)}</span>
+            </div>
+            <div class="kit-desc">${escapeHtml(tool.summary)}</div>
+          </div>
+        </button>
+      `;
+    }).join('');
+
+    const kitCardsHtml = unlockedBuildings
+      .map((type) => {
+        const def = BUILDINGS[type];
+        const slotIdx = this.tools.quickbar.indexOf(type);
+        const slotBadge =
+          slotIdx !== -1 ? `<span class="kit-slot-pill">[${slotIdx + 1}]</span>` : '';
+        const equipped = this.isEntryActive(type) ? 'is-equipped' : '';
+        const count = computeCraftableCount(state, type);
+
+        let craftBadge = '';
+        let disabledClass = '';
+        if (type === 'anchor_core') {
+          if (pacDeployed) {
+            craftBadge = '<span class="kit-craft-badge is-deployed">DEPLOYED</span>';
+            disabledClass = 'is-disabled';
+          } else {
+            craftBadge = '<span class="kit-craft-badge">&times;1 KIT READY</span>';
+          }
+        } else {
+          craftBadge = `<span class="kit-craft-badge tabular ${count === 0 ? 'is-zero' : ''}">Craftable: &times;${count}</span>`;
+        }
+
+        return `
+          <button
+            type="button"
+            class="kit-card ${equipped} ${disabledClass}"
+            data-action="equip-kit"
+            data-kit-entry="${type}"
+          >
+            ${slotBadge}
+            <div class="kit-portrait">${renderTexturedIconHtml(`building:${type}`, 64, def.name)}</div>
+            <div class="kit-info">
+              <div class="kit-top-row">
+                <span class="kit-name">${escapeHtml(def.name)}</span>
+                <span class="kit-dim-badge tabular">${def.w}&times;${def.h}</span>
+              </div>
+              <div class="kit-meta-row">
+                <div class="cost-chip-group">${renderTexturedCostChips(def.cost, state.depot, 16, true)}</div>
+                ${craftBadge}
+              </div>
+            </div>
           </button>
         `;
       })
       .join('');
 
-    this.blueprintBarEl.innerHTML = `
-      <button
-        type="button"
-        class="bp-chip ${this.tools.activeTool === 'copy_bp' ? 'active' : ''}"
-        data-action="copy-bp"
-        title="Drag a box over built facilities to save a Shared Team Blueprint [C]"
-      >
-        Copy Module [C]
-      </button>
-      ${chips}
+    this.inventoryBodyEl.innerHTML = `
+      <section>
+        <div class="inv-section-title">
+          <span>HANDHELD PIONEER TOOLS</span>
+          <span>Hover + [1–8] Bind Slot</span>
+        </div>
+        <div class="kits-grid">${toolCardsHtml}</div>
+      </section>
+      <section>
+        <div class="inv-section-title">
+          <span>AVAILABLE FABRICATION KITS (${unlockedBuildings.length})</span>
+          <span>Click to Equip &amp; Place</span>
+        </div>
+        <div class="kits-grid">${kitCardsHtml}</div>
+      </section>
     `;
   }
 
-  private updateBuildHotbar(state: WorldState): void {
-    const activeKey = this.tools.activeBlueprint
-      ? `bp:${this.tools.activeBlueprint.id}`
-      : `tool:${this.tools.activeTool ?? 'inspect'}`;
+  private renderMaterialsTab(state: WorldState): void {
+    const depotSig = ALL_ITEM_IDS.map(
+      (id) => `${id}:${state.depot[id] ?? 0}:${Math.round(state.depotRates[id] ?? 0)}`
+    ).join('|');
+    const sig = `mats|${this.iconStateToken()}|${depotSig}`;
+    if (sig === this.lastInvBodySig) return;
+    this.lastInvBodySig = sig;
 
-    const slotStates = HOTBAR_BUILDING_ORDER.map((t) => {
-      const def = BUILDINGS[t];
-      const unlocked = isBuildingUnlocked(state, t) ? '1' : '0';
-      const afford = canAffordCost(state.depot, def.cost) ? '1' : '0';
-      const partBits = Object.entries(def.cost)
-        .map(([itemKey, qty]) => ((state.depot[itemKey as ItemId] ?? 0) >= (qty ?? 0) ? '1' : '0'))
-        .join('');
-      return `${unlocked}${afford}${partBits}`;
-    }).join('|');
-
-    const sig = `${activeKey}|${slotStates}|rot:${this.tools.rotation}|t:${state.techTier}|b:${state.bootstrapDone ? 1 : 0}`;
-    if (sig === this.lastHotbarSig) return;
-    this.lastHotbarSig = sig;
-
-    const inspectActive = this.tools.activeTool === null && this.tools.activeBlueprint === null;
-    const demolishActive = this.tools.activeTool === 'demolish';
-
-    const toolsGroupHtml = `
-      <div class="hotbar-group">
-        <div class="hotbar-group-label">Tools</div>
-        <div class="hotbar-group-slots">
-          <button
-            type="button"
-            class="tool-slot ${inspectActive ? 'active' : ''}"
-            data-action="select-tool"
-            data-tool="inspect"
-            title="Inspect facilities, configure recipes/spouts, harvest nodes, or fire blaster [Esc]"
-          >
-            <div class="tool-top"><span class="tool-key">Esc</span><span class="tool-dim">ACT</span></div>
-            <div class="tool-icon-wrap">${renderToolIcon('inspect', 22)}</div>
-            <div class="tool-name">Inspect</div>
-            <div class="tool-cost">Select</div>
-          </button>
-          <button
-            type="button"
-            class="tool-slot ${demolishActive ? 'active demolish-mode' : ''}"
-            data-action="select-tool"
-            data-tool="demolish"
-            title="Demolish built facilities (100% refund) or cancel ghosts [X]"
-          >
-            <div class="tool-top"><span class="tool-key">X</span><span class="tool-dim">DEL</span></div>
-            <div class="tool-icon-wrap">${renderToolIcon('demolish', 22)}</div>
-            <div class="tool-name">Demolish</div>
-            <div class="tool-cost">Refund</div>
-          </button>
-        </div>
-      </div>
-    `;
-
-    const buildSlotsHtml = HOTBAR_BUILDING_ORDER.map((type) => {
-      const def = BUILDINGS[type];
-      const unlocked = isBuildingUnlocked(state, type);
-      const affordable = unlocked && canAffordCost(state.depot, def.cost);
-      const active = this.tools.activeBlueprint === null && this.tools.activeTool === type;
-
-      let costHtml = '';
-      if (!unlocked) {
-        const lockText =
-          def.requireBootstrap && !state.bootstrapDone
-            ? 'Phase 1'
-            : `Tier ${def.unlockTier}`;
-        costHtml = `<span class="tool-lock-tag">${escapeHtml(lockText)}</span>`;
-      } else {
-        costHtml = renderInlineCostChips(def.cost, state.depot, 12, false);
-      }
-
-      const catClass =
-        def.category === 'logistics'
-          ? 'logistics'
-          : def.category === 'production'
-            ? 'production'
-            : 'power';
-
-      const stateClasses = [
-        'tool-slot',
-        `cat-${catClass}`,
-        active ? 'active' : '',
-        unlocked ? '' : 'locked',
-        unlocked && !affordable ? 'unaffordable' : '',
-      ]
-        .filter(Boolean)
-        .join(' ');
-
-      const fullCostTooltip = formatCostSummary(def.cost);
+    const cardsHtml = ALL_ITEM_IDS.map((id) => {
+      const def = ITEMS[id];
+      const qty = state.depot[id] ?? 0;
+      const rate = Math.round(state.depotRates[id] ?? 0);
+      const undiscovered = qty === 0 && rate === 0;
+      const catLabel =
+        def.category === 'raw'
+          ? 'Raw Ore'
+          : def.category === 'processed'
+            ? 'Processed'
+            : 'Component';
 
       return `
-        <button
-          type="button"
-          class="${stateClasses}"
-          data-action="select-tool"
-          data-tool="${type}"
-          title="${escapeHtml(def.name)} [${escapeHtml(def.hotkey ?? '')}] — Cost: ${escapeHtml(fullCostTooltip)} — ${escapeHtml(def.summary.replace(/->/g, '\u2192'))}"
-        >
-          <div class="tool-top">
-            <span class="tool-key">${escapeHtml(def.hotkey ?? '')}</span>
-            <span class="tool-dim"><i class="cat-pip ${catClass}" aria-hidden="true"></i>${def.w}&times;${def.h}</span>
+        <div class="mat-card ${undiscovered ? 'is-undiscovered' : ''}">
+          <div class="mat-portrait">
+            ${renderTexturedIconHtml(`item:${id}`, 64, def.name)}
+            <span class="mat-qty-badge tabular">${qty}</span>
           </div>
-          <div class="tool-icon-wrap">${renderToolIcon(type, 22)}</div>
-          <div class="tool-name">${escapeHtml(shortHotbarName(def))}</div>
-          <div class="tool-cost">${costHtml}</div>
-        </button>
+          <div class="mat-info">
+            <div class="mat-name">${escapeHtml(def.name)}</div>
+            <span class="mat-cat-badge cat-${def.category}">${catLabel}</span>
+            <div class="mat-rate tabular ${rate > 0 ? '' : 'idle'}">
+              ${rate > 0 ? `+${rate}/m` : '0/m'}
+            </div>
+          </div>
+        </div>
       `;
     }).join('');
 
-    const buildGroupHtml = `
-      <div class="hotbar-divider" aria-hidden="true"></div>
-      <div class="hotbar-group">
-        <div class="hotbar-group-label build-legend">
-          <span>Build [1–=]</span>
-          <span class="cat-legend">
-            <span class="cat-legend-item"><i class="cat-pip logistics" aria-hidden="true"></i>Logistics</span>
-            <span class="cat-legend-item"><i class="cat-pip production" aria-hidden="true"></i>Production</span>
-            <span class="cat-legend-item"><i class="cat-pip power" aria-hidden="true"></i>Power &amp; Defense</span>
-          </span>
+    this.inventoryBodyEl.innerHTML = `
+      <section>
+        <div class="inv-section-title">
+          <span>SHARED EXPEDITION DEPOT SPECIMENS (11)</span>
+          <span>Live Rolling Throughput</span>
         </div>
-        <div class="hotbar-group-slots">${buildSlotsHtml}</div>
-      </div>
+        <div class="materials-grid">${cardsHtml}</div>
+      </section>
     `;
-
-    this.buildHotbarEl.innerHTML = toolsGroupHtml + buildGroupHtml;
   }
 
-  private collectHudObstacleRects(): DOMRect {
+  private renderArmoryTab(state: WorldState): void {
+    const gears = Object.values(ARMORY_GEAR);
+    const gearSig = gears
+      .map((g) => {
+        const owned = state.unlockedGear[g.id] ? 1 : 0;
+        const afford = canAffordCost(state.depot, g.cost) ? 1 : 0;
+        const stockBits = Object.keys(g.cost)
+          .map((k) => state.depot[k as ItemId] ?? 0)
+          .join(',');
+        return `${g.id}:${owned}:${afford}:${stockBits}`;
+      })
+      .join('|');
+    const bpSig = state.blueprints.map((b) => `${b.id}:${b.name}`).join('|');
+    const activeBpId = this.tools.activeBlueprint?.id ?? '';
+
+    const sig = `armory|${this.iconStateToken()}|t:${state.techTier}|${activeBpId}|${gearSig}|${bpSig}`;
+    if (sig === this.lastInvBodySig) return;
+    this.lastInvBodySig = sig;
+
+    const gearCardsHtml = gears
+      .map((g) => {
+        const owned = state.unlockedGear[g.id];
+        const tierLocked = g.unlockTier > state.techTier;
+        const affordable = canAffordCost(state.depot, g.cost);
+
+        let actionHtml = '';
+        if (!owned) {
+          if (tierLocked) {
+            actionHtml = `
+              <div class="gear-action-bar">
+                <div class="cost-chip-group">${renderTexturedCostChips(g.cost, undefined, 18, true)}</div>
+                <span class="badge-locked">Unlocks Tier ${g.unlockTier}</span>
+              </div>
+            `;
+          } else {
+            actionHtml = `
+              <div class="gear-action-bar">
+                <div class="cost-chip-group">${renderTexturedCostChips(g.cost, state.depot, 18, true)}</div>
+                <button
+                  type="button"
+                  class="hud-btn primary"
+                  data-action="unlock-gear"
+                  data-gear-id="${g.id}"
+                  ${affordable ? '' : 'disabled'}
+                >
+                  Equip / Craft for Squad
+                </button>
+              </div>
+            `;
+          }
+        }
+
+        return `
+          <div class="gear-card-v2">
+            <div class="gear-portrait">${renderTexturedIconHtml(`gear:${g.id}`, 64, g.name)}</div>
+            <div class="gear-body">
+              <div class="gear-head-row">
+                <span class="gear-title">${escapeHtml(g.name)}</span>
+                ${
+                  owned
+                    ? '<span class="badge-owned">EQUIPPED</span>'
+                    : `<span class="badge-locked">TIER ${g.unlockTier}</span>`
+                }
+              </div>
+              <p class="gear-desc">${escapeHtml(g.benefit)}</p>
+              ${actionHtml}
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const bpCardsHtml = state.blueprints
+      .map((bp) => {
+        const isActive = bp.id === activeBpId;
+        return `
+          <button
+            type="button"
+            class="bp-card ${isActive ? 'active' : ''}"
+            data-action="stamp-blueprint"
+            data-bp-id="${escapeHtml(bp.id)}"
+          >
+            ${renderTexturedIconHtml('tool:copy_bp', 44, bp.name)}
+            <div class="bp-card-meta">
+              <span class="bp-card-name">${escapeHtml(bp.name)}</span>
+              <span class="bp-card-sub">${bp.entries.length} pcs &middot; ${escapeHtml(bp.author)}</span>
+            </div>
+          </button>
+        `;
+      })
+      .join('');
+
+    this.inventoryBodyEl.innerHTML = `
+      <section>
+        <div class="inv-section-title">
+          <span>SQUAD EXOSUIT &amp; DRONE UPGRADES</span>
+          <span>Shared Across All Pioneers</span>
+        </div>
+        <div class="armory-grid">${gearCardsHtml}</div>
+      </section>
+      <section>
+        <div class="inv-section-title">
+          <span>SHARED TEAM BLUEPRINTS (${state.blueprints.length})</span>
+          <button type="button" class="bp-cancel-mini" data-action="start-copy-bp">+ Copy Module [C]</button>
+        </div>
+        <div class="blueprints-grid">${bpCardsHtml}</div>
+      </section>
+    `;
+  }
+
+  private renderCodexTab(state: WorldState): void {
+    const sig = `codex|${this.iconStateToken()}|t:${state.techTier}|b:${state.bootstrapDone ? 1 : 0}`;
+    if (sig === this.lastInvBodySig) return;
+    this.lastInvBodySig = sig;
+
+    const cardsHtml = Object.values(RECIPES)
+      .map((r) => {
+        const unlocked = isRecipeUnlocked(state, r.id);
+        const inputsHtml = Object.entries(r.inputs)
+          .map(([id, qty]) => {
+            const itemId = id as ItemId;
+            const def = ITEMS[itemId];
+            return `
+              <span class="codex-io-pill">
+                ${renderTexturedIconHtml(`item:${itemId}`, 32, def.name)}
+                <span class="tabular">${qty}&times; ${escapeHtml(def.short)}</span>
+              </span>
+            `;
+          })
+          .join('<span class="codex-arrow">+</span>');
+
+        const outDef = ITEMS[r.output];
+        const outPerMin = Math.round((60 / r.craftTime) * r.outputCount);
+        const machineName = r.machine === 'refiner' ? 'Refiner' : 'Assembler';
+        const tierBadge = unlocked
+          ? `<span class="codex-rate-tag tabular">${outPerMin}/m &middot; ${machineName} &middot; Tier ${r.unlockTier}</span>`
+          : `<span class="badge-locked">Locked &middot; ${r.requireBootstrap && !state.bootstrapDone ? 'Phase 1' : `Tier ${r.unlockTier}`}</span>`;
+
+        return `
+          <div class="codex-card ${unlocked ? '' : 'is-locked'}">
+            <div class="codex-head">
+              <span class="codex-name">${escapeHtml(r.name)}</span>
+              ${tierBadge}
+            </div>
+            <div class="codex-flow">
+              ${inputsHtml}
+              <span class="codex-arrow">&rarr;</span>
+              <span class="codex-io-pill is-output">
+                ${renderTexturedIconHtml(`item:${r.output}`, 32, outDef.name)}
+                <span class="tabular">${r.outputCount}&times; ${escapeHtml(outDef.name)}</span>
+              </span>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    this.inventoryBodyEl.innerHTML = `
+      <section>
+        <div class="inv-section-title">
+          <span>AIC INDUSTRIAL RECIPE CODEX</span>
+          <span>2 Miners (60/m) = 1 Belt = 2 Refiners</span>
+        </div>
+        <div class="codex-grid">${cardsHtml}</div>
+      </section>
+    `;
+  }
+
+  private collectHudObstacleRects(): void {
     this.hudObstacleRects.length = 0;
-
-    const topRect = this.topbarEl.getBoundingClientRect();
-    this.hudObstacleRects.push(topRect);
-
-    // Keep left/right rail & toast top offset dynamically cleared below #hud-topbar if it wraps
-    const desiredTopOffset = Math.max(66, Math.round(topRect.bottom + 10));
-    if (desiredTopOffset !== this.lastTopbarOffsetPx && topRect.height > 0) {
-      this.lastTopbarOffsetPx = desiredTopOffset;
-      document.documentElement.style.setProperty('--topbar-offset', `${desiredTopOffset}px`);
-    }
 
     const pushIfVisible = (el: HTMLElement | null): void => {
       if (!el || el.classList.contains('hidden')) return;
@@ -1579,27 +1671,23 @@ export class HudController {
       }
     };
 
-    pushIfVisible(this.waveBannerEl);
-    pushIfVisible(this.contractCardEl);
+    pushIfVisible(this.objectivePillEl);
     pushIfVisible(this.coopRosterEl);
-    pushIfVisible(this.panelTabsEl);
-    pushIfVisible(this.sideDrawerEl);
+    pushIfVisible(this.statusPillEl);
     pushIfVisible(this.inspectorEl);
     pushIfVisible(this.minimapPanelEl);
-    pushIfVisible(this.blueprintBarEl);
-    pushIfVisible(this.buildHotbarEl);
-
-    return topRect;
+    pushIfVisible(this.activeBpBannerEl);
+    pushIfVisible(this.quickbeltEl);
   }
 
   private isWorldBoxOccluded(left: number, top: number, right: number, bottom: number): boolean {
     for (let i = 0; i < this.hudObstacleRects.length; i++) {
       const r = this.hudObstacleRects[i];
       if (
-        left < r.right + 2 &&
-        right > r.left - 2 &&
-        top < r.bottom + 2 &&
-        bottom > r.top - 2
+        left < r.right + 4 &&
+        right > r.left - 4 &&
+        top < r.bottom + 4 &&
+        bottom > r.top - 4
       ) {
         return true;
       }
@@ -1614,9 +1702,8 @@ export class HudController {
     const centerX = vw * 0.5;
     const centerY = vh * 0.5;
 
-    const topbarRect = this.collectHudObstacleRects();
-    const rightRailOpen = !this.drawerCollapsed || !this.inspectorEl.classList.contains('hidden');
-    const panelTabsRect = this.panelTabsEl.getBoundingClientRect();
+    this.collectHudObstacleRects();
+    const inspectorOpen = !this.inspectorEl.classList.contains('hidden');
 
     for (const item of labels) {
       this.seenLabelIds.add(item.id);
@@ -1650,7 +1737,6 @@ export class HudController {
 
       const accentColor = item.color || (isPing ? '#f59e0b' : '#38bdf8');
 
-      // Ensure pooled DOM element exists and has up-to-date text before measuring width/height
       if (!entry) {
         const el = document.createElement('div');
         el.className = isPing ? 'world-tag ping' : 'world-tag';
@@ -1680,7 +1766,7 @@ export class HudController {
           lastDir: '',
           lastTransform: '',
           lastOpacity: '1',
-          cachedW: el.offsetWidth || 156,
+          cachedW: el.offsetWidth || 140,
           cachedH: el.offsetHeight || 24,
           visible: true,
         };
@@ -1697,7 +1783,7 @@ export class HudController {
         if (entry.lastText !== item.text) {
           entry.lastText = item.text;
           entry.textEl.textContent = item.text;
-          entry.cachedW = entry.el.offsetWidth || 156;
+          entry.cachedW = entry.el.offsetWidth || 140;
           entry.cachedH = entry.el.offsetHeight || 24;
         }
       }
@@ -1707,39 +1793,23 @@ export class HudController {
       let opacityStr = '1';
 
       if (isPing) {
-        // Account for the ~16px directional glyph width when computing safe inner bounds
-        const baseW = entry.cachedW || entry.el.offsetWidth || 160;
+        const baseW = entry.cachedW || entry.el.offsetWidth || 140;
         const baseH = entry.cachedH || entry.el.offsetHeight || 24;
-        const estClampedHalfW = (baseW + (entry.lastDir ? 0 : 16)) * 0.5;
+        const halfW = (baseW + 16) * 0.5;
         const halfH = baseH * 0.5;
 
-        const leftMargin = vw > 960 ? 324 : 272;
-        const rightMargin = vw > 960 ? (rightRailOpen ? 340 : 24) : 24;
-
-        const rawLeftSafe = leftMargin + estClampedHalfW;
-        const rawRightSafe = vw - rightMargin - estClampedHalfW;
-        const minX = rawLeftSafe <= rawRightSafe ? rawLeftSafe : (rawLeftSafe + rawRightSafe) * 0.5;
-        const maxX = rawLeftSafe <= rawRightSafe ? rawRightSafe : minX;
-
-        const rawTopSafe = Math.max(74, Math.ceil(topbarRect.bottom) + 10) + halfH;
-        const rawBottomSafe = vh - 178 - halfH;
-        const minY = rawTopSafe <= rawBottomSafe ? rawTopSafe : (rawTopSafe + rawBottomSafe) * 0.5;
-        const maxY = rawTopSafe <= rawBottomSafe ? rawBottomSafe : minY;
+        const minX = 20 + halfW;
+        const maxX = Math.max(minX, vw - (inspectorOpen ? 328 : 20) - halfW);
+        const minY = 62 + halfH;
+        const maxY = Math.max(minY, vh - 96 - halfH);
 
         const onScreenCenterY = py - halfH;
-        const hitsCollapsedTabs =
-          !rightRailOpen &&
-          panelTabsRect.width > 0 &&
-          px + estClampedHalfW > panelTabsRect.left - 6 &&
-          py - baseH < panelTabsRect.bottom + 6;
-
         const outOfSafeBox =
           !inFront ||
           px < minX ||
           px > maxX ||
           onScreenCenterY < minY ||
-          onScreenCenterY > maxY ||
-          hitsCollapsedTabs;
+          onScreenCenterY > maxY;
 
         if (outOfSafeBox) {
           isClamped = true;
@@ -1764,15 +1834,6 @@ export class HudController {
           px = Math.max(minX, Math.min(maxX, originX + dx * scale));
           py = Math.max(minY, Math.min(maxY, originY + dy * scale));
 
-          if (
-            !rightRailOpen &&
-            panelTabsRect.width > 0 &&
-            px + estClampedHalfW > panelTabsRect.left - 6 &&
-            py - halfH < panelTabsRect.bottom + 6
-          ) {
-            py = Math.min(maxY, Math.max(py, panelTabsRect.bottom + 8 + halfH));
-          }
-
           if (tx <= ty) {
             dirIndicator = dx < 0 ? '\u25C0' : '\u25B6';
           } else {
@@ -1790,7 +1851,11 @@ export class HudController {
 
         const outOfEdges =
           tagLeft < 6 || tagRight > vw - 6 || tagTop < 6 || tagBottom > vh - 6;
-        if (outOfEdges || this.isWorldBoxOccluded(tagLeft, tagTop, tagRight, tagBottom)) {
+        if (
+          this.tools.inventoryOpen ||
+          outOfEdges ||
+          this.isWorldBoxOccluded(tagLeft, tagTop, tagRight, tagBottom)
+        ) {
           opacityStr = '0';
         }
       }
@@ -1801,36 +1866,14 @@ export class HudController {
           : 'world-tag ping'
         : 'world-tag';
 
-      let dimsDirty = false;
       if (entry.lastClassName !== className) {
         entry.lastClassName = className;
         entry.el.className = className;
-        dimsDirty = true;
       }
       if (entry.lastDir !== dirIndicator) {
         entry.lastDir = dirIndicator;
         entry.dirEl.textContent = dirIndicator;
         entry.dirEl.style.display = dirIndicator ? 'inline-block' : 'none';
-        dimsDirty = true;
-      }
-      if (dimsDirty) {
-        entry.cachedW = entry.el.offsetWidth || entry.cachedW;
-        entry.cachedH = entry.el.offsetHeight || entry.cachedH;
-        if (isClamped) {
-          const exactHalfW = entry.cachedW * 0.5;
-          const exactHalfH = entry.cachedH * 0.5;
-          const leftMargin = vw > 960 ? 324 : 272;
-          const rightMargin = vw > 960 ? (rightRailOpen ? 340 : 24) : 24;
-          const exactMinX = Math.min(leftMargin + exactHalfW, vw * 0.5);
-          const exactMaxX = Math.max(vw - rightMargin - exactHalfW, vw * 0.5);
-          const exactMinY = Math.min(
-            Math.max(74, Math.ceil(topbarRect.bottom) + 10) + exactHalfH,
-            vh * 0.5
-          );
-          const exactMaxY = Math.max(vh - 178 - exactHalfH, vh * 0.5);
-          px = Math.max(exactMinX, Math.min(exactMaxX, px));
-          py = Math.max(exactMinY, Math.min(exactMaxY, py));
-        }
       }
 
       const anchorOffset = isClamped ? 'translate(-50%, -50%)' : 'translate(-50%, -100%)';

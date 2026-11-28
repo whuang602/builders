@@ -165,8 +165,11 @@ export function updatePowerNetwork(state: WorldState): void {
     }
   }
 
-  // Check coverage and compute generation vs load
-  let generatedKw = CORE_BASE_POWER_KW + (state.outpostReclaimed ? OUTPOST_BONUS_POWER_KW : 0);
+  // Check coverage and compute generation vs load (120 kW Core power comes online once Anchor Core is deployed!)
+  const hasAnchorCore = nodes.some((n) => n.type === 'anchor_core');
+  let generatedKw =
+    (hasAnchorCore ? CORE_BASE_POWER_KW : 0) +
+    (state.outpostReclaimed ? OUTPOST_BONUS_POWER_KW : 0);
   let consumedKw = 0;
 
   for (const b of Object.values(state.buildings)) {

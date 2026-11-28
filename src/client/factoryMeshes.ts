@@ -3,6 +3,7 @@ import {
   BELT_SPEED,
   DIR_DX,
   DIR_DZ,
+  inBounds,
   oppositeDir,
   rotateDir,
   TURRET_RANGE,
@@ -32,6 +33,7 @@ import {
   createUvBoxGeometry,
   createUvCylinderGeometry,
   type FacilityAtlasCellId,
+  getAtlasUvRect,
   remapGeometryToAtlasCell,
 } from './uvAtlas.ts';
 
@@ -42,8 +44,61 @@ const MAX_HEAT_RINGS = 192;
 const MAX_SPARKS = 512;
 const CARGO_VISUAL_SCALE = 1.14;
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
+const BELT_SPLINE_SEGMENTS = 14;
+const BELT_PEAK_BANK_RAD = 0.145;
 
-function dirToRotY(dir: Dir): number {
+export type BeltRelIn = 'rear' | 'left' | 'right';
+
+export interface BeltShapeSpec {
+  relIn: BeltRelIn;
+  primaryInDir: Dir;
+  hasLeftMerge: boolean;
+  hasRightMerge: boolean;
+  qDyEntry: number;
+  qDyExit: number;
+  key: string;
+}
+
+export interface VirtualBeltEntry {
+  x: number;
+  z: number;
+  type: BuildingType;
+  dir: Dir;
+}
+
+export interface BeltSplineWorldPose {
+  wx: number;
+  wy: number;
+  wz: number;
+  tx: number;
+  ty: number;
+  tz: number;
+  ux: number;
+  uy: number;
+  uz: number;
+  pitchX: number;
+  yaw: number;
+  rollZ: number;
+}
+
+interface LocalSplineSample {
+  px: number;
+  py: number;
+  pz: number;
+  tx: number;
+  ty: number;
+  tz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  ux: number;
+  uy: number;
+  uz: number;
+  horizSpeed: number;
+  bankRad: number;
+}
+
+export function dirToRotY(dir: Dir): number {
   switch (dir) {
     case 0:
       return 0;
@@ -54,6 +109,1088 @@ function dirToRotY(dir: Dir): number {
     case 3:
       return Math.PI * 0.5;
   }
+}
+
+export function quantizeBeltDeltaY(dy: number): number {
+  const clamped = THREE.MathUtils.clamp(dy, -1.4, 1.4);
+  const q = Math.round(clamped * 50) / 50;
+  return Object.is(q, -0) ? 0 : q;
+}
+
+function doesEntityOutputToward(
+  type: BuildingType,
+  dir: Dir,
+  feedDir: Dir,
+  coreOutFilters?: [ItemId | null, ItemId | null, ItemId | null, ItemId | null],
+  bridgeNS?: BeltLaneItem | null,
+  bridgeEW?: BeltLaneItem | null,
+  upstreamCheck?: (checkDir: Dir) => boolean
+): boolean {
+  switch (type) {
+    case 'belt':
+    case 'merger':
+    case 'mining_rig':
+    case 'refiner':
+    case 'assembler':
+    case 'planter':
+    case 'stash_port':
+      return dir === feedDir;
+    case 'splitter':
+      return feedDir !== oppositeDir(dir);
+    case 'belt_bridge': {
+      const isNS = feedDir === 0 || feedDir === 2;
+      if (isNS && bridgeNS && oppositeDir(bridgeNS.fromDir) === feedDir) {
+        return true;
+      }
+      if (!isNS && bridgeEW && oppositeDir(bridgeEW.fromDir) === feedDir) {
+        return true;
+      }
+      if (upstreamCheck && upstreamCheck(feedDir)) {
+        return true;
+      }
+      return dir === feedDir;
+    }
+    case 'anchor_core':
+    case 'outpost_alpha':
+      return Boolean(coreOutFilters?.[feedDir]);
+    default:
+      return false;
+  }
+}
+
+function doesTileOutputInDir(
+  state: WorldState,
+  tx: number,
+  tz: number,
+  feedDir: Dir,
+  includeGhosts: boolean,
+  virtualEntries?: ReadonlyMap<number, VirtualBeltEntry>,
+  bridgeDepth = 0
+): boolean {
+  if (!inBounds(tx, tz)) return false;
+  const idx = tileIdx(tx, tz);
+
+  const upstreamCheck =
+    bridgeDepth < 2
+      ? (checkDir: Dir): boolean =>
+          doesTileOutputInDir(
+            state,
+            tx - DIR_DX[checkDir],
+            tz - DIR_DZ[checkDir],
+            checkDir,
+            includeGhosts,
+            virtualEntries,
+            bridgeDepth + 1
+          )
+      : undefined;
+
+  if (virtualEntries) {
+    const vEntry = virtualEntries.get(idx);
+    if (vEntry) {
+      return doesEntityOutputToward(
+        vEntry.type,
+        vEntry.dir,
+        feedDir,
+        undefined,
+        null,
+        null,
+        upstreamCheck
+      );
+    }
+  }
+
+  const bId = state.buildingGrid[idx];
+  if (bId > 0) {
+    const b = state.buildings[bId];
+    if (b) {
+      return doesEntityOutputToward(
+        b.type,
+        b.dir,
+        feedDir,
+        b.coreOutFilters,
+        b.bridgeNS,
+        b.bridgeEW,
+        upstreamCheck
+      );
+    }
+  }
+
+  if (includeGhosts) {
+    const gId = state.ghostGrid[idx];
+    if (gId > 0) {
+      const g = state.ghosts[gId];
+      if (g) {
+        return doesEntityOutputToward(
+          g.type,
+          g.dir,
+          feedDir,
+          undefined,
+          null,
+          null,
+          upstreamCheck
+        );
+      }
+    }
+  }
+
+  return false;
+}
+
+export function resolveBeltShapeSpec(
+  state: WorldState,
+  bx: number,
+  bz: number,
+  outDir: Dir,
+  includeGhosts = true,
+  virtualEntries?: ReadonlyMap<number, VirtualBeltEntry>
+): BeltShapeSpec {
+  const rear = oppositeDir(outDir);
+  const left = rotateDir(outDir, 3);
+  const right = rotateDir(outDir, 1);
+
+  const rearFeeds = doesTileOutputInDir(
+    state,
+    bx + DIR_DX[rear],
+    bz + DIR_DZ[rear],
+    outDir,
+    includeGhosts,
+    virtualEntries
+  );
+  const leftFeeds = doesTileOutputInDir(
+    state,
+    bx + DIR_DX[left],
+    bz + DIR_DZ[left],
+    oppositeDir(left),
+    includeGhosts,
+    virtualEntries
+  );
+  const rightFeeds = doesTileOutputInDir(
+    state,
+    bx + DIR_DX[right],
+    bz + DIR_DZ[right],
+    oppositeDir(right),
+    includeGhosts,
+    virtualEntries
+  );
+
+  let relIn: BeltRelIn = 'rear';
+  let primaryInDir: Dir = rear;
+  let hasLeftMerge = false;
+  let hasRightMerge = false;
+
+  if (rearFeeds || (!leftFeeds && !rightFeeds)) {
+    relIn = 'rear';
+    primaryInDir = rear;
+    hasLeftMerge = leftFeeds;
+    hasRightMerge = rightFeeds;
+  } else if (leftFeeds && !rightFeeds) {
+    relIn = 'left';
+    primaryInDir = left;
+  } else if (!leftFeeds && rightFeeds) {
+    relIn = 'right';
+    primaryInDir = right;
+  } else {
+    relIn = 'left';
+    primaryInDir = left;
+    hasRightMerge = true;
+  }
+
+  const cx = bx + 0.5;
+  const cz = bz + 0.5;
+  const baseY = terrainHeightAt(state, cx, cz);
+  const rawDyEntry =
+    terrainHeightAt(state, cx + DIR_DX[primaryInDir] * 0.5, cz + DIR_DZ[primaryInDir] * 0.5) -
+    baseY;
+  const rawDyExit =
+    terrainHeightAt(state, cx + DIR_DX[outDir] * 0.5, cz + DIR_DZ[outDir] * 0.5) - baseY;
+
+  const qDyEntry = quantizeBeltDeltaY(rawDyEntry);
+  const qDyExit = quantizeBeltDeltaY(rawDyExit);
+  const qEntryStr = Math.round(qDyEntry * 50).toString();
+  const qExitStr = Math.round(qDyExit * 50).toString();
+  const key = `belt:${relIn}:${hasLeftMerge ? 1 : 0}:${hasRightMerge ? 1 : 0}:${qEntryStr}:${qExitStr}`;
+
+  return {
+    relIn,
+    primaryInDir,
+    hasLeftMerge,
+    hasRightMerge,
+    qDyEntry,
+    qDyExit,
+    key,
+  };
+}
+
+function evalBeltLocalSplineFrame(
+  relIn: BeltRelIn,
+  qDyEntry: number,
+  qDyExit: number,
+  t: number,
+  out: LocalSplineSample
+): void {
+  const ct = THREE.MathUtils.clamp(t, 0, 1);
+  const omt = 1 - ct;
+
+  // Smooth C1 Hermite / quadratic blending through (0, qDyEntry), (0.5, ~0), (1, qDyExit)
+  // Reduces algebraically to an exact straight ramp line whenever qDyExit === -qDyEntry!
+  const py = omt * omt * qDyEntry + ct * ct * qDyExit;
+  const dyDt = -2 * omt * qDyEntry + 2 * ct * qDyExit;
+
+  let px = 0;
+  let pz = 0.5 - ct;
+  let dxDt = 0;
+  let dzDt = -1;
+  let turnSign = 0;
+
+  if (relIn === 'left' || relIn === 'right') {
+    const sx = relIn === 'left' ? -1 : 1;
+    turnSign = -sx; // +1 for left turn, -1 for right turn
+    const halfPi = Math.PI * 0.5;
+    const theta = ct * halfPi;
+    const sinT = Math.sin(theta);
+    const cosT = Math.cos(theta);
+    px = sx * 0.5 * (1 - sinT);
+    pz = -0.5 * (1 - cosT);
+    dxDt = -sx * 0.5 * halfPi * cosT;
+    dzDt = -0.5 * halfPi * sinT;
+  }
+
+  const horizSpeed = Math.max(1e-5, Math.hypot(dxDt, dzDt));
+  const speed3D = Math.max(1e-5, Math.hypot(dxDt, dyDt, dzDt));
+  const tx = dxDt / speed3D;
+  const ty = dyDt / speed3D;
+  const tz = dzDt / speed3D;
+
+  // Unbanked horizontal Right vector R0 = normalize(T x Up) = normalize((-tz, 0, tx))
+  const r0Len = Math.max(1e-5, Math.hypot(tx, tz));
+  const r0x = -tz / r0Len;
+  const r0z = tx / r0Len;
+
+  // Unbanked Up vector U0 = R0 x T
+  const u0x = -r0z * ty;
+  const u0y = r0z * tx - r0x * tz;
+  const u0z = r0x * ty;
+
+  // Tactile inward banking roll (~8.3° peak at apex, 0.000 at t=0 and t=1) + subtle ramp torsion
+  let bankRad = 0;
+  if (turnSign !== 0) {
+    const slopeTorsion = THREE.MathUtils.clamp((qDyExit - qDyEntry) * 0.08, -0.045, 0.045);
+    bankRad = turnSign * (BELT_PEAK_BANK_RAD + slopeTorsion) * Math.sin(Math.PI * ct);
+  }
+
+  const cosB = Math.cos(bankRad);
+  const sinB = Math.sin(bankRad);
+
+  out.px = px;
+  out.py = py;
+  out.pz = pz;
+  out.tx = tx;
+  out.ty = ty;
+  out.tz = tz;
+  out.rx = r0x * cosB + u0x * sinB;
+  out.ry = u0y * sinB;
+  out.rz = r0z * cosB + u0z * sinB;
+  out.ux = -r0x * sinB + u0x * cosB;
+  out.uy = u0y * cosB;
+  out.uz = -r0z * sinB + u0z * cosB;
+  out.horizSpeed = horizSpeed;
+  out.bankRad = bankRad;
+}
+
+const SCRATCH_POSE_SAMPLE: LocalSplineSample = {
+  px: 0,
+  py: 0,
+  pz: 0,
+  tx: 0,
+  ty: 0,
+  tz: -1,
+  rx: 1,
+  ry: 0,
+  rz: 0,
+  ux: 0,
+  uy: 1,
+  uz: 0,
+  horizSpeed: 1,
+  bankRad: 0,
+};
+
+export function sampleBeltSplineWorldPose(
+  state: WorldState,
+  bx: number,
+  bz: number,
+  outDir: Dir,
+  spec: BeltShapeSpec,
+  t: number,
+  out?: BeltSplineWorldPose
+): BeltSplineWorldPose {
+  evalBeltLocalSplineFrame(spec.relIn, spec.qDyEntry, spec.qDyExit, t, SCRATCH_POSE_SAMPLE);
+  const s = SCRATCH_POSE_SAMPLE;
+
+  const rotY = dirToRotY(outDir);
+  const cosR = Math.cos(rotY);
+  const sinR = Math.sin(rotY);
+
+  const cx = bx + 0.5;
+  const cz = bz + 0.5;
+  const baseY = terrainHeightAt(state, cx, cz);
+
+  const wx = cx + s.px * cosR + s.pz * sinR;
+  const wy = baseY + s.py;
+  const wz = cz - s.px * sinR + s.pz * cosR;
+
+  const wtx = s.tx * cosR + s.tz * sinR;
+  const wty = s.ty;
+  const wtz = -s.tx * sinR + s.tz * cosR;
+
+  const wux = s.ux * cosR + s.uz * sinR;
+  const wuy = s.uy;
+  const wuz = -s.ux * sinR + s.uz * cosR;
+
+  const horizT = Math.max(1e-5, Math.hypot(wtx, wtz));
+  const yaw = Math.atan2(wtx, wtz);
+  const pitchX = -Math.atan2(wty, horizT);
+  // In +Z-forward 'YXZ' item convention, rollZ = -bankRad tilts Up inward!
+  const rollZ = -s.bankRad;
+
+  const target: BeltSplineWorldPose = out ?? {
+    wx: 0,
+    wy: 0,
+    wz: 0,
+    tx: 0,
+    ty: 0,
+    tz: -1,
+    ux: 0,
+    uy: 1,
+    uz: 0,
+    pitchX: 0,
+    yaw: 0,
+    rollZ: 0,
+  };
+  target.wx = wx;
+  target.wy = wy;
+  target.wz = wz;
+  target.tx = wtx;
+  target.ty = wty;
+  target.tz = wtz;
+  target.ux = wux;
+  target.uy = wuy;
+  target.uz = wuz;
+  target.pitchX = pitchX;
+  target.yaw = yaw;
+  target.rollZ = rollZ;
+  return target;
+}
+
+interface MeshAccumulator {
+  positions: number[];
+  normals: number[];
+  uvs: number[];
+}
+
+function pushAccTri(
+  acc: MeshAccumulator,
+  ax: number,
+  ay: number,
+  az: number,
+  anx: number,
+  any: number,
+  anz: number,
+  au: number,
+  av: number,
+  bx: number,
+  by: number,
+  bz: number,
+  bnx: number,
+  bny: number,
+  bnz: number,
+  bu: number,
+  bv: number,
+  cx: number,
+  cy: number,
+  cz: number,
+  cnx: number,
+  cny: number,
+  cnz: number,
+  cu: number,
+  cv: number
+): void {
+  acc.positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+  acc.normals.push(anx, any, anz, bnx, bny, bnz, cnx, cny, cnz);
+  acc.uvs.push(au, av, bu, bv, cu, cv);
+}
+
+function emitSweptBoxTube(
+  acc: MeshAccumulator,
+  samples: readonly LocalSplineSample[],
+  segStart: number,
+  segEnd: number,
+  xL: number,
+  xR: number,
+  yBot: number,
+  yTop: number,
+  topUv: { u0: number; v0: number; u1: number; v1: number },
+  botUv: { u0: number; v0: number; u1: number; v1: number },
+  leftUv: { u0: number; v0: number; u1: number; v1: number },
+  rightUv: { u0: number; v0: number; u1: number; v1: number },
+  capUv: { u0: number; v0: number; u1: number; v1: number },
+  capStart: boolean,
+  capEnd: boolean
+): void {
+  const segCount = Math.max(1, segEnd - segStart);
+
+  // Helper to emit one longitudinal quad strip for profile edge (xA, yA) -> (xB, yB)
+  // Outward normal in (R, U) is (-dy, +dx) normalized!
+  const emitEdgeStrip = (
+    xA: number,
+    yA: number,
+    xB: number,
+    yB: number,
+    rect: { u0: number; v0: number; u1: number; v1: number }
+  ): void => {
+    const dx = xB - xA;
+    const dy = yB - yA;
+    const len = Math.max(1e-6, Math.hypot(dx, dy));
+    const nr = -dy / len;
+    const nu = dx / len;
+
+    for (let i = segStart; i < segEnd; i++) {
+      const s0 = samples[i];
+      const s1 = samples[i + 1];
+
+      const v0 = rect.v0 + ((i - segStart) / segCount) * (rect.v1 - rect.v0);
+      const v1 = rect.v0 + ((i + 1 - segStart) / segCount) * (rect.v1 - rect.v0);
+
+      const a0x = s0.px + xA * s0.rx + yA * s0.ux;
+      const a0y = s0.py + xA * s0.ry + yA * s0.uy;
+      const a0z = s0.pz + xA * s0.rz + yA * s0.uz;
+
+      const b0x = s0.px + xB * s0.rx + yB * s0.ux;
+      const b0y = s0.py + xB * s0.ry + yB * s0.uy;
+      const b0z = s0.pz + xB * s0.rz + yB * s0.uz;
+
+      const a1x = s1.px + xA * s1.rx + yA * s1.ux;
+      const a1y = s1.py + xA * s1.ry + yA * s1.uy;
+      const a1z = s1.pz + xA * s1.rz + yA * s1.uz;
+
+      const b1x = s1.px + xB * s1.rx + yB * s1.ux;
+      const b1y = s1.py + xB * s1.ry + yB * s1.uy;
+      const b1z = s1.pz + xB * s1.rz + yB * s1.uz;
+
+      const n0x = nr * s0.rx + nu * s0.ux;
+      const n0y = nr * s0.ry + nu * s0.uy;
+      const n0z = nr * s0.rz + nu * s0.uz;
+
+      const n1x = nr * s1.rx + nu * s1.ux;
+      const n1y = nr * s1.ry + nu * s1.uy;
+      const n1z = nr * s1.rz + nu * s1.uz;
+
+      pushAccTri(
+        acc,
+        a0x,
+        a0y,
+        a0z,
+        n0x,
+        n0y,
+        n0z,
+        rect.u0,
+        v0,
+        a1x,
+        a1y,
+        a1z,
+        n1x,
+        n1y,
+        n1z,
+        rect.u0,
+        v1,
+        b1x,
+        b1y,
+        b1z,
+        n1x,
+        n1y,
+        n1z,
+        rect.u1,
+        v1
+      );
+      pushAccTri(
+        acc,
+        a0x,
+        a0y,
+        a0z,
+        n0x,
+        n0y,
+        n0z,
+        rect.u0,
+        v0,
+        b1x,
+        b1y,
+        b1z,
+        n1x,
+        n1y,
+        n1z,
+        rect.u1,
+        v1,
+        b0x,
+        b0y,
+        b0z,
+        n0x,
+        n0y,
+        n0z,
+        rect.u1,
+        v0
+      );
+    }
+  };
+
+  // Top (+U), Right (+R), Bottom (-U), Left (-R)
+  emitEdgeStrip(xL, yTop, xR, yTop, topUv);
+  emitEdgeStrip(xR, yTop, xR, yBot, rightUv);
+  emitEdgeStrip(xR, yBot, xL, yBot, botUv);
+  emitEdgeStrip(xL, yBot, xL, yTop, leftUv);
+
+  const emitCap = (s: LocalSplineSample, isEnd: boolean): void => {
+    const nx = isEnd ? s.tx : -s.tx;
+    const ny = isEnd ? s.ty : -s.ty;
+    const nz = isEnd ? s.tz : -s.tz;
+
+    const blx = s.px + xL * s.rx + yBot * s.ux;
+    const bly = s.py + xL * s.ry + yBot * s.uy;
+    const blz = s.pz + xL * s.rz + yBot * s.uz;
+
+    const brx = s.px + xR * s.rx + yBot * s.ux;
+    const bry = s.py + xR * s.ry + yBot * s.uy;
+    const brz = s.pz + xR * s.rz + yBot * s.uz;
+
+    const trx = s.px + xR * s.rx + yTop * s.ux;
+    const tryY = s.py + xR * s.ry + yTop * s.uy;
+    const trz = s.pz + xR * s.rz + yTop * s.uz;
+
+    const tlx = s.px + xL * s.rx + yTop * s.ux;
+    const tly = s.py + xL * s.ry + yTop * s.uy;
+    const tlz = s.pz + xL * s.rz + yTop * s.uz;
+
+    if (!isEnd) {
+      pushAccTri(
+        acc,
+        blx,
+        bly,
+        blz,
+        nx,
+        ny,
+        nz,
+        capUv.u0,
+        capUv.v0,
+        brx,
+        bry,
+        brz,
+        nx,
+        ny,
+        nz,
+        capUv.u1,
+        capUv.v0,
+        trx,
+        tryY,
+        trz,
+        nx,
+        ny,
+        nz,
+        capUv.u1,
+        capUv.v1
+      );
+      pushAccTri(
+        acc,
+        blx,
+        bly,
+        blz,
+        nx,
+        ny,
+        nz,
+        capUv.u0,
+        capUv.v0,
+        trx,
+        tryY,
+        trz,
+        nx,
+        ny,
+        nz,
+        capUv.u1,
+        capUv.v1,
+        tlx,
+        tly,
+        tlz,
+        nx,
+        ny,
+        nz,
+        capUv.u0,
+        capUv.v1
+      );
+    } else {
+      pushAccTri(
+        acc,
+        blx,
+        bly,
+        blz,
+        nx,
+        ny,
+        nz,
+        capUv.u0,
+        capUv.v0,
+        trx,
+        tryY,
+        trz,
+        nx,
+        ny,
+        nz,
+        capUv.u1,
+        capUv.v1,
+        brx,
+        bry,
+        brz,
+        nx,
+        ny,
+        nz,
+        capUv.u1,
+        capUv.v0
+      );
+      pushAccTri(
+        acc,
+        blx,
+        bly,
+        blz,
+        nx,
+        ny,
+        nz,
+        capUv.u0,
+        capUv.v0,
+        tlx,
+        tly,
+        tlz,
+        nx,
+        ny,
+        nz,
+        capUv.u0,
+        capUv.v1,
+        trx,
+        tryY,
+        trz,
+        nx,
+        ny,
+        nz,
+        capUv.u1,
+        capUv.v1
+      );
+    }
+  };
+
+  if (capStart) emitCap(samples[segStart], false);
+  if (capEnd) emitCap(samples[segEnd], true);
+}
+
+function appendTransformedGeo(acc: MeshAccumulator, geo: THREE.BufferGeometry): void {
+  const nonIdx = geo.index ? geo.toNonIndexed() : geo;
+  if (!nonIdx.getAttribute('normal')) {
+    nonIdx.computeVertexNormals();
+  }
+  const pos = nonIdx.getAttribute('position') as THREE.BufferAttribute;
+  const norm = nonIdx.getAttribute('normal') as THREE.BufferAttribute;
+  const uv = nonIdx.getAttribute('uv') as THREE.BufferAttribute;
+
+  for (let i = 0; i < pos.count; i++) {
+    acc.positions.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+    acc.normals.push(norm.getX(i), norm.getY(i), norm.getZ(i));
+    acc.uvs.push(uv.getX(i), uv.getY(i));
+  }
+
+  if (nonIdx !== geo) nonIdx.dispose();
+  geo.dispose();
+}
+
+function buildBufferGeoFromAcc(acc: MeshAccumulator): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(acc.positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(acc.normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(acc.uvs, 2));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+export function createBeltSplineGeometries(spec: BeltShapeSpec): {
+  treadGeo: THREE.BufferGeometry;
+  frameGeo: THREE.BufferGeometry;
+} {
+  const samples: LocalSplineSample[] = [];
+  for (let i = 0; i <= BELT_SPLINE_SEGMENTS; i++) {
+    const s: LocalSplineSample = {
+      px: 0,
+      py: 0,
+      pz: 0,
+      tx: 0,
+      ty: 0,
+      tz: -1,
+      rx: 1,
+      ry: 0,
+      rz: 0,
+      ux: 0,
+      uy: 1,
+      uz: 0,
+      horizSpeed: 1,
+      bankRad: 0,
+    };
+    evalBeltLocalSplineFrame(
+      spec.relIn,
+      spec.qDyEntry,
+      spec.qDyExit,
+      i / BELT_SPLINE_SEGMENTS,
+      s
+    );
+    samples.push(s);
+  }
+
+  const treadAcc: MeshAccumulator = { positions: [], normals: [], uvs: [] };
+  const frameAcc: MeshAccumulator = { positions: [], normals: [], uvs: [] };
+
+  // 1. Continuous 14-segment Rubberized Scrolling Tread (width 0.74m, thickness 0.09m, top y(t) + 0.10m)
+  const fullTreadUv = { u0: 0, v0: 0, u1: 1, v1: 1 };
+  const sideEdgeTreadUv = { u0: 0.04, v0: 0, u1: 0.14, v1: 1 };
+  emitSweptBoxTube(
+    treadAcc,
+    samples,
+    0,
+    BELT_SPLINE_SEGMENTS,
+    -0.37,
+    0.37,
+    0.01,
+    0.1,
+    fullTreadUv,
+    fullTreadUv,
+    sideEdgeTreadUv,
+    sideEdgeTreadUv,
+    sideEdgeTreadUv,
+    true,
+    true
+  );
+
+  const cobaltRect = getAtlasUvRect('cobalt_clean_plate');
+  const ivoryRect = getAtlasUvRect('ivory_clean_trim');
+  const stealthRect = getAtlasUvRect('carbon_stealth_plate');
+  const conduitRect = getAtlasUvRect('aether_conduit');
+
+  const insetRect = (
+    r: { u0: number; v0: number; u1: number; v1: number },
+    fu0: number,
+    fu1: number,
+    fv0 = 0.04,
+    fv1 = 0.96
+  ) => {
+    const su = r.u1 - r.u0;
+    const sv = r.v1 - r.v0;
+    return {
+      u0: r.u0 + fu0 * su,
+      u1: r.u0 + fu1 * su,
+      v0: r.v0 + fv0 * sv,
+      v1: r.v0 + fv1 * sv,
+    };
+  };
+
+  const cobaltStripUv = insetRect(cobaltRect, 0.15, 0.85);
+  const ivoryStripUv = insetRect(ivoryRect, 0.18, 0.82);
+  const stealthStripUv = insetRect(stealthRect, 0.15, 0.85);
+
+  // 2. Swept Sub-Deck Chassis Pan under tread (seals underside on elevated/sloped ramps)
+  emitSweptBoxTube(
+    frameAcc,
+    samples,
+    0,
+    BELT_SPLINE_SEGMENTS,
+    -0.39,
+    0.39,
+    -0.004,
+    0.014,
+    stealthStripUv,
+    stealthStripUv,
+    cobaltStripUv,
+    cobaltStripUv,
+    stealthStripUv,
+    true,
+    true
+  );
+
+  // 3. Swept Cobalt-Steel Side Channels (`cobalt_clean_plate`) & Ivory/Titanium Top Guide Rails (`ivory_clean_trim` at +0.165m)
+  const emitSideChannelSpan = (
+    side: -1 | 1,
+    s0: number,
+    s1: number,
+    capA: boolean,
+    capB: boolean
+  ): void => {
+    if (s1 <= s0) return;
+    const chXL = side < 0 ? -0.452 : 0.37;
+    const chXR = side < 0 ? -0.37 : 0.452;
+    emitSweptBoxTube(
+      frameAcc,
+      samples,
+      s0,
+      s1,
+      chXL,
+      chXR,
+      0.0,
+      0.146,
+      cobaltStripUv,
+      stealthStripUv,
+      cobaltStripUv,
+      cobaltStripUv,
+      cobaltStripUv,
+      capA,
+      capB
+    );
+
+    const railXL = side < 0 ? -0.443 : 0.379;
+    const railXR = side < 0 ? -0.379 : 0.443;
+    emitSweptBoxTube(
+      frameAcc,
+      samples,
+      s0,
+      s1,
+      railXL,
+      railXR,
+      0.146,
+      0.184,
+      ivoryStripUv,
+      cobaltStripUv,
+      ivoryStripUv,
+      ivoryStripUv,
+      ivoryStripUv,
+      capA,
+      capB
+    );
+  };
+
+  for (const side of [-1, 1] as const) {
+    const hasMerge = side < 0 ? spec.hasLeftMerge : spec.hasRightMerge;
+    if (!hasMerge) {
+      emitSideChannelSpan(side, 0, BELT_SPLINE_SEGMENTS, true, true);
+      // 2 exterior machined side stiffener ribs at segments 3..4 and 10..11
+      for (const ribSeg of [3, 10]) {
+        const ribXL = side < 0 ? -0.482 : 0.452;
+        const ribXR = side < 0 ? -0.452 : 0.482;
+        emitSweptBoxTube(
+          frameAcc,
+          samples,
+          ribSeg,
+          ribSeg + 1,
+          ribXL,
+          ribXR,
+          0.012,
+          0.138,
+          ivoryStripUv,
+          stealthStripUv,
+          cobaltStripUv,
+          cobaltStripUv,
+          cobaltStripUv,
+          true,
+          true
+        );
+      }
+    } else {
+      // Leave clean open merge throat in outer rail across segments 2..12 where tributary chute joins!
+      emitSideChannelSpan(side, 0, 2, true, true);
+      emitSideChannelSpan(side, 12, BELT_SPLINE_SEGMENTS, true, true);
+    }
+  }
+
+  // 4. Optional Curved Tributary Feeder Chutes (`hasLeftMerge` / `hasRightMerge`)
+  const addTributaryChute = (side: -1 | 1): void => {
+    const subSegs = 6;
+    const subSamples: LocalSplineSample[] = [];
+    const targetY = samples[10].py - 0.004;
+    const halfPi = Math.PI * 0.5;
+    const rSub = 0.34;
+
+    for (let m = 0; m <= subSegs; m++) {
+      const u = m / subSegs;
+      const theta = u * halfPi;
+      const sinT = Math.sin(theta);
+      const cosT = Math.cos(theta);
+
+      const px = side * (0.5 - rSub * sinT);
+      const pz = -rSub * (1 - cosT);
+      const py = u * u * targetY;
+
+      const dx = -side * rSub * halfPi * cosT;
+      const dz = -rSub * halfPi * sinT;
+      const dy = 2 * u * targetY;
+      const len3 = Math.max(1e-5, Math.hypot(dx, dy, dz));
+      const tx = dx / len3;
+      const ty = dy / len3;
+      const tz = dz / len3;
+
+      const rLen = Math.max(1e-5, Math.hypot(tx, tz));
+      const rx = -tz / rLen;
+      const rz = tx / rLen;
+      const ux = -rz * ty;
+      const uy = rz * tx - rx * tz;
+      const uz = rx * ty;
+
+      subSamples.push({
+        px,
+        py,
+        pz,
+        tx,
+        ty,
+        tz,
+        rx,
+        ry: 0,
+        rz,
+        ux,
+        uy,
+        uz,
+        horizSpeed: Math.hypot(dx, dz),
+        bankRad: 0,
+      });
+    }
+
+    const tribTreadUv = { u0: 0.06, v0: 0, u1: 0.94, v1: 0.65 };
+    emitSweptBoxTube(
+      treadAcc,
+      subSamples,
+      0,
+      subSegs,
+      -0.31,
+      0.31,
+      0.008,
+      0.096,
+      tribTreadUv,
+      tribTreadUv,
+      sideEdgeTreadUv,
+      sideEdgeTreadUv,
+      sideEdgeTreadUv,
+      true,
+      true
+    );
+
+    // Upstream/South cheek rail curving smoothly from tile border into main belt's rear rail stub
+    const southIsRight = side < 0;
+    const rXL = southIsRight ? 0.31 : -0.382;
+    const rXR = southIsRight ? 0.382 : -0.31;
+    emitSweptBoxTube(
+      frameAcc,
+      subSamples,
+      0,
+      3,
+      rXL,
+      rXR,
+      0.0,
+      0.144,
+      cobaltStripUv,
+      stealthStripUv,
+      cobaltStripUv,
+      cobaltStripUv,
+      cobaltStripUv,
+      true,
+      true
+    );
+    emitSweptBoxTube(
+      frameAcc,
+      subSamples,
+      0,
+      3,
+      southIsRight ? 0.318 : -0.374,
+      southIsRight ? 0.374 : -0.318,
+      0.144,
+      0.18,
+      ivoryStripUv,
+      cobaltStripUv,
+      ivoryStripUv,
+      ivoryStripUv,
+      ivoryStripUv,
+      true,
+      true
+    );
+
+    // Downstream/North entry collar + `aether_conduit` merge lip indicator
+    const fXL = southIsRight ? -0.382 : 0.31;
+    const fXR = southIsRight ? -0.31 : 0.382;
+    emitSweptBoxTube(
+      frameAcc,
+      subSamples,
+      0,
+      2,
+      fXL,
+      fXR,
+      0.0,
+      0.144,
+      cobaltStripUv,
+      stealthStripUv,
+      cobaltStripUv,
+      cobaltStripUv,
+      cobaltStripUv,
+      true,
+      true
+    );
+    emitSweptBoxTube(
+      frameAcc,
+      subSamples,
+      0,
+      2,
+      southIsRight ? -0.374 : 0.318,
+      southIsRight ? -0.318 : 0.374,
+      0.144,
+      0.18,
+      insetRect(conduitRect, 0.2, 0.8),
+      cobaltStripUv,
+      ivoryStripUv,
+      ivoryStripUv,
+      ivoryStripUv,
+      true,
+      true
+    );
+  };
+
+  if (spec.hasLeftMerge) addTributaryChute(-1);
+  if (spec.hasRightMerge) addTributaryChute(1);
+
+  // 5. Two Grounded Cobalt Support Stanchions reaching down to min(0, dyEntry, dyExit)
+  const groundFloorY = Math.min(0, spec.qDyEntry, spec.qDyExit) - 0.035;
+  for (const stationIdx of [3, 11]) {
+    const st = samples[stationIdx];
+    const yaw = Math.atan2(-st.tx, -st.tz);
+    const hrLen = Math.max(1e-5, Math.hypot(st.rx, st.rz));
+    const hrx = st.rx / hrLen;
+    const hrz = st.rz / hrLen;
+
+    for (const legSide of [-1, 1] as const) {
+      const legOffset = 0.385 * legSide;
+      const lx = st.px + hrx * legOffset;
+      const lz = st.pz + hrz * legOffset;
+      const topY = st.py + legOffset * st.ry + 0.012;
+      const legH = Math.max(0.04, topY - groundFloorY);
+
+      const legBox = createUvBoxGeometry(0.078, legH, 0.088, 'cobalt_clean_plate');
+      legBox.rotateY(yaw);
+      legBox.translate(lx, groundFloorY + legH * 0.5, lz);
+      appendTransformedGeo(frameAcc, legBox);
+
+      const padBox = createUvBoxGeometry(0.112, 0.032, 0.122, {
+        py: 'endfield_apron',
+        all: 'carbon_stealth_plate',
+      });
+      padBox.rotateY(yaw);
+      padBox.translate(lx, groundFloorY + 0.016, lz);
+      appendTransformedGeo(frameAcc, padBox);
+    }
+
+    if (st.py - groundFloorY > 0.15) {
+      const braceY = groundFloorY + (st.py - groundFloorY) * 0.52;
+      const braceBox = createUvBoxGeometry(0.76, 0.048, 0.058, 'carbon_stealth_plate');
+      braceBox.rotateY(yaw);
+      braceBox.translate(st.px, braceY, st.pz);
+      appendTransformedGeo(frameAcc, braceBox);
+    }
+  }
+
+  return {
+    treadGeo: buildBufferGeoFromAcc(treadAcc),
+    frameGeo: buildBufferGeoFromAcc(frameAcc),
+  };
 }
 
 function normalizeAngleDiff(target: number, current: number): number {
@@ -653,6 +1790,7 @@ interface BuildingVisual {
   stashChevron?: THREE.Mesh;
   stashCoreMat?: THREE.MeshStandardMaterial;
   stashSpoutMat?: THREE.MeshStandardMaterial;
+  beltShapeKey?: string;
   spinPhase: number;
   plumeTimer: number;
   sparkTimer: number;
@@ -664,9 +1802,13 @@ interface GhostVisual {
   colorHex: string;
   root: THREE.Group;
   fillMesh: THREE.Mesh;
+  fillMat?: THREE.MeshBasicMaterial;
   bandGroup: THREE.Group;
   maxHeight: number;
   disposables: THREE.Material[];
+  beltShapeKey?: string;
+  beltDir?: Dir;
+  isSplineBelt?: boolean;
 }
 
 function getUnderlyingResource(state: WorldState, b: BuildingEntity): ResourceKind {
@@ -1159,9 +2301,14 @@ export class FactoryMeshes {
     for (const b of Object.values(state.buildings)) {
       let vis = this.buildingVisuals.get(b.id);
       if (!vis) {
-        vis = this.createBuildingVisual(b);
+        vis = this.createBuildingVisual(b, state);
         this.buildingVisuals.set(b.id, vis);
         this.buildingsLayer.add(vis.root);
+      } else if (b.type === 'belt') {
+        const nextSpec = resolveBeltShapeSpec(state, b.x, b.z, b.dir, true);
+        if (vis.beltShapeKey !== nextSpec.key) {
+          this.rebuildBeltVisual(vis, nextSpec);
+        }
       }
 
       const groundY = terrainHeightAt(state, b.x + 0.5, b.z + 0.5);
@@ -1777,7 +2924,7 @@ export class FactoryMeshes {
     }
   }
 
-  private createBuildingVisual(b: BuildingEntity): BuildingVisual {
+  private createBuildingVisual(b: BuildingEntity, state: WorldState): BuildingVisual {
     const root = new THREE.Group();
     const disposables: THREE.Material[] = [];
 
@@ -1813,7 +2960,7 @@ export class FactoryMeshes {
         this.buildOrbitalSpire(vis);
         break;
       case 'belt':
-        this.buildBelt(vis);
+        this.buildBelt(vis, resolveBeltShapeSpec(state, b.x, b.z, b.dir, true));
         break;
       case 'splitter':
         this.buildSplitter(vis);
@@ -2259,6 +3406,53 @@ export class FactoryMeshes {
 
   private buildAnchorCore(vis: BuildingVisual): void {
     const g = vis.root;
+
+    // Grounded 3.94 x 3.94 ([-1.97..+1.97]) Endfield plaza foundation plinth (y = 0.00..0.055)
+    // Brings its own crisp architectural apron & brass chamfered coping wherever deployed!
+    this.addAtlasBox(g, 3.94, 0.048, 3.94, 0, 0.012, 0, 'carbon_stealth_plate');
+    let apronTurn = 0;
+    for (const qx of [-1, 1]) {
+      for (const qz of [-1, 1]) {
+        this.addAtlasBox(
+          g,
+          1.9,
+          0.019,
+          1.9,
+          qx * 0.96,
+          0.0455,
+          qz * 0.96,
+          {
+            py: 'endfield_apron',
+            all: 'carbon_stealth_plate',
+          },
+          false,
+          apronTurn % 4
+        );
+        this.addAtlasBox(
+          g,
+          0.22,
+          0.008,
+          0.22,
+          qx * 1.85,
+          0.059,
+          qz * 1.85,
+          {
+            py: 'gold_quantum',
+            all: 'brass_instrument_trim',
+          },
+          false
+        );
+        apronTurn++;
+      }
+    }
+    // Non-overlapping brass chamfered perimeter coping & cross-seam inlays at y = 0.036..0.055
+    this.addAtlasBox(g, 3.94, 0.019, 0.06, 0, 0.0455, -1.94, 'brass_instrument_trim', false);
+    this.addAtlasBox(g, 3.94, 0.019, 0.06, 0, 0.0455, 1.94, 'brass_instrument_trim', false);
+    this.addAtlasBox(g, 0.06, 0.019, 3.82, -1.94, 0.0455, 0, 'brass_instrument_trim', false);
+    this.addAtlasBox(g, 0.06, 0.019, 3.82, 1.94, 0.0455, 0, 'brass_instrument_trim', false);
+    this.addAtlasBox(g, 3.82, 0.019, 0.02, 0, 0.0455, 0, 'brass_instrument_trim', false);
+    this.addAtlasBox(g, 0.02, 0.019, 1.9, 0, 0.0455, -0.96, 'brass_instrument_trim', false);
+    this.addAtlasBox(g, 0.02, 0.019, 1.9, 0, 0.0455, 0.96, 'brass_instrument_trim', false);
 
     // Architectural foundation pad (`endfield_apron`) + `carbon_stealth_plate` stepped sills
     this.addAtlasOct(g, 1.64, 0.28, 0, 0.14, 0, 'carbon_stealth_plate', 'endfield_apron', true, 8);
@@ -3254,8 +4448,45 @@ export class FactoryMeshes {
     }
   }
 
-  private buildBelt(vis: BuildingVisual): void {
-    this.buildBeltBase(vis.root);
+  private getCachedBeltGeometries(spec: BeltShapeSpec): {
+    treadGeo: THREE.BufferGeometry;
+    frameGeo: THREE.BufferGeometry;
+  } {
+    const treadKey = `belt-tread:${spec.key}`;
+    const frameKey = `belt-frame:${spec.key}`;
+    let treadGeo = this.atlasGeoCache.get(treadKey);
+    let frameGeo = this.atlasGeoCache.get(frameKey);
+    if (!treadGeo || !frameGeo) {
+      const built = createBeltSplineGeometries(spec);
+      treadGeo = built.treadGeo;
+      frameGeo = built.frameGeo;
+      this.atlasGeoCache.set(treadKey, treadGeo);
+      this.atlasGeoCache.set(frameKey, frameGeo);
+    }
+    return { treadGeo, frameGeo };
+  }
+
+  private rebuildBeltVisual(vis: BuildingVisual, spec: BeltShapeSpec): void {
+    while (vis.root.children.length > 0) {
+      vis.root.remove(vis.root.children[0]);
+    }
+    const { treadGeo, frameGeo } = this.getCachedBeltGeometries(spec);
+
+    const treadMesh = new THREE.Mesh(treadGeo, this.assets.beltTrackMat);
+    treadMesh.castShadow = false;
+    treadMesh.receiveShadow = true;
+    vis.root.add(treadMesh);
+
+    const frameMesh = new THREE.Mesh(frameGeo, this.assets.facilityAtlasMat);
+    frameMesh.castShadow = true;
+    frameMesh.receiveShadow = true;
+    vis.root.add(frameMesh);
+
+    vis.beltShapeKey = spec.key;
+  }
+
+  private buildBelt(vis: BuildingVisual, spec: BeltShapeSpec): void {
+    this.rebuildBeltVisual(vis, spec);
   }
 
   private buildSplitter(vis: BuildingVisual): void {
@@ -5537,9 +6768,25 @@ export class FactoryMeshes {
     }
 
     for (const g of Object.values(state.ghosts)) {
+      const beltSpec =
+        g.type === 'belt' ? resolveBeltShapeSpec(state, g.x, g.z, g.dir, true) : undefined;
+
       let gVis = this.ghostVisuals.get(g.id);
+      if (
+        gVis &&
+        g.type === 'belt' &&
+        (gVis.beltShapeKey !== beltSpec?.key || gVis.beltDir !== g.dir)
+      ) {
+        this.ghostsLayer.remove(gVis.root);
+        for (const mat of gVis.disposables) {
+          mat.dispose();
+        }
+        this.ghostVisuals.delete(g.id);
+        gVis = undefined;
+      }
+
       if (!gVis) {
-        gVis = this.createGhostVisual(g);
+        gVis = this.createGhostVisual(g, beltSpec);
         this.ghostVisuals.set(g.id, gVis);
         this.ghostsLayer.add(gVis.root);
       }
@@ -5549,17 +6796,24 @@ export class FactoryMeshes {
       gVis.root.rotation.y = g.type === 'belt_bridge' ? 0 : dirToRotY(g.dir);
 
       const prog = Math.max(0, Math.min(1, g.buildProgress));
-      const fillRatio = Math.max(0.08, prog);
-      gVis.fillMesh.scale.y = gVis.maxHeight * fillRatio;
-      gVis.fillMesh.position.y = gVis.maxHeight * fillRatio * 0.5 + 0.03;
-
       const shimmer = Math.sin(elapsedSec * 7 + g.id) * 0.022;
-      gVis.bandGroup.position.y =
-        0.06 + prog * (gVis.maxHeight - 0.07) + shimmer;
+
+      if (gVis.isSplineBelt) {
+        if (gVis.fillMat) {
+          gVis.fillMat.opacity = 0.18 + prog * 0.44 + shimmer * 1.4;
+        }
+        gVis.bandGroup.position.y = 0.008 + shimmer * 0.65;
+      } else {
+        const fillRatio = Math.max(0.08, prog);
+        gVis.fillMesh.scale.y = gVis.maxHeight * fillRatio;
+        gVis.fillMesh.position.y = gVis.maxHeight * fillRatio * 0.5 + 0.03;
+        gVis.bandGroup.position.y =
+          0.06 + prog * (gVis.maxHeight - 0.07) + shimmer;
+      }
     }
   }
 
-  private createGhostVisual(g: GhostEntity): GhostVisual {
+  private createGhostVisual(g: GhostEntity, beltSpec?: BeltShapeSpec): GhostVisual {
     const root = new THREE.Group();
     const disposables: THREE.Material[] = [];
     const maxHeight = ghostHeightForType(g.type);
@@ -5569,6 +6823,89 @@ export class FactoryMeshes {
 
     const tint = new THREE.Color(g.placedByColor || '#38bdf8');
     const brightTint = tint.clone().lerp(new THREE.Color(0xffffff), 0.45);
+
+    if (g.type === 'belt' && beltSpec) {
+      const { treadGeo, frameGeo } = this.getCachedBeltGeometries(beltSpec);
+
+      const shellMat = new THREE.MeshBasicMaterial({
+        color: tint,
+        transparent: true,
+        opacity: 0.2,
+        wireframe: true,
+        depthWrite: false,
+      });
+      const fillMat = new THREE.MeshBasicMaterial({
+        color: tint,
+        transparent: true,
+        opacity: 0.26,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const bandMat = new THREE.MeshBasicMaterial({
+        color: brightTint,
+        transparent: true,
+        opacity: 0.46,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const chevMat = new THREE.MeshBasicMaterial({
+        color: brightTint,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      disposables.push(shellMat, fillMat, bandMat, chevMat);
+
+      const wireFrame = new THREE.Mesh(frameGeo, shellMat);
+      wireFrame.position.y = 0.004;
+      root.add(wireFrame);
+
+      const glowFrame = new THREE.Mesh(frameGeo, bandMat);
+      glowFrame.position.y = 0.005;
+      root.add(glowFrame);
+
+      const fillMesh = new THREE.Mesh(treadGeo, fillMat);
+      fillMesh.position.y = 0.006;
+      root.add(fillMesh);
+
+      const bandGroup = new THREE.Group();
+      evalBeltLocalSplineFrame(
+        beltSpec.relIn,
+        beltSpec.qDyEntry,
+        beltSpec.qDyExit,
+        0.5,
+        SCRATCH_POSE_SAMPLE
+      );
+      const mid = SCRATCH_POSE_SAMPLE;
+      const chev = new THREE.Mesh(this.assets.chevronGeo, chevMat);
+      chev.position.set(
+        mid.px + mid.ux * 0.135,
+        mid.py + mid.uy * 0.135,
+        mid.pz + mid.uz * 0.135
+      );
+      const chevYaw = Math.atan2(-mid.tx, -mid.tz);
+      const chevPitch = Math.atan2(mid.ty, Math.max(1e-5, Math.hypot(mid.tx, mid.tz)));
+      chev.rotation.set(chevPitch, chevYaw, mid.bankRad, 'YXZ');
+      chev.scale.set(0.84, 1, 0.84);
+      bandGroup.add(chev);
+      root.add(bandGroup);
+
+      return {
+        id: g.id,
+        type: g.type,
+        colorHex: g.placedByColor,
+        root,
+        fillMesh,
+        fillMat,
+        bandGroup,
+        maxHeight,
+        disposables,
+        beltShapeKey: beltSpec.key,
+        beltDir: g.dir,
+        isSplineBelt: true,
+      };
+    }
 
     const shellMat = new THREE.MeshBasicMaterial({
       color: tint,
@@ -5741,10 +7078,12 @@ export class FactoryMeshes {
   }
 
   // ---------------------------------------------------------------------------
-  // 11 Bespoke 3D Belt Cargo Items (1.14x) + Pitch-Aligned Overpass Pallets
+  // 11 Bespoke 3D Belt Cargo Items (1.14x) + Curved/Sloped/Banked Spline Motion
   // ---------------------------------------------------------------------------
 
   private pushLaneItemInstance(
+    state: WorldState,
+    bType: BuildingType,
     trayIndex: number,
     cx: number,
     baseY: number,
@@ -5761,16 +7100,38 @@ export class FactoryMeshes {
     const exitX = DIR_DX[outDir] * 0.5;
     const exitZ = DIR_DZ[outDir] * 0.5;
 
-    const omt = 1 - p;
-    const ox = omt * omt * entryX + p * p * exitX;
-    const oz = omt * omt * entryZ + p * p * exitZ;
+    const isOpposite = lane.fromDir === oppositeDir(outDir);
+    const isTurn = !isOpposite && lane.fromDir !== outDir;
 
-    const tx = -2 * omt * entryX + 2 * p * exitX;
-    const tz = -2 * omt * entryZ + 2 * p * exitZ;
+    let ox: number;
+    let oz: number;
+    let tx: number;
+    let tz: number;
+
+    if (isTurn) {
+      // Exact quarter-circle arc matching 90° spline elbows (C1 position & perpendicular tangent continuity)
+      const halfPi = Math.PI * 0.5;
+      const theta = p * halfPi;
+      const sinT = Math.sin(theta);
+      const cosT = Math.cos(theta);
+      ox = entryX * (1 - sinT) + exitX * (1 - cosT);
+      oz = entryZ * (1 - sinT) + exitZ * (1 - cosT);
+      tx = (-entryX * cosT + exitX * sinT) * halfPi;
+      tz = (-entryZ * cosT + exitZ * sinT) * halfPi;
+    } else {
+      ox = entryX + (exitX - entryX) * p;
+      oz = entryZ + (exitZ - entryZ) * p;
+      tx = exitX - entryX;
+      tz = exitZ - entryZ;
+    }
+
     const yaw = Math.atan2(tx, tz);
-
-    let hop = 0;
     let pitchX = 0;
+    let rollZ = 0;
+    let wx = cx + ox;
+    let wy = baseY + 0.156;
+    let wz = cz + oz;
+
     if (archLift > 0) {
       const bridgeDeckAt = (absX: number): number => {
         if (absX <= 0.165) return archLift;
@@ -5785,15 +7146,56 @@ export class FactoryMeshes {
       const hFront = bridgeDeckAt(Math.abs(ox + dirSignX * halfSpan));
 
       pitchX = -Math.atan2(hFront - hRear, halfSpan * 2);
-      hop =
+      const hop =
         Math.max((hRear + hFront) * 0.5, hMid) +
         (1 - Math.cos(pitchX)) * 0.14;
+      wy = baseY + 0.156 + hop;
+    } else if (bType === 'belt') {
+      const qDyEntry = quantizeBeltDeltaY(
+        terrainHeightAt(state, cx + entryX, cz + entryZ) - baseY
+      );
+      const qDyExit = quantizeBeltDeltaY(
+        terrainHeightAt(state, cx + exitX, cz + exitZ) - baseY
+      );
+      const omt = 1 - p;
+      const relY = omt * omt * qDyEntry + p * p * qDyExit;
+      const ty = -2 * omt * qDyEntry + 2 * p * qDyExit;
+      const horizSpeed = Math.max(1e-5, Math.hypot(tx, tz));
+      pitchX = -Math.atan2(ty, horizSpeed);
+
+      if (isTurn) {
+        const inFwdX = -DIR_DX[lane.fromDir];
+        const inFwdZ = -DIR_DZ[lane.fromDir];
+        const outFwdX = DIR_DX[outDir];
+        const outFwdZ = DIR_DZ[outDir];
+        const turnCross = inFwdX * outFwdZ - inFwdZ * outFwdX; // -1 left turn, +1 right turn
+        const slopeTorsion = THREE.MathUtils.clamp(
+          (qDyExit - qDyEntry) * 0.08,
+          -0.045,
+          0.045
+        );
+        rollZ = turnCross * (BELT_PEAK_BANK_RAD + slopeTorsion) * Math.sin(Math.PI * p);
+      }
+
+      // Offset carrier pallet along the rotated banked/sloped Up normal (0.156m) so zero tread clipping occurs
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const cosP = Math.cos(pitchX);
+      const sinP = Math.sin(pitchX);
+      const cosR = Math.cos(rollZ);
+      const sinR = Math.sin(rollZ);
+
+      const ux = -sinR * cosY + sinP * cosR * sinY;
+      const uy = cosP * cosR;
+      const uz = sinR * sinY + sinP * cosR * cosY;
+
+      wx = cx + ox + ux * 0.156;
+      wy = baseY + relY + uy * 0.156;
+      wz = cz + oz + uz * 0.156;
     }
 
-    const wy = baseY + 0.156 + hop;
-
-    this.dummyObj.position.set(cx + ox, wy, cz + oz);
-    this.dummyObj.rotation.set(pitchX, yaw, 0, 'YXZ');
+    this.dummyObj.position.set(wx, wy, wz);
+    this.dummyObj.rotation.set(pitchX, yaw, rollZ, 'YXZ');
     this.dummyObj.scale.setScalar(1);
     this.dummyObj.updateMatrix();
     this.beltTrayMesh.setMatrixAt(trayIndex, this.dummyObj.matrix);
@@ -5807,6 +7209,7 @@ export class FactoryMeshes {
       this.beltCargoCounts[itemKind] = itemIdx + 1;
     }
 
+    this.dummyObj.rotation.set(0, 0, 0, 'XYZ');
     return trayIndex + 1;
   }
 
@@ -5834,6 +7237,8 @@ export class FactoryMeshes {
         if (b.bridgeNS) {
           const outNS = oppositeDir(b.bridgeNS.fromDir);
           trayCount = this.pushLaneItemInstance(
+            state,
+            b.type,
             trayCount,
             cx,
             baseY,
@@ -5846,6 +7251,8 @@ export class FactoryMeshes {
         if (b.bridgeEW) {
           const outEW = oppositeDir(b.bridgeEW.fromDir);
           trayCount = this.pushLaneItemInstance(
+            state,
+            b.type,
             trayCount,
             cx,
             baseY,
@@ -5866,6 +7273,8 @@ export class FactoryMeshes {
           outDir = splitDirs[b.rrIndex % 3];
         }
         trayCount = this.pushLaneItemInstance(
+          state,
+          b.type,
           trayCount,
           cx,
           baseY,

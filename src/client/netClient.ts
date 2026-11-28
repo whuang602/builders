@@ -7,6 +7,7 @@ export class NetClient {
   state: WorldState;
   playerId = 'local-1';
   roomCode: string;
+  playerName: string;
   connected = false;
   private ws: WebSocket | null = null;
   private localFallbackTimer: number | null = null;
@@ -15,10 +16,40 @@ export class NetClient {
 
   constructor(roomCode: string, playerName: string) {
     this.roomCode = roomCode;
+    this.playerName = playerName;
     this.state = createInitialWorld(roomCode);
     ensurePlayer(this.state, this.playerId, playerName, false);
     this.startLocalFallback(playerName);
     this.connect(playerName);
+  }
+
+  reconnectSession(nextRoomCode: string, nextPlayerName: string): void {
+    const cleanRoom =
+      nextRoomCode
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+        .slice(0, 8) || 'ALPHA';
+    const cleanName = nextPlayerName.trim().slice(0, 16) || this.playerName;
+    const sameRoomAndName = cleanRoom === this.roomCode && cleanName === this.playerName;
+    this.roomCode = cleanRoom;
+    this.playerName = cleanName;
+    if (sameRoomAndName) return;
+
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch {
+        // Ignore close errors
+      }
+      this.ws = null;
+    }
+    this.connected = false;
+    this.stopLocalFallback();
+    this.state = createInitialWorld(cleanRoom);
+    this.playerId = 'local-1';
+    ensurePlayer(this.state, this.playerId, cleanName, false);
+    this.startLocalFallback(cleanName);
+    this.connect(cleanName);
   }
 
   onSimEvents(cb: (events: SimEvent[]) => void): void {

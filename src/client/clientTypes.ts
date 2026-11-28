@@ -13,7 +13,12 @@ export interface DragBeltNode {
   dir: Dir;
 }
 
+export type QuickbarEntry = BuildingType | 'inspect' | 'demolish' | 'copy_bp';
+
+export type InventoryTabId = 'kits' | 'materials' | 'armory' | 'codex';
+
 export interface ClientToolState {
+  gameStarted: boolean;
   cameraMode: 'pioneer' | 'architect';
   activeTool: BuildingType | 'demolish' | 'copy_bp' | null;
   activeBlueprint: SharedBlueprint | null;
@@ -29,6 +34,9 @@ export interface ClientToolState {
   dragBeltPath: DragBeltNode[];
   boxSelectStart: { x: number; z: number } | null;
   showPowerOverlay: boolean;
+  inventoryOpen: boolean;
+  inventoryTab: InventoryTabId;
+  quickbar: Array<QuickbarEntry | null>;
 }
 
 export interface WorldLabelItem {
@@ -43,8 +51,9 @@ export interface WorldLabelItem {
 
 export function createInitialToolState(): ClientToolState {
   return {
+    gameStarted: false,
     cameraMode: 'pioneer',
-    activeTool: 'belt',
+    activeTool: 'anchor_core',
     activeBlueprint: null,
     rotation: 0,
     selectedRecipeByMachine: {
@@ -53,14 +62,26 @@ export function createInitialToolState(): ClientToolState {
     },
     selectedStashFilter: null,
     selectedBuildingId: null,
-    hoverTileX: 48,
-    hoverTileZ: 68,
-    hoverWorldX: 48.5,
-    hoverWorldZ: 68.5,
+    hoverTileX: 46,
+    hoverTileZ: 66,
+    hoverWorldX: 48.0,
+    hoverWorldZ: 68.0,
     hoverValid: true,
     dragBeltPath: [],
     boxSelectStart: null,
     showPowerOverlay: false,
+    inventoryOpen: false,
+    inventoryTab: 'kits',
+    quickbar: [
+      'anchor_core',
+      'belt',
+      'mining_rig',
+      'refiner',
+      'relay_pylon',
+      'splitter',
+      'inspect',
+      'demolish',
+    ],
   };
 }
 

@@ -14,17 +14,14 @@ export interface WorldTextureSet {
   characterAtlasEmissive: THREE.Texture;
 
   // Structured 2048x2048 2x2 Toroidal-Padded Active Geological Feature Biome Atlas
-  // (topLeft: Basin Cobble/Moss, topRight: Canyon Terracotta Rock, bottomLeft: Ridge Aether Veins, bottomRight: Cliff Strata)
   biomeAtlasAlbedo: THREE.Texture;
   biomeAtlasBump: THREE.Texture;
 
   // Structured 2048x2048 2x2 Toroidal-Padded Calm Negative-Space Macro-Biome Atlas
-  // (topLeft: Smooth Volcanic Silt, topRight: Broad Basalt Flagstones, bottomLeft: Canyon Golden Sand Drift, bottomRight: Dark Frosted Ridge Slate)
   calmBiomeAtlasAlbedo: THREE.Texture;
   calmBiomeAtlasBump: THREE.Texture;
 
   // Structured 1024x1024 2x2 Toroidal-Padded Overlay Biome Atlas
-  // (topLeft: Endfield Architectural Apron, topRight: BioMoss, bottomLeft: Ferrium Bed, bottomRight: Corruption Crust)
   overlayAtlasAlbedo: THREE.Texture;
   overlayAtlasBump: THREE.Texture;
 
@@ -53,7 +50,43 @@ export interface WorldTextureSet {
   ferriumBedBump: THREE.Texture;
 }
 
+export interface TextureLoadState {
+  loaded: number;
+  total: number;
+  done: boolean;
+  lastUrl: string;
+}
+
 let cachedTextures: WorldTextureSet | null = null;
+
+const loadState: TextureLoadState = {
+  loaded: 0,
+  total: 0,
+  done: false,
+  lastUrl: '',
+};
+
+type ProgressListener = (state: TextureLoadState) => void;
+const progressListeners = new Set<ProgressListener>();
+
+function notifyLoadListeners(): void {
+  const snapshot: TextureLoadState = { ...loadState };
+  for (const fn of progressListeners) {
+    fn(snapshot);
+  }
+}
+
+export function subscribeTextureLoadProgress(fn: ProgressListener): () => void {
+  progressListeners.add(fn);
+  fn({ ...loadState });
+  return () => {
+    progressListeners.delete(fn);
+  };
+}
+
+export function getTextureLoadState(): TextureLoadState {
+  return { ...loadState };
+}
 
 function createFallbackDataTexture(r: number, g: number, b: number, srgb: boolean): THREE.DataTexture {
   const data = new Uint8Array([r, g, b, 255]);
@@ -76,7 +109,27 @@ function loadTextureAsset(
   if (!loader) {
     return createFallbackDataTexture(180, 180, 180, isSrgb);
   }
-  const tex = loader.load(`./textures/${relPath}`);
+  loadState.total++;
+  const tex = loader.load(
+    `./textures/${relPath}`,
+    () => {
+      loadState.loaded++;
+      loadState.lastUrl = relPath;
+      if (loadState.loaded >= loadState.total) {
+        loadState.done = true;
+      }
+      notifyLoadListeners();
+    },
+    undefined,
+    () => {
+      loadState.loaded++;
+      loadState.lastUrl = relPath;
+      if (loadState.loaded >= loadState.total) {
+        loadState.done = true;
+      }
+      notifyLoadListeners();
+    }
+  );
   tex.wrapS = wrap;
   tex.wrapT = wrap;
   tex.repeat.set(repeatX, repeatY);
@@ -90,6 +143,9 @@ export function getWorldTextures(): WorldTextureSet {
 
   const canLoadDom = typeof window !== 'undefined' && typeof document !== 'undefined';
   const loader = canLoadDom ? new THREE.TextureLoader() : null;
+  if (!loader) {
+    loadState.done = true;
+  }
 
   cachedTextures = {
     facilityAtlasAlbedo: loadTextureAsset(loader, 'atlases/facility_atlas_albedo.jpg', true, THREE.ClampToEdgeWrapping),
@@ -135,5 +191,6 @@ export function getWorldTextures(): WorldTextureSet {
     ferriumBedBump: loadTextureAsset(loader, 'ferrium_bed_bump.jpg', false, THREE.RepeatWrapping),
   };
 
+  notifyLoadListeners();
   return cachedTextures;
 }

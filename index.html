@@ -22,88 +22,205 @@
   <body>
     <main id="app-root">
       <canvas id="viewport-canvas" aria-label="Anchorworks 3D Sector View"></canvas>
-      <div id="world-labels-layer" aria-hidden="true"></div>
+      <div id="world-labels-layer" class="hud-gameplay" aria-hidden="true"></div>
 
-      <!-- Top Telemetry & Co-op Room Bar -->
-      <header id="hud-topbar" class="hud-panel">
-        <div class="brand-cluster">
-          <span class="brand-mark" aria-hidden="true"></span>
-          <h1 id="game-title">ANCHORWORKS</h1>
-          <span id="camera-mode-badge" class="mode-tag" title="Press Tab to toggle camera mode">
-            PIONEER CAM
-          </span>
+      <!-- Start Game & Asset Loading Progress Screen (Visible immediately on first paint) -->
+      <section id="start-screen" class="is-loading" aria-label="Anchorworks Start Screen">
+        <div class="start-vignette" aria-hidden="true"></div>
+        <div class="start-frame-corners" aria-hidden="true">
+          <span class="corner tl"></span>
+          <span class="corner tr"></span>
+          <span class="corner bl"></span>
+          <span class="corner br"></span>
         </div>
 
-        <section id="depot-strip" aria-label="Shared Depot Inventory"></section>
-
-        <div class="room-cluster">
-          <div
-            id="power-readout"
-            class="power-widget"
-            title="Grid Generation vs Load — Click or press [P] to toggle Power Coverage Overlay"
-          >
-            <div class="power-widget-row">
-              <span class="power-label">GRID</span>
-              <strong id="power-numbers">120 / 0 kW</strong>
+        <div class="start-card">
+          <header class="start-header">
+            <div class="start-kicker-row">
+              <span class="start-division-pip" aria-hidden="true"></span>
+              <span class="start-kicker">ENDFIELD INDUSTRIAL RECLAMATION · SECTOR 01</span>
             </div>
-            <div class="power-meter"><div id="power-meter-fill"></div></div>
+            <h1 class="start-title">ANCHORWORKS</h1>
+            <div class="start-rule" aria-hidden="true">
+              <span class="start-rule-amber"></span>
+              <span class="start-rule-cyan"></span>
+            </div>
+            <p class="start-subtitle">
+              Sector 01 — Co-op Automated Industry &amp; Frontier Reclamation
+            </p>
+          </header>
+
+          <!-- Determinate Asset & Portrait Loading Panel -->
+          <div id="loading-status-box" role="status" aria-live="polite">
+            <div class="loading-status-top">
+              <span class="loading-stage-wrap">
+                <span id="loading-spinner-pip" class="loading-pip" aria-hidden="true"></span>
+                <span id="loading-stage-text">Loading PBR Texture Atlases (0/24)...</span>
+              </span>
+              <strong id="loading-percent" class="tabular">0%</strong>
+            </div>
+            <div id="loading-bar-track" class="loading-bar-track">
+              <div id="loading-bar-fill" style="width: 4%"></div>
+            </div>
           </div>
 
-          <button
-            id="btn-toggle-bot"
-            type="button"
-            class="hud-btn subtle"
-            title="Summon or dismiss ADA-7 Co-op Companion Bot (B)"
-          >
-            + Co-op Bot
-          </button>
-          <button
-            id="btn-copy-room"
-            type="button"
-            class="hud-btn accent"
-            title="Copy room invite link to play with friends"
-          >
-            Room: <span id="room-code-text">ALPHA</span>
-          </button>
+          <!-- Interactive Expedition Launch Controls -->
+          <div id="start-controls-panel" class="start-controls-panel">
+            <div class="start-field-group">
+              <label class="start-label" for="start-name-input">PIONEER CALLSIGN</label>
+              <input
+                id="start-name-input"
+                class="start-input"
+                type="text"
+                maxlength="16"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Pioneer-01"
+                disabled
+              />
+            </div>
+
+            <button
+              id="btn-start-expedition"
+              type="button"
+              class="start-primary-btn"
+              disabled
+            >
+              <span class="btn-start-label">Start Expedition</span>
+              <span class="btn-start-arrow" aria-hidden="true">&rarr;</span>
+            </button>
+
+            <div class="start-coop-block">
+              <div class="start-coop-row">
+                <div class="start-room-field">
+                  <label class="start-label" for="start-room-input">CO-OP ROOM CODE</label>
+                  <input
+                    id="start-room-input"
+                    class="start-input room-code-input"
+                    type="text"
+                    maxlength="8"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="ALPHA"
+                    disabled
+                  />
+                </div>
+                <button
+                  id="btn-join-room"
+                  type="button"
+                  class="start-secondary-btn"
+                  disabled
+                >
+                  Join / Host Room
+                </button>
+              </div>
+
+              <label class="start-ada-chip" for="start-ada-toggle">
+                <input id="start-ada-toggle" type="checkbox" checked disabled />
+                <span class="ada-check-box" aria-hidden="true"></span>
+                <span class="ada-chip-text">
+                  <strong>Deploy with ADA-7 Companion</strong>
+                  <small>Autonomous co-op weld &amp; perimeter drone [B]</small>
+                </span>
+              </label>
+            </div>
+
+            <details id="start-controls-guide" class="start-controls-guide">
+              <summary class="start-guide-summary">
+                <span>Controls Quick-Guide</span>
+                <span class="guide-keys-preview">WASD · 1–8 · I · R · Tab · E</span>
+              </summary>
+              <div class="start-guide-grid">
+                <div><kbd>WASD</kbd> Move</div>
+                <div><kbd>1–8</kbd> Quick-Belt</div>
+                <div><kbd>I</kbd> Inventory</div>
+                <div><kbd>R</kbd> Rotate</div>
+                <div><kbd>Tab</kbd> Architect Cam</div>
+                <div><kbd>E</kbd> Zipline</div>
+                <div><kbd>F</kbd> Harvest</div>
+                <div><kbd>R-Click</kbd> Demolish</div>
+              </div>
+            </details>
+          </div>
         </div>
+      </section>
+
+      <!-- Top-Left Compact Objective Pill & Co-op Squad Strip -->
+      <aside id="hud-top-left" class="hud-gameplay" aria-label="Sector Objective">
+        <section
+          id="hud-objective-pill"
+          class="hud-panel"
+          aria-live="polite"
+          aria-label="Current Objective"
+        ></section>
+        <section
+          id="coop-roster"
+          class="hud-panel hidden"
+          aria-label="Active Squad"
+        ></section>
+      </aside>
+
+      <!-- Top-Right Compact Status Pill -->
+      <header id="hud-status-pill" class="hud-panel hud-gameplay" aria-label="Grid &amp; Session Telemetry">
+        <button
+          id="power-readout"
+          type="button"
+          class="status-power-btn"
+          title="Grid Generation vs Load — Click or press [P] to toggle Power Coverage Overlay"
+        >
+          <span class="power-top-line">
+            <span class="power-label">GRID</span>
+            <strong id="power-numbers" class="tabular">0 / 0 kW</strong>
+          </span>
+          <span class="power-meter" aria-hidden="true">
+            <span id="power-meter-fill"></span>
+          </span>
+        </button>
+
+        <span class="status-divider" aria-hidden="true"></span>
+
+        <button
+          id="camera-mode-badge"
+          type="button"
+          class="status-chip"
+          title="Toggle Pioneer / Architect Camera [Tab]"
+        >
+          Pioneer [Tab]
+        </button>
+
+        <button
+          id="btn-toggle-bot"
+          type="button"
+          class="status-chip"
+          title="Summon or dismiss ADA-7 Co-op Companion [B]"
+        >
+          ADA-7 [B]
+        </button>
+
+        <button
+          id="btn-copy-room"
+          type="button"
+          class="status-chip accent"
+          title="Click to copy Co-op Room invite link"
+        >
+          Room: <span id="room-code-text">ALPHA</span>
+        </button>
       </header>
 
-      <!-- Left Progression & Active Wave / Contract Tracker -->
-      <aside id="hud-left-rail">
-        <section id="wave-alert-banner" class="hud-panel hidden" aria-live="polite"></section>
+      <!-- Centered Milestone / Action Toast Feed -->
+      <div id="milestone-toast-stack" class="hud-gameplay" aria-live="polite"></div>
 
-        <section id="contract-card" class="hud-panel" aria-label="Current Sector Milestone"></section>
+      <!-- Contextual Right Floating Facility Inspector (Strictly hidden unless inspecting a clicked facility) -->
+      <aside
+        id="building-inspector"
+        class="hud-panel hud-gameplay hidden"
+        aria-label="Facility Inspector"
+      ></aside>
 
-        <section id="coop-roster" class="hud-panel" aria-label="Active Pioneers"></section>
-      </aside>
-
-      <!-- Right Contextual Inspector / Armory / Recipe Database -->
-      <aside id="hud-right-rail">
-        <div class="panel-tabs">
-          <button id="tab-btn-armory" type="button" class="tab-btn active">Squad Armory</button>
-          <button id="tab-btn-codex" type="button" class="tab-btn">AIC Recipes</button>
-          <button id="tab-btn-controls" type="button" class="tab-btn">Controls</button>
-          <button
-            id="tab-btn-collapse"
-            type="button"
-            class="tab-collapse-btn"
-            aria-expanded="true"
-            title="Collapse or expand right drawer"
-          >
-            ▴
-          </button>
-        </div>
-        <section id="side-drawer-body" class="hud-panel"></section>
-        <section id="building-inspector" class="hud-panel hidden" aria-label="Facility Inspector"></section>
-      </aside>
-
-      <!-- Toast / Milestone Feed -->
-      <div id="milestone-toast-stack" aria-live="polite"></div>
-
-      <!-- Bottom-Left Tactical Sector Radar -->
+      <!-- Bottom-Left Compact 136x136 Tactical Radar -->
       <aside
         id="minimap-panel"
-        class="hud-panel"
+        class="hud-panel hud-gameplay"
         aria-label="Sector 01 Tactical Radar"
         title="Click anywhere on radar to jump Architect View"
       >
@@ -111,14 +228,94 @@
           <span class="minimap-title"><span class="radar-pip" aria-hidden="true"></span>SECTOR 01</span>
           <span class="minimap-hint">RADAR</span>
         </div>
-        <canvas id="minimap-canvas" width="156" height="156"></canvas>
+        <canvas id="minimap-canvas" width="136" height="136"></canvas>
       </aside>
 
-      <!-- Bottom Build Dock & Shared Team Blueprints -->
-      <footer id="hud-bottom-dock">
-        <div id="blueprint-bar" class="hud-panel" aria-label="Shared Team Blueprints"></div>
-        <nav id="build-hotbar" class="hud-panel" aria-label="Facility Construction Toolbar"></nav>
+      <!-- Bottom-Center Textured 8-Slot Quick-Belt + [I] Backpack -->
+      <footer id="hud-bottom-dock" class="hud-gameplay">
+        <div id="active-blueprint-banner" class="hud-panel hidden"></div>
+        <nav id="hud-quickbelt" class="hud-panel" aria-label="Pioneer Quick-Belt"></nav>
       </footer>
+
+      <!-- Centered Textured Pioneer Inventory & Fabrication Satchel Modal [I] -->
+      <div
+        id="inventory-modal"
+        class="hud-gameplay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="inventory-modal-title"
+      >
+        <div class="inventory-backdrop" data-action="close-inventory"></div>
+        <div class="inventory-dialog hud-panel">
+          <header class="inventory-header">
+            <div class="inventory-title-group">
+              <span class="inv-brand-pip" aria-hidden="true"></span>
+              <div>
+                <div class="inv-kicker">PIONEER SATCHEL &amp; AIC FABRICATION</div>
+                <h2 id="inventory-modal-title" class="inv-title">Inventory &amp; Field Kits</h2>
+              </div>
+              <span id="inventory-tier-badge" class="inv-tier-badge">TIER 1</span>
+            </div>
+            <button
+              id="btn-close-inventory"
+              type="button"
+              class="inv-close-btn"
+              data-action="close-inventory"
+              title="Close Inventory [I / Esc]"
+            >
+              Close <kbd>Esc</kbd>
+            </button>
+          </header>
+
+          <nav id="inventory-tabs" class="inventory-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              class="inv-tab-btn active"
+              data-action="switch-inv-tab"
+              data-inv-tab="kits"
+            >
+              Field Kits &amp; Tools
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="inv-tab-btn"
+              data-action="switch-inv-tab"
+              data-inv-tab="materials"
+            >
+              Materials &amp; Depot
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="inv-tab-btn"
+              data-action="switch-inv-tab"
+              data-inv-tab="armory"
+            >
+              Squad Armory &amp; Blueprints
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="inv-tab-btn"
+              data-action="switch-inv-tab"
+              data-inv-tab="codex"
+            >
+              AIC Recipe Codex
+            </button>
+          </nav>
+
+          <div id="inventory-body" class="inventory-body"></div>
+
+          <footer class="inventory-footer">
+            <span><kbd>Click</kbd> Equip Kit / Tool</span>
+            <span><kbd>Hover + 1–8</kbd> Bind to Quick-Belt</span>
+            <span><kbd>R</kbd> Rotate Placement</span>
+            <span><kbd>I</kbd> / <kbd>Esc</kbd> Close</span>
+          </footer>
+        </div>
+      </div>
     </main>
     <script type="module" src="./src/main.ts"></script>
   </body>

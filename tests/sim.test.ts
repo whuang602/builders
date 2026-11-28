@@ -3,14 +3,59 @@ import { createInitialWorld, placeSolidBuilding } from '../src/shared/mapGen.ts'
 import { applyCommand, ensurePlayer, stepWorld } from '../src/shared/simTick.ts';
 
 describe('Anchorworks Shared Simulation Core', () => {
+  it('starts without a preplaced Anchor Core (0 kW) and deploys Anchor Core via ghost construction', () => {
+    const state = createInitialWorld('FRESH');
+    const p1 = ensurePlayer(state, 'p1', 'Alex');
+    expect(Object.values(state.buildings).some((b) => b.type === 'anchor_core')).toBe(false);
+    expect(p1.selectedTool).toBe('anchor_core');
+
+    stepWorld(state);
+    expect(state.powerStats.generatedKw).toBe(0);
+
+    // Deploy Anchor Core anywhere on flat Safe Basin ground, e.g. (50, 66), and enforce maxCount = 1
+    applyCommand(state, {
+      type: 'place_ghost',
+      playerId: 'p1',
+      buildingType: 'anchor_core',
+      x: 50,
+      z: 66,
+      dir: 0,
+    });
+    applyCommand(state, {
+      type: 'place_ghost',
+      playerId: 'p1',
+      buildingType: 'anchor_core',
+      x: 42,
+      z: 66,
+      dir: 0,
+    });
+    expect(Object.values(state.ghosts).filter((g) => g.type === 'anchor_core')).toHaveLength(1);
+
+    for (let i = 0; i < 80; i++) {
+      stepWorld(state);
+    }
+    expect(Object.values(state.buildings).some((b) => b.type === 'anchor_core' && b.x === 50 && b.z === 66)).toBe(true);
+    expect(state.powerStats.generatedKw).toBe(120);
+  });
+
   it('materializes collaborative ghosts via Build Drones and runs Mining -> Smelting -> Core loop', () => {
     const state = createInitialWorld('TEST');
     const p1 = ensurePlayer(state, 'p1', 'Alex');
     const p2 = ensurePlayer(state, 'p2', 'Sam');
     p1.x = 37;
     p1.z = 68;
-    p2.x = 43;
+    p2.x = 45;
     p2.z = 68;
+
+    // Player 2 deploys the Anchor Core (PAC) at (46, 66) first!
+    applyCommand(state, {
+      type: 'place_ghost',
+      playerId: 'p2',
+      buildingType: 'anchor_core',
+      x: 46,
+      z: 66,
+      dir: 0,
+    });
 
     // Place Mining Rig ghost on Ferrium crater at (35, 67) facing East (dir = 1)
     applyCommand(state, {
@@ -66,8 +111,8 @@ describe('Anchorworks Shared Simulation Core', () => {
 
     expect(Object.keys(state.ghosts).length).toBeGreaterThan(5);
 
-    // Step 8 seconds (160 ticks) so drones finish building everything
-    for (let i = 0; i < 160; i++) {
+    // Step 9 seconds (180 ticks) so drones finish building Core + Mining/Smelting line
+    for (let i = 0; i < 180; i++) {
       stepWorld(state);
     }
     expect(Object.keys(state.ghosts).length).toBe(0);
@@ -106,6 +151,7 @@ describe('Anchorworks Shared Simulation Core', () => {
 
   it('produces net-positive Vita-Pods in a self-feeding Seed Refiner + 2 Planters loop', () => {
     const state = createInitialWorld('VITA');
+    placeSolidBuilding(state, 'anchor_core', 46, 66, 0);
     state.techTier = 2;
 
     // Place Refiner (seed_extraction) at (42, 74) facing North (0)
@@ -138,6 +184,7 @@ describe('Anchorworks Shared Simulation Core', () => {
 
   it('tethers Outpost Alpha across cliff via Relay Pylons, rides Ziplines, surges Thermal power, and completes Wave', () => {
     const state = createInitialWorld('OUTPOST');
+    placeSolidBuilding(state, 'anchor_core', 46, 66, 0);
     const p1 = ensurePlayer(state, 'p1', 'Pioneer');
 
     // Chain Relay Pylons from Anchor Core (48, 68) up to Outpost Alpha (25.5, 25.5)

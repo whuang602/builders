@@ -151,7 +151,7 @@ export function createInitialWorld(roomCode: string): WorldState {
     ghostGrid,
     powerGrid,
     pylonLinks: [],
-    powerStats: { generatedKw: 120, consumedKw: 0, satisfaction: 1 },
+    powerStats: { generatedKw: 0, consumedKw: 0, satisfaction: 1 },
     depot,
     depotRates: {},
     depotHistory: [],
@@ -186,8 +186,7 @@ export function createInitialWorld(roomCode: string): WorldState {
     events: [],
   };
 
-  // Pre-place Anchor Core (4x4 at 46, 66), Outpost Alpha (3x3 at 24, 24), Orbital Spire (4x4 at 74, 16)
-  placeSolidBuilding(state, 'anchor_core', 46, 66, 0);
+  // Pre-place dormant Frontier Landmarks ONLY — Anchor Core (PAC) is deployed by the Pioneer squad!
   placeSolidBuilding(state, 'outpost_alpha', 24, 24, 0);
   placeSolidBuilding(state, 'orbital_spire', 74, 16, 0);
 
@@ -213,6 +212,21 @@ export function createInitialWorld(roomCode: string): WorldState {
   }
 
   return state;
+}
+
+export function hasAnchorCoreDeployedOrQueued(
+  state: WorldState,
+  includeGhosts = true
+): boolean {
+  for (const b of Object.values(state.buildings)) {
+    if (b.type === 'anchor_core') return true;
+  }
+  if (includeGhosts) {
+    for (const g of Object.values(state.ghosts)) {
+      if (g.type === 'anchor_core') return true;
+    }
+  }
+  return false;
 }
 
 export function isBuildingUnlocked(state: WorldState, type: BuildingType): boolean {
@@ -242,6 +256,21 @@ export function canPlaceBuilding(
     return { ok: false, reason: 'Out of sector bounds' };
   }
 
+  if (def.maxCount !== undefined) {
+    let activeCount = 0;
+    for (const b of Object.values(state.buildings)) {
+      if (b.type === type) activeCount++;
+    }
+    if (!options?.ignoreGhost) {
+      for (const g of Object.values(state.ghosts)) {
+        if (g.type === type) activeCount++;
+      }
+    }
+    if (activeCount >= def.maxCount) {
+      return { ok: false, reason: `${def.name} is already deployed in this sector` };
+    }
+  }
+
   const baseElev = state.elevations[tileIdx(x, z)];
   let hasValidResource = false;
 
@@ -250,7 +279,8 @@ export function canPlaceBuilding(
       const tx = x + dx;
       const tz = z + dz;
       const idx = tileIdx(tx, tz);
-      if (state.elevations[idx] !== baseElev || state.ramps[idx] !== 0) {
+      const allowBeltRamp = type === 'belt' && state.ramps[idx] === 1;
+      if (!allowBeltRamp && (state.elevations[idx] !== baseElev || state.ramps[idx] !== 0)) {
         return { ok: false, reason: 'Requires flat terrain (cannot build on cliff/ramp)' };
       }
 

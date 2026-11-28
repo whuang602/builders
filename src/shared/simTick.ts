@@ -6,6 +6,7 @@ import { tickMachines } from './machineSystem.ts';
 import {
   canPlaceBuilding,
   defaultRecipeForBuilding,
+  hasAnchorCoreDeployedOrQueued,
   isBuildingUnlocked,
   isRecipeUnlocked,
   removeBuilding,
@@ -55,7 +56,7 @@ export function ensurePlayer(
     fireCooldown: 0,
     cursorX: 48,
     cursorZ: 68,
-    selectedTool: 'belt',
+    selectedTool: hasAnchorCoreDeployedOrQueued(state) ? 'belt' : 'anchor_core',
     zipline: null,
     droneTargetGhostId: null,
   };

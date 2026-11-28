@@ -206,6 +206,7 @@ export interface BuildingDef {
   buildable: boolean;
   unlockTier: 1 | 2 | 3;
   requireBootstrap?: boolean;
+  maxCount?: number;
   hotkey?: string;
   summary: string;
 }
@@ -220,9 +221,10 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     cost: {},
     powerDrawKw: 0,
     maxHp: 2500,
-    buildable: false,
+    buildable: true,
+    maxCount: 1,
     unlockTier: 1,
-    summary: 'Shared Depot Hub + 120 kW baseline grid power. Belts into any edge deposit items; 4 directional spouts output items.',
+    summary: 'Deployable 4×4 Expedition Hub. Establishes the Shared Depot + 120 kW baseline power and 4 output spouts.',
   },
   outpost_alpha: {
     type: 'outpost_alpha',

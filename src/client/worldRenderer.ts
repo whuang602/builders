@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  BELT_SPEED,
   CORE_POWER_RADIUS,
   DIR_DX,
   DIR_DZ,
@@ -17,6 +18,15 @@ import { BUILDINGS } from '../shared/registry.ts';
 import type { BuildingType, Dir, ResourceKind, WorldState } from '../shared/types.ts';
 import { terrainHeightAt } from './clientTypes.ts';
 import type { ClientToolState } from './clientTypes.ts';
+import {
+  type BeltShapeSpec,
+  type BeltSplineWorldPose,
+  createBeltSplineGeometries,
+  dirToRotY,
+  resolveBeltShapeSpec,
+  sampleBeltSplineWorldPose,
+  type VirtualBeltEntry,
+} from './factoryMeshes.ts';
 import { getWorldTextures } from './textureLibrary.ts';
 import type { WorldTextureSet } from './textureLibrary.ts';
 import {
@@ -26,6 +36,12 @@ import {
   createUvCylinderGeometry,
   remapGeometryToAtlasCell,
 } from './uvAtlas.ts';
+
+interface BeltPreviewSlot {
+  root: THREE.Group;
+  treadMesh: THREE.Mesh;
+  frameMesh: THREE.Mesh;
+}
 
 const TOTAL_TILES = MAP_SIZE * MAP_SIZE;
 const MAX_PREVIEW_INSTANCES = 160;
@@ -67,18 +83,6 @@ interface LandmarkPadSpec {
 }
 
 const LANDMARK_PADS: readonly LandmarkPadSpec[] = [
-  // Anchor Core (4x4 at 46..49, 66..69) -> 8x8 apron 44..51, 64..71
-  {
-    xMin: 44,
-    xMax: 51,
-    zMin: 64,
-    zMax: 71,
-    coreXMin: 46,
-    coreXMax: 49,
-    coreZMin: 66,
-    coreZMax: 69,
-    accentHex: 0x38bdf8,
-  },
   // Outpost Alpha (3x3 at 24..26, 24..26) -> 7x7 apron 22..28, 22..28
   {
     xMin: 22,
@@ -1107,6 +1111,22 @@ export class WorldRenderer {
   private readonly pylonLinkMesh: THREE.InstancedMesh;
   private readonly pylonLinkMat: THREE.MeshBasicMaterial;
 
+  // Live 3D Curved, Banked & Sloped Belt Spline Preview Pool
+  private readonly beltTreadTex: THREE.Texture;
+  private readonly beltPreviewGroup: THREE.Group;
+  private readonly beltPreviewSlots: BeltPreviewSlot[];
+  private activeBeltPreviewCount: number;
+  private readonly beltPreviewGeoCache: Map<
+    string,
+    { treadGeo: THREE.BufferGeometry; frameGeo: THREE.BufferGeometry }
+  >;
+  private readonly virtualBeltMap: Map<number, VirtualBeltEntry>;
+  private readonly scratchBeltPose: BeltSplineWorldPose;
+  private readonly beltPreviewValidTreadMat: THREE.MeshStandardMaterial;
+  private readonly beltPreviewInvalidTreadMat: THREE.MeshStandardMaterial;
+  private readonly beltPreviewValidFrameMat: THREE.MeshStandardMaterial;
+  private readonly beltPreviewInvalidFrameMat: THREE.MeshStandardMaterial;
+
   // Reusable scratch math objects (zero per-frame GC churn)
   private readonly dummyObj: THREE.Object3D;
   private readonly scratchVecA: THREE.Vector3;
@@ -1416,6 +1436,85 @@ export class WorldRenderer {
     this.pylonLinkMesh.visible = false;
     this.pylonLinkMesh.renderOrder = 6;
     this.dynamicGroup.add(this.pylonLinkMesh);
+
+    // 10. Live 3D Curved, Banked & Sloped Belt Spline Preview Pool
+    const tex = getWorldTextures();
+    this.beltTreadTex = tex.beltTread;
+    this.beltPreviewGroup = new THREE.Group();
+    this.beltPreviewGroup.name = 'BeltSplinePreviewGroup';
+    this.dynamicGroup.add(this.beltPreviewGroup);
+
+    this.beltPreviewSlots = [];
+    this.activeBeltPreviewCount = 0;
+    this.beltPreviewGeoCache = new Map();
+    this.virtualBeltMap = new Map();
+    this.scratchBeltPose = {
+      wx: 0,
+      wy: 0,
+      wz: 0,
+      tx: 0,
+      ty: 0,
+      tz: -1,
+      ux: 0,
+      uy: 1,
+      uz: 0,
+      pitchX: 0,
+      yaw: 0,
+      rollZ: 0,
+    };
+
+    this.beltPreviewValidTreadMat = new THREE.MeshStandardMaterial({
+      color: 0xbae6fd,
+      map: tex.beltTread,
+      bumpMap: tex.beltTreadBump,
+      bumpScale: 0.014,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.42,
+      roughness: 0.55,
+      metalness: 0.2,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    this.beltPreviewInvalidTreadMat = new THREE.MeshStandardMaterial({
+      color: 0xfecdd3,
+      map: tex.beltTread,
+      bumpMap: tex.beltTreadBump,
+      bumpScale: 0.014,
+      emissive: 0xe11d48,
+      emissiveIntensity: 0.48,
+      roughness: 0.55,
+      metalness: 0.2,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    this.beltPreviewValidFrameMat = new THREE.MeshStandardMaterial({
+      color: 0x7dd3fc,
+      map: tex.facilityAtlasAlbedo,
+      bumpMap: tex.facilityAtlasBump,
+      bumpScale: 0.02,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.5,
+      roughness: 0.35,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.84,
+      depthWrite: false,
+    });
+    this.beltPreviewInvalidFrameMat = new THREE.MeshStandardMaterial({
+      color: 0xfda4af,
+      map: tex.facilityAtlasAlbedo,
+      bumpMap: tex.facilityAtlasBump,
+      bumpScale: 0.02,
+      emissive: 0xf43f5e,
+      emissiveIntensity: 0.56,
+      roughness: 0.35,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.84,
+      depthWrite: false,
+    });
   }
 
   buildStaticTerrain(state: WorldState): void {
@@ -1572,6 +1671,7 @@ export class WorldRenderer {
     const vitaPatches = this.extractResourcePatches(state, 'vita_patch', vitaTiles);
 
     // Resolve Landmark centers & Ramp mouth anchors dynamically from WorldState
+    let hasAnchorCore = false;
     let anchorCx = 48.0;
     let anchorCz = 68.0;
     let outpostCx = 25.5;
@@ -1580,6 +1680,7 @@ export class WorldRenderer {
     let spireCz = 18.0;
     for (const b of Object.values(state.buildings)) {
       if (b.type === 'anchor_core') {
+        hasAnchorCore = true;
         anchorCx = b.x + b.w * 0.5;
         anchorCz = b.z + b.h * 0.5;
       } else if (b.type === 'outpost_alpha') {
@@ -1621,8 +1722,8 @@ export class WorldRenderer {
     }
 
     // Build ONLY 2 narrow (halfWidth = 1.85m) arterial stone trails leading North from
-    // Anchor Core North gate (48, 64) toward Ramp A (33.5, 45.5) and Ramp B (50.5, 45.5),
-    // keeping 70%+ of the Safe Basin factory build floor calm velvety smooth_silt!
+    // Anchor Core North gate toward Ramp A and Ramp B ONLY if an `anchor_core` exists in `state.buildings`,
+    // keeping Safe Basin pure natural velvety smooth_silt before PAC deployment!
     interface BezierCorridor {
       ax: number;
       az: number;
@@ -1633,39 +1734,41 @@ export class WorldRenderer {
       halfWidth: number;
     }
     const basinCorridors: BezierCorridor[] = [];
-    const northGateZ = anchorCz - 4.0;
-    const northBasinRamps = rampMouths
-      .filter((m) => m.elev === 0 && m.wz < northGateZ)
-      .sort((a, b) => a.wx - b.wx);
+    if (hasAnchorCore) {
+      const northGateZ = anchorCz - 4.0;
+      const northBasinRamps = rampMouths
+        .filter((m) => m.elev === 0 && m.wz < northGateZ)
+        .sort((a, b) => a.wx - b.wx);
 
-    const rampATargetX = northBasinRamps.length >= 1 ? northBasinRamps[0].wx - 0.5 : 33.5;
-    const rampATargetZ = northBasinRamps.length >= 1 ? northBasinRamps[0].wz - 1.0 : 45.5;
-    const rampBTargetX = northBasinRamps.length >= 2 ? northBasinRamps[1].wx - 0.5 : 50.5;
-    const rampBTargetZ = northBasinRamps.length >= 2 ? northBasinRamps[1].wz - 1.0 : 45.5;
+      const rampATargetX = northBasinRamps.length >= 1 ? northBasinRamps[0].wx - 0.5 : 33.5;
+      const rampATargetZ = northBasinRamps.length >= 1 ? northBasinRamps[0].wz - 1.0 : 45.5;
+      const rampBTargetX = northBasinRamps.length >= 2 ? northBasinRamps[1].wx - 0.5 : 50.5;
+      const rampBTargetZ = northBasinRamps.length >= 2 ? northBasinRamps[1].wz - 1.0 : 45.5;
 
-    // Trail 1: North gate -> Ramp A (curves gently NE around the (37, 56) Vita grove)
-    const startAX = anchorCx - 0.9;
-    basinCorridors.push({
-      ax: startAX,
-      az: northGateZ,
-      cx: (startAX + rampATargetX) * 0.5 + 2.0,
-      cz: (northGateZ + rampATargetZ) * 0.5 - 1.4,
-      bx: rampATargetX,
-      bz: rampATargetZ,
-      halfWidth: 1.85,
-    });
+      // Trail 1: North gate -> Ramp A (curves gently NE around the (37, 56) Vita grove)
+      const startAX = anchorCx - 0.9;
+      basinCorridors.push({
+        ax: startAX,
+        az: northGateZ,
+        cx: (startAX + rampATargetX) * 0.5 + 2.0,
+        cz: (northGateZ + rampATargetZ) * 0.5 - 1.4,
+        bx: rampATargetX,
+        bz: rampATargetZ,
+        halfWidth: 1.85,
+      });
 
-    // Trail 2: North gate -> Ramp B
-    const startBX = anchorCx + 0.9;
-    basinCorridors.push({
-      ax: startBX,
-      az: northGateZ,
-      cx: (startBX + rampBTargetX) * 0.5 + 1.4,
-      cz: (northGateZ + rampBTargetZ) * 0.5,
-      bx: rampBTargetX,
-      bz: rampBTargetZ,
-      halfWidth: 1.85,
-    });
+      // Trail 2: North gate -> Ramp B
+      const startBX = anchorCx + 0.9;
+      basinCorridors.push({
+        ax: startBX,
+        az: northGateZ,
+        cx: (startBX + rampBTargetX) * 0.5 + 1.4,
+        cz: (northGateZ + rampBTargetZ) * 0.5,
+        bx: rampBTargetX,
+        bz: rampBTargetZ,
+        halfWidth: 1.85,
+      });
+    }
 
     const distToQuadraticBezier = (
       px: number,
@@ -2160,23 +2263,26 @@ export class WorldRenderer {
           geoFeatureW = cobbleAffinity;
 
           // 2) Tight ~1.8m Anchor Core plaza forecourt halo (dAnchor fade 5.2..6.8) + ONLY 2 narrow Northern stone trails
-          const dAnchor = Math.hypot(gx - anchorCx, gz - anchorCz);
+          // Only carved/splatted if an `anchor_core` building actually exists in `state.buildings`!
           let artW = 0;
-          if (dAnchor < 6.8) {
-            artW = THREE.MathUtils.clamp(1.0 - Math.max(0, dAnchor - 5.2) / 1.6, 0, 1) * 0.95;
-          }
-          const meander =
-            0.65 * Math.sin(gx * 0.14 + gz * 0.11) + 0.42 * Math.cos(gx * 0.22 - gz * 0.17);
-          for (let i = 0; i < basinCorridors.length; i++) {
-            const cor = basinCorridors[i];
-            const dCor = distToQuadraticBezier(gx + meander * 0.45, gz - meander * 0.35, cor);
-            if (dCor < cor.halfWidth + 1.2) {
-              const w = THREE.MathUtils.clamp(
-                1.0 - Math.max(0, dCor - cor.halfWidth * 0.55) / (cor.halfWidth * 0.9),
-                0,
-                1
-              );
-              if (w > artW) artW = w;
+          if (hasAnchorCore) {
+            const dAnchor = Math.hypot(gx - anchorCx, gz - anchorCz);
+            if (dAnchor < 6.8) {
+              artW = THREE.MathUtils.clamp(1.0 - Math.max(0, dAnchor - 5.2) / 1.6, 0, 1) * 0.95;
+            }
+            const meander =
+              0.65 * Math.sin(gx * 0.14 + gz * 0.11) + 0.42 * Math.cos(gx * 0.22 - gz * 0.17);
+            for (let i = 0; i < basinCorridors.length; i++) {
+              const cor = basinCorridors[i];
+              const dCor = distToQuadraticBezier(gx + meander * 0.45, gz - meander * 0.35, cor);
+              if (dCor < cor.halfWidth + 1.2) {
+                const w = THREE.MathUtils.clamp(
+                  1.0 - Math.max(0, dCor - cor.halfWidth * 0.55) / (cor.halfWidth * 0.9),
+                  0,
+                  1
+                );
+                if (w > artW) artW = w;
+              }
             }
           }
           // Suppress flagstones inside raw ore pits & Vita moss cores
@@ -3027,7 +3133,17 @@ totalEmissiveRadiance += terrainEmissive;`
     this.pylonRingMesh.visible = false;
     this.pylonLinkMesh.visible = false;
 
+    for (let i = 0; i < this.activeBeltPreviewCount; i++) {
+      this.beltPreviewSlots[i].root.visible = false;
+    }
+    this.activeBeltPreviewCount = 0;
+
     const hoverPulse = 0.5 + 0.5 * Math.sin(elapsedSec * 4.5);
+    this.beltTreadTex.offset.y = -((elapsedSec * BELT_SPEED) % 1);
+    this.beltPreviewValidTreadMat.opacity = 0.66 + 0.14 * hoverPulse;
+    this.beltPreviewInvalidTreadMat.opacity = 0.66 + 0.14 * hoverPulse;
+    this.beltPreviewValidFrameMat.opacity = 0.78 + 0.14 * hoverPulse;
+    this.beltPreviewInvalidFrameMat.opacity = 0.78 + 0.14 * hoverPulse;
 
     const pushPreviewBox = (
       tx: number,
@@ -3127,27 +3243,115 @@ totalEmissiveRadiance += terrainEmissive;`
       else invalidArrowCount++;
     };
 
+    const pushBeltSplinePreview = (
+      bx: number,
+      bz: number,
+      dir: Dir,
+      valid: boolean,
+      virtualMap?: ReadonlyMap<number, VirtualBeltEntry>,
+      withArrow = true
+    ): void => {
+      if (this.activeBeltPreviewCount >= MAX_PREVIEW_INSTANCES) return;
+      const spec = resolveBeltShapeSpec(state, bx, bz, dir, true, virtualMap);
+      const geos = this.getCachedBeltPreviewGeos(spec);
+      const slot = this.acquireBeltPreviewSlot(geos.treadGeo, geos.frameGeo);
+      slot.treadMesh.material = valid
+        ? this.beltPreviewValidTreadMat
+        : this.beltPreviewInvalidTreadMat;
+      slot.frameMesh.material = valid
+        ? this.beltPreviewValidFrameMat
+        : this.beltPreviewInvalidFrameMat;
+
+      const baseY = terrainHeightAt(state, bx + 0.5, bz + 0.5);
+      slot.root.position.set(bx + 0.5, baseY + 0.008, bz + 0.5);
+      slot.root.rotation.y = dirToRotY(dir);
+      slot.root.visible = true;
+
+      if (withArrow && arrowCount < MAX_PREVIEW_INSTANCES) {
+        const pose = sampleBeltSplineWorldPose(
+          state,
+          bx,
+          bz,
+          dir,
+          spec,
+          0.52,
+          this.scratchBeltPose
+        );
+        const arrowPitch = Math.atan2(pose.ty, Math.max(1e-5, Math.hypot(pose.tx, pose.tz)));
+        const arrowYaw = Math.atan2(-pose.tx, -pose.tz);
+        const arrowRoll = -pose.rollZ;
+
+        this.dummyObj.position.set(
+          pose.wx + pose.ux * 0.175,
+          pose.wy + pose.uy * 0.175,
+          pose.wz + pose.uz * 0.175
+        );
+        this.dummyObj.rotation.set(arrowPitch, arrowYaw, arrowRoll, 'YXZ');
+        this.dummyObj.scale.setScalar(0.68);
+        this.dummyObj.updateMatrix();
+        this.dummyObj.rotation.set(0, 0, 0, 'XYZ');
+        this.previewArrowMesh.setMatrixAt(arrowCount, this.dummyObj.matrix);
+        this.previewArrowMesh.setColorAt(
+          arrowCount,
+          valid ? this.colorCyanArrow : this.colorWarnArrow
+        );
+        arrowCount++;
+        if (valid) validArrowCount++;
+        else invalidArrowCount++;
+      }
+    };
+
     // 3. Hover & Ghost Placement Preview
     if (tools.dragBeltPath.length > 0) {
       const limit = Math.min(tools.dragBeltPath.length, MAX_PREVIEW_INSTANCES);
+      this.virtualBeltMap.clear();
+      for (let i = 0; i < limit; i++) {
+        const node = tools.dragBeltPath[i];
+        if (inBounds(node.x, node.z)) {
+          this.virtualBeltMap.set(tileIdx(node.x, node.z), {
+            x: node.x,
+            z: node.z,
+            type: 'belt',
+            dir: node.dir,
+          });
+        }
+      }
       for (let i = 0; i < limit; i++) {
         const node = tools.dragBeltPath[i];
         const check = canPlaceBuilding(state, 'belt', node.x, node.z, {
           allowReplaceBelt: true,
           ignoreGhost: true,
         });
-        const groundY = pushPreviewBox(node.x, node.z, 1, 1, 0.24, check.ok);
-        pushDirectionalArrow(
-          node.x + 0.5,
-          groundY + 0.24,
-          node.z + 0.5,
-          node.dir,
-          0.74,
-          check.ok ? this.colorCyanArrow : this.colorWarnArrow,
-          check.ok
-        );
+        pushBeltSplinePreview(node.x, node.z, node.dir, check.ok, this.virtualBeltMap, true);
       }
     } else if (tools.activeBlueprint) {
+      this.virtualBeltMap.clear();
+      for (const entry of tools.activeBlueprint.entries) {
+        let rdx = entry.dx;
+        let rdz = entry.dz;
+        for (let r = 0; r < tools.rotation; r++) {
+          const tmp = rdx;
+          rdx = -rdz;
+          rdz = tmp;
+        }
+        const bDir = rotateDir(entry.dir, tools.rotation);
+        const bx = tools.hoverTileX + rdx;
+        const bz = tools.hoverTileZ + rdz;
+        const def = BUILDINGS[entry.type];
+        for (let dz = 0; dz < def.h; dz++) {
+          for (let dx = 0; dx < def.w; dx++) {
+            if (inBounds(bx + dx, bz + dz)) {
+              this.virtualBeltMap.set(tileIdx(bx + dx, bz + dz), {
+                x: bx,
+                z: bz,
+                type: entry.type,
+                dir: bDir,
+              });
+            }
+          }
+        }
+      }
+
       for (const entry of tools.activeBlueprint.entries) {
         let rdx = entry.dx;
         let rdz = entry.dz;
@@ -3168,6 +3372,11 @@ totalEmissiveRadiance += terrainEmissive;`
               ignoreGhost: def.w === 1 && def.h === 1,
             })
           : { ok: false };
+
+        if (entry.type === 'belt') {
+          pushBeltSplinePreview(bx, bz, bDir, check.ok, this.virtualBeltMap, true);
+          continue;
+        }
 
         const hgt = def.w === 1 && def.h === 1 ? 0.34 : 0.95;
         const groundY = pushPreviewBox(bx, bz, def.w, def.h, hgt, check.ok);
@@ -3232,47 +3441,60 @@ totalEmissiveRadiance += terrainEmissive;`
         valid = check.ok;
       }
 
-      const boxHeight =
-        bType === 'relay_pylon'
-          ? 1.55
-          : bType === 'pulse_turret'
-            ? 1.15
-            : def.w > 1 || def.h > 1
-              ? 1.05
-              : 0.34;
+      if (bType === 'belt') {
+        this.virtualBeltMap.clear();
+        if (inBounds(tx, tz)) {
+          this.virtualBeltMap.set(tileIdx(tx, tz), {
+            x: tx,
+            z: tz,
+            type: 'belt',
+            dir: tools.rotation,
+          });
+        }
+        pushBeltSplinePreview(tx, tz, tools.rotation, valid, this.virtualBeltMap, true);
+      } else {
+        const boxHeight =
+          bType === 'relay_pylon'
+            ? 1.55
+            : bType === 'pulse_turret'
+              ? 1.15
+              : def.w > 1 || def.h > 1
+                ? 1.05
+                : 0.34;
 
-      const groundY = pushPreviewBox(tx, tz, def.w, def.h, boxHeight, valid);
+        const groundY = pushPreviewBox(tx, tz, def.w, def.h, boxHeight, valid);
 
-      // Crisp 3D wireframe outline around hovered machine footprint
-      this.singleHoverWire.position.set(tx + def.w * 0.5, groundY + 0.045, tz + def.h * 0.5);
-      this.singleHoverWire.scale.set(def.w, boxHeight, def.h);
-      this.singleHoverWireMat.color.copy(valid ? this.colorValidRim : this.colorInvalidRim);
-      this.singleHoverWireMat.opacity = 0.78 + 0.2 * hoverPulse;
-      this.singleHoverWire.visible = true;
+        // Crisp 3D wireframe outline around hovered machine footprint
+        this.singleHoverWire.position.set(tx + def.w * 0.5, groundY + 0.045, tz + def.h * 0.5);
+        this.singleHoverWire.scale.set(def.w, boxHeight, def.h);
+        this.singleHoverWireMat.color.copy(valid ? this.colorValidRim : this.colorInvalidRim);
+        this.singleHoverWireMat.opacity = 0.78 + 0.2 * hoverPulse;
+        this.singleHoverWire.visible = true;
 
-      // ONLY draw directional output arrow for buildings with belt I/O ports
-      // (NEVER for relay_pylon or pulse_turret!)
-      if (buildingHasDirectionalIo(bType)) {
-        const slide = 0.07 * Math.sin(elapsedSec * 5.2);
-        const frontDist = (def.w * 0.5 + 0.36 + slide) * (def.w > 1 ? 1 : 0.84);
-        const arrowX = tx + def.w * 0.5 + DIR_DX[tools.rotation] * frontDist;
-        const arrowZ = tz + def.h * 0.5 + DIR_DZ[tools.rotation] * frontDist;
-        const arrowY = groundY + Math.min(0.55, boxHeight * 0.65) + 0.15;
+        // ONLY draw directional output arrow for buildings with belt I/O ports
+        // (NEVER for relay_pylon or pulse_turret!)
+        if (buildingHasDirectionalIo(bType)) {
+          const slide = 0.07 * Math.sin(elapsedSec * 5.2);
+          const frontDist = (def.w * 0.5 + 0.36 + slide) * (def.w > 1 ? 1 : 0.84);
+          const arrowX = tx + def.w * 0.5 + DIR_DX[tools.rotation] * frontDist;
+          const arrowZ = tz + def.h * 0.5 + DIR_DZ[tools.rotation] * frontDist;
+          const arrowY = groundY + Math.min(0.55, boxHeight * 0.65) + 0.15;
 
-        pushDirectionalArrow(
-          arrowX,
-          arrowY,
-          arrowZ,
-          tools.rotation,
-          def.w > 1 ? 1.1 : 0.86,
-          valid ? this.colorEmeraldArrow : this.colorWarnArrow,
-          valid
-        );
-      }
+          pushDirectionalArrow(
+            arrowX,
+            arrowY,
+            arrowZ,
+            tools.rotation,
+            def.w > 1 ? 1.1 : 0.86,
+            valid ? this.colorEmeraldArrow : this.colorWarnArrow,
+            valid
+          );
+        }
 
-      // Relay Pylon: crisp 3D ground coverage ring + overhead catenary link preview
-      if (bType === 'relay_pylon') {
-        this.updatePylonPreviewRingAndLinks(state, tx + 0.5, tz + 0.5, valid, hoverPulse);
+        // Relay Pylon: crisp 3D ground coverage ring + overhead catenary link preview
+        if (bType === 'relay_pylon') {
+          this.updatePylonPreviewRingAndLinks(state, tx + 0.5, tz + 0.5, valid, hoverPulse);
+        }
       }
     } else if (isDemolishTool) {
       const tx = tools.hoverTileX;
@@ -3282,7 +3504,9 @@ totalEmissiveRadiance += terrainEmissive;`
         const bId = state.buildingGrid[idx];
         const gId = state.ghostGrid[idx];
         const target = bId > 0 ? state.buildings[bId] : gId > 0 ? state.ghosts[gId] : null;
-        if (target) {
+        if (target && target.type === 'belt') {
+          pushBeltSplinePreview(target.x, target.z, target.dir, false, undefined, false);
+        } else if (target) {
           pushPreviewBox(target.x, target.z, target.w, target.h, 0.9, false, true);
         } else {
           pushPreviewBox(tx, tz, 1, 1, 0.22, false, true);
@@ -3338,6 +3562,41 @@ totalEmissiveRadiance += terrainEmissive;`
         this.previewArrowMat.emissiveIntensity = 0.32;
       }
     }
+  }
+
+  private getCachedBeltPreviewGeos(spec: BeltShapeSpec): {
+    treadGeo: THREE.BufferGeometry;
+    frameGeo: THREE.BufferGeometry;
+  } {
+    let entry = this.beltPreviewGeoCache.get(spec.key);
+    if (!entry) {
+      entry = createBeltSplineGeometries(spec);
+      this.beltPreviewGeoCache.set(spec.key, entry);
+    }
+    return entry;
+  }
+
+  private acquireBeltPreviewSlot(
+    treadGeo: THREE.BufferGeometry,
+    frameGeo: THREE.BufferGeometry
+  ): BeltPreviewSlot {
+    const idx = this.activeBeltPreviewCount++;
+    if (idx < this.beltPreviewSlots.length) {
+      const existing = this.beltPreviewSlots[idx];
+      existing.treadMesh.geometry = treadGeo;
+      existing.frameMesh.geometry = frameGeo;
+      return existing;
+    }
+    const root = new THREE.Group();
+    const treadMesh = new THREE.Mesh(treadGeo, this.beltPreviewValidTreadMat);
+    treadMesh.renderOrder = 4;
+    const frameMesh = new THREE.Mesh(frameGeo, this.beltPreviewValidFrameMat);
+    frameMesh.renderOrder = 5;
+    root.add(treadMesh, frameMesh);
+    this.beltPreviewGroup.add(root);
+    const slot: BeltPreviewSlot = { root, treadMesh, frameMesh };
+    this.beltPreviewSlots.push(slot);
+    return slot;
   }
 
   /**
@@ -6171,5 +6430,21 @@ totalEmissiveRadiance += terrainEmissive;`
         }
       }
     }
+  }
+
+  dispose(): void {
+    this.clearStaticGroup();
+    for (const pair of this.beltPreviewGeoCache.values()) {
+      pair.treadGeo.dispose();
+      pair.frameGeo.dispose();
+    }
+    this.beltPreviewGeoCache.clear();
+    this.beltPreviewSlots.length = 0;
+    this.activeBeltPreviewCount = 0;
+
+    this.beltPreviewValidTreadMat.dispose();
+    this.beltPreviewInvalidTreadMat.dispose();
+    this.beltPreviewValidFrameMat.dispose();
+    this.beltPreviewInvalidFrameMat.dispose();
   }
 }

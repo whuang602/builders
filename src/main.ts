@@ -12,6 +12,8 @@ import { FactoryMeshes } from './client/factoryMeshes.ts';
 import { NetClient } from './client/netClient.ts';
 import { HudController } from './client/ui/hud.ts';
 import { TacticalMinimap } from './client/ui/minimap.ts';
+import { StartScreenController } from './client/ui/startScreen.ts';
+import { bakeInventoryThumbnails } from './client/ui/texturedThumbnails.ts';
 import { WorldRenderer } from './client/worldRenderer.ts';
 import { ZiplineAndCombatVfx } from './client/ziplineVfx.ts';
 
@@ -180,13 +182,41 @@ function bootstrap(): void {
   const hud = new HudController(net, tools, toggleCameraMode);
 
   const minimap = new TacticalMinimap((wx, wz) => {
+    if (!tools.gameStarted) return;
     tools.cameraMode = 'architect';
     cameraRig.setMode('architect');
     cameraRig.focusOn(wx, terrainHeightAt(net.state, wx, wz), wz);
   });
 
+  const startScreen = new StartScreenController({
+    net,
+    tools,
+    initialRoomCode: roomCode,
+    initialPlayerName: playerName,
+    bakeThumbnails: () => bakeInventoryThumbnails(renderer),
+    onGameStarted: () => {
+      const me = net.state.players[net.playerId];
+      const fx = me ? me.x : 48;
+      const fz = me ? me.z : 71.5;
+      const fy = terrainHeightAt(net.state, fx, fz);
+      cameraRig.setMode(tools.cameraMode);
+      cameraRig.focusOn(fx, fy, fz);
+      hud.pushMilestoneToast(
+        `Sector 01 Online [Room ${net.roomCode}] — Place Anchor Core [1] on flat ground!`
+      );
+    },
+  });
+
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'Space' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)) {
+    if (!tools.gameStarted || tools.inventoryOpen) return;
+    if (
+      e.code === 'Space' &&
+      !(
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLSelectElement ||
+        e.target instanceof HTMLTextAreaElement
+      )
+    ) {
       e.preventDefault();
       const me = net.state.players[net.playerId];
       if (me) {
@@ -210,6 +240,8 @@ function bootstrap(): void {
   let lastLaserSfxAt = 0;
   net.onSimEvents((events) => {
     ziplineVfx.pushSimEvents(events, net.state);
+    if (!tools.gameStarted) return;
+
     const now = performance.now();
     for (const ev of events) {
       if (ev.kind === 'milestone') {
@@ -254,6 +286,8 @@ function bootstrap(): void {
     factoryMeshes,
     worldRenderer,
     ziplineVfx,
+    startScreen,
+    hud,
   };
 
   const lightRight = new THREE.Vector3();
@@ -275,17 +309,40 @@ function bootstrap(): void {
     const elapsedSec = now * 0.001;
 
     const { panX, panZ } = buildController.updateFrame(dt);
-    if (tools.cameraMode === 'architect' && (panX !== 0 || panZ !== 0)) {
-      cameraRig.panArchitect(panX, panZ, dt);
+    let camFocus: { x: number; z: number };
+
+    if (!tools.gameStarted) {
+      // Gently orbit around Safe Basin vista (48, 0, 68) at a scenic angle behind Start Screen
+      const vistaX = 48;
+      const vistaZ = 68;
+      const vistaY = terrainHeightAt(net.state, vistaX, vistaZ);
+      cameraRig.focusOn(vistaX, vistaY, vistaZ);
+
+      const orbitAngle = elapsedSec * 0.11 + 0.42;
+      const orbitRadius = 31;
+      const camX = vistaX + Math.sin(orbitAngle) * orbitRadius;
+      const camZ = vistaZ + Math.cos(orbitAngle) * orbitRadius;
+      const camY = vistaY + 20.5 + Math.sin(elapsedSec * 0.24) * 1.1;
+
+      cameraRig.camera.position.set(camX, camY, camZ);
+      cameraRig.camera.up.set(0, 1, 0);
+      cameraRig.camera.lookAt(vistaX, vistaY + 1.2, vistaZ - 2.5);
+      cameraRig.camera.updateMatrixWorld();
+      camFocus = { x: vistaX, z: vistaZ };
+    } else {
+      if (tools.cameraMode === 'architect' && (panX !== 0 || panZ !== 0)) {
+        cameraRig.panArchitect(panX, panZ, dt);
+      }
+
+      const me = net.state.players[net.playerId];
+      const followX = me ? me.x : 48;
+      const followZ = me ? me.z : 71.5;
+      const followY = terrainHeightAt(net.state, followX, followZ);
+
+      cameraRig.update(dt, followX, followY, followZ);
+      camFocus = cameraRig.getFocus();
     }
 
-    const me = net.state.players[net.playerId];
-    const followX = me ? me.x : 48;
-    const followZ = me ? me.z : 71.5;
-    const followY = terrainHeightAt(net.state, followX, followZ);
-
-    cameraRig.update(dt, followX, followY, followZ);
-    const camFocus = cameraRig.getFocus();
     const focusY = terrainHeightAt(net.state, camFocus.x, camFocus.z);
 
     // Zoom-adaptive shadow frustum + light-view-space texel snapping for razor-sharp, swim-free shadows
@@ -326,9 +383,6 @@ function bootstrap(): void {
     }
   };
 
-  hud.pushMilestoneToast(
-    `Connected to Sector 01 [Room ${roomCode}] — Drag belts [1], place Mining Rigs [5] & Refiners [6]!`
-  );
   requestAnimationFrame(animate);
 }
 

@@ -73,6 +73,14 @@ function finalizeGhost(state: WorldState, g: GhostEntity): void {
     z: g.z + def.h * 0.5,
     color: g.placedByColor,
   });
+  if (g.type === 'anchor_core') {
+    state.events.push({
+      kind: 'milestone',
+      x: g.x + def.w * 0.5,
+      z: g.z + def.h * 0.5,
+      text: 'Anchor Core (PAC) Deployed — Shared Depot & 120 kW Grid Online!',
+    });
+  }
 }
 
 export function tickDrones(state: WorldState, dt: number): void {
@@ -114,7 +122,7 @@ export function tickDrones(state: WorldState, dt: number): void {
     if (best) {
       p.droneTargetGhostId = best.id;
       workedThisTick.add(best.id);
-      const speedMult = best.type === 'belt' ? 3.2 : 1.35;
+      const speedMult = best.type === 'belt' ? 3.2 : best.type === 'anchor_core' ? 1.85 : 1.35;
       best.buildProgress += buildRate * speedMult * dt;
       if (best.buildProgress >= 1) {
         finalizeGhost(state, best);
@@ -125,16 +133,16 @@ export function tickDrones(state: WorldState, dt: number): void {
     }
   }
 
-  // 2. Base AIC Grid Drones (auto-construct Ghosts inside powered Relay/Core coverage!)
+  // 2. Base AIC Grid Drones (auto-construct Ghosts inside powered Relay/Core coverage,
+  // plus autonomous PAC drop-pod deployment for `anchor_core` anywhere!)
   const maxGridDrones = mk2 ? 6 : 3;
   let usedGridDrones = 0;
 
   for (const g of ghostList) {
-    if (usedGridDrones >= maxGridDrones) break;
+    if (usedGridDrones >= maxGridDrones && g.type !== 'anchor_core') break;
     if (!state.ghosts[g.id] || workedThisTick.has(g.id)) continue;
 
-    // Check if inside powerGrid
-    let inPower = false;
+    let inPower = g.type === 'anchor_core';
     for (let dz = 0; dz < g.h && !inPower; dz++) {
       for (let dx = 0; dx < g.w; dx++) {
         if (state.powerGrid[tileIdx(g.x + dx, g.z + dz)] === 1) {
@@ -148,8 +156,10 @@ export function tickDrones(state: WorldState, dt: number): void {
     const def = BUILDINGS[g.type];
     if (!canAffordCost(state.depot, def.cost)) continue;
 
-    usedGridDrones++;
-    const speedMult = bestSpeedForType(g.type);
+    if (g.type !== 'anchor_core') {
+      usedGridDrones++;
+    }
+    const speedMult = g.type === 'anchor_core' ? 1.85 : bestSpeedForType(g.type);
     g.buildProgress += buildRate * speedMult * dt;
     if (g.buildProgress >= 1) {
       finalizeGhost(state, g);
