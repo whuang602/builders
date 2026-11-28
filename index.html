@@ -27,6 +27,7 @@
       <!-- Top Telemetry & Co-op Room Bar -->
       <header id="hud-topbar" class="hud-panel">
         <div class="brand-cluster">
+          <span class="brand-mark" aria-hidden="true"></span>
           <h1 id="game-title">ANCHORWORKS</h1>
           <span id="camera-mode-badge" class="mode-tag" title="Press Tab to toggle camera mode">
             PIONEER CAM
@@ -36,16 +37,32 @@
         <section id="depot-strip" aria-label="Shared Depot Inventory"></section>
 
         <div class="room-cluster">
-          <div id="power-readout" class="power-widget" title="Grid Generation vs Load">
-            <span class="power-label">GRID</span>
-            <strong id="power-numbers">120 / 0 kW</strong>
+          <div
+            id="power-readout"
+            class="power-widget"
+            title="Grid Generation vs Load — Click or press [P] to toggle Power Coverage Overlay"
+          >
+            <div class="power-widget-row">
+              <span class="power-label">GRID</span>
+              <strong id="power-numbers">120 / 0 kW</strong>
+            </div>
             <div class="power-meter"><div id="power-meter-fill"></div></div>
           </div>
 
-          <button id="btn-toggle-bot" class="hud-btn subtle" title="Summon or dismiss ADA-7 Co-op Companion Bot (B)">
+          <button
+            id="btn-toggle-bot"
+            type="button"
+            class="hud-btn subtle"
+            title="Summon or dismiss ADA-7 Co-op Companion Bot (B)"
+          >
             + Co-op Bot
           </button>
-          <button id="btn-copy-room" class="hud-btn accent" title="Copy room invite link to play with friends">
+          <button
+            id="btn-copy-room"
+            type="button"
+            class="hud-btn accent"
+            title="Copy room invite link to play with friends"
+          >
             Room: <span id="room-code-text">ALPHA</span>
           </button>
         </div>
@@ -63,9 +80,18 @@
       <!-- Right Contextual Inspector / Armory / Recipe Database -->
       <aside id="hud-right-rail">
         <div class="panel-tabs">
-          <button id="tab-btn-armory" class="tab-btn active">Squad Armory</button>
-          <button id="tab-btn-codex" class="tab-btn">AIC Recipes</button>
-          <button id="tab-btn-controls" class="tab-btn">Controls</button>
+          <button id="tab-btn-armory" type="button" class="tab-btn active">Squad Armory</button>
+          <button id="tab-btn-codex" type="button" class="tab-btn">AIC Recipes</button>
+          <button id="tab-btn-controls" type="button" class="tab-btn">Controls</button>
+          <button
+            id="tab-btn-collapse"
+            type="button"
+            class="tab-collapse-btn"
+            aria-expanded="true"
+            title="Collapse or expand right drawer"
+          >
+            ▴
+          </button>
         </div>
         <section id="side-drawer-body" class="hud-panel"></section>
         <section id="building-inspector" class="hud-panel hidden" aria-label="Facility Inspector"></section>
@@ -75,12 +101,17 @@
       <div id="milestone-toast-stack" aria-live="polite"></div>
 
       <!-- Bottom-Left Tactical Sector Radar -->
-      <aside id="minimap-panel" class="hud-panel" aria-label="Sector 01 Tactical Radar">
+      <aside
+        id="minimap-panel"
+        class="hud-panel"
+        aria-label="Sector 01 Tactical Radar"
+        title="Click anywhere on radar to jump Architect View"
+      >
         <div class="minimap-header">
-          <span>SECTOR 01 RADAR</span>
-          <span class="minimap-hint">Click to View</span>
+          <span class="minimap-title"><span class="radar-pip" aria-hidden="true"></span>SECTOR 01</span>
+          <span class="minimap-hint">RADAR</span>
         </div>
-        <canvas id="minimap-canvas" width="144" height="144"></canvas>
+        <canvas id="minimap-canvas" width="156" height="156"></canvas>
       </aside>
 
       <!-- Bottom Build Dock & Shared Team Blueprints -->

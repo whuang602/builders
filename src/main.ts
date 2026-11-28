@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { sfx } from './client/audioSynth.ts';
 import { BuildController } from './client/buildController.ts';
 import { CameraRig } from './client/cameraRig.ts';
@@ -51,14 +56,16 @@ function resolveRoomAndPlayer(): { roomCode: string; playerName: string } {
 }
 
 function createSafeRenderer(canvas: HTMLCanvasElement): THREE.WebGLRenderer {
+  const isCapture = new URLSearchParams(window.location.search).has('capture');
   try {
     return new THREE.WebGLRenderer({
       canvas,
       antialias: true,
       powerPreference: 'high-performance',
+      preserveDrawingBuffer: isCapture,
     });
   } catch {
-    return new THREE.WebGLRenderer({ canvas });
+    return new THREE.WebGLRenderer({ canvas, preserveDrawingBuffer: isCapture });
   }
 }
 
@@ -70,31 +77,90 @@ function bootstrap(): void {
   const net = new NetClient(roomCode, playerName);
   const tools = createInitialToolState();
 
-  // Three.js Renderer & Scene
+  // Three.js Renderer, Shadows & PBR Environment
   const renderer = createSafeRenderer(canvas);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(dpr);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.0;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0d1117);
-  scene.fog = new THREE.FogExp2(0x0d1117, 0.0068);
+  scene.background = new THREE.Color(0x0b1018);
+  // Push horizon fog beyond max Architect zoom (85m) so playable tiles never dim when zoomed out
+  scene.fog = new THREE.Fog(0x0b1018, 114, 235);
 
-  // Industrial Sci-Fi Three-Point Lighting
-  const hemiLight = new THREE.HemisphereLight(0xb8d4f0, 0x1e2530, 0.95);
+  // Studio IBL Environment so anodized slate & brushed steel reflect crisp highlights
+  try {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    const roomEnv = new RoomEnvironment();
+    const envRT = pmrem.fromScene(roomEnv, 0.04);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.56;
+    roomEnv.dispose();
+    pmrem.dispose();
+  } catch {
+    // Fallback gracefully if float/half-float PMREM is unsupported
+  }
+
+  // Industrial Sci-Fi Three-Point + Camera-Tracking Shadow Lighting
+  const hemiLight = new THREE.HemisphereLight(0xd4e6ff, 0x33281e, 0.94);
   scene.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.55);
-  sunLight.position.set(42, 74, 38);
+  const sunOffset = new THREE.Vector3(34, 58, 30);
+  const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.78);
+  sunLight.position.set(48 + sunOffset.x, sunOffset.y, 68 + sunOffset.z);
+  sunLight.target.position.set(48, 0, 68);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.radius = 2.0;
+  sunLight.shadow.camera.near = 8;
+  sunLight.shadow.camera.far = 165;
+  let currentShadowSpan = 30;
+  sunLight.shadow.camera.left = -currentShadowSpan;
+  sunLight.shadow.camera.right = currentShadowSpan;
+  sunLight.shadow.camera.top = currentShadowSpan;
+  sunLight.shadow.camera.bottom = -currentShadowSpan;
+  sunLight.shadow.bias = -0.00045;
+  sunLight.shadow.normalBias = 0.028;
   scene.add(sunLight);
+  scene.add(sunLight.target);
 
-  const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.55);
-  rimLight.position.set(-38, 45, -36);
+  const rimLight = new THREE.DirectionalLight(0x5cc8ff, 0.58);
+  rimLight.position.set(-40, 44, -38);
   scene.add(rimLight);
+
+  const fillLight = new THREE.DirectionalLight(0xffcf96, 0.34);
+  fillLight.position.set(-24, 28, 42);
+  scene.add(fillLight);
 
   const cameraRig = new CameraRig(window.innerWidth / window.innerHeight);
   cameraRig.focusOn(48, 0, 68);
+
+  // Subtle calibrated HDR Bloom Composer (only true HDR emissives > 1.22 bloom!)
+  let composer: EffectComposer | null = null;
+  let bloomPass: UnrealBloomPass | null = null;
+  try {
+    composer = new EffectComposer(renderer);
+    composer.setPixelRatio(dpr);
+    composer.setSize(window.innerWidth, window.innerHeight);
+    const renderPass = new RenderPass(scene, cameraRig.camera);
+    bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth * dpr, window.innerHeight * dpr),
+      0.16,
+      0.26,
+      1.22
+    );
+    const outputPass = new OutputPass();
+    composer.addPass(renderPass);
+    composer.addPass(bloomPass);
+    composer.addPass(outputPass);
+  } catch {
+    composer = null;
+  }
 
   const worldRenderer = new WorldRenderer();
   worldRenderer.buildStaticTerrain(net.state);
@@ -165,20 +231,45 @@ function bootstrap(): void {
   window.addEventListener('resize', () => {
     const w = window.innerWidth;
     const h = window.innerHeight;
+    const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+    renderer.setPixelRatio(nextDpr);
     renderer.setSize(w, h);
     cameraRig.resize(w / h);
+    if (composer) {
+      composer.setPixelRatio(nextDpr);
+      composer.setSize(w, h);
+    }
+    if (bloomPass) {
+      bloomPass.resolution.set(w * nextDpr, h * nextDpr);
+    }
   });
 
-  // Expose lightweight debug handle for automated inspection & playtesting
+  // Expose debug handle for automated visual vetting & playtesting
   (window as unknown as Record<string, unknown>).__ANCHORWORKS__ = {
     net,
     tools,
     cameraRig,
+    scene,
+    renderer,
+    factoryMeshes,
+    worldRenderer,
+    ziplineVfx,
   };
+
+  const lightRight = new THREE.Vector3();
+  const lightUp = new THREE.Vector3();
+  const lightFwd = sunOffset.clone().normalize().negate();
+  lightRight.crossVectors(lightFwd, new THREE.Vector3(0, 1, 0)).normalize();
+  lightUp.crossVectors(lightRight, lightFwd).normalize();
+  const focusVec = new THREE.Vector3();
 
   let prevTime = performance.now();
   const animate = (now: number): void => {
     requestAnimationFrame(animate);
+    if ((window as unknown as Record<string, boolean>).__PAUSE_RAF__) {
+      prevTime = now;
+      return;
+    }
     const dt = Math.min(0.1, Math.max(0.001, (now - prevTime) / 1000));
     prevTime = now;
     const elapsedSec = now * 0.001;
@@ -195,6 +286,32 @@ function bootstrap(): void {
 
     cameraRig.update(dt, followX, followY, followZ);
     const camFocus = cameraRig.getFocus();
+    const focusY = terrainHeightAt(net.state, camFocus.x, camFocus.z);
+
+    // Zoom-adaptive shadow frustum + light-view-space texel snapping for razor-sharp, swim-free shadows
+    const camDist = cameraRig.camera.position.distanceTo(focusVec.set(camFocus.x, focusY, camFocus.z));
+    const desiredSpan = Math.round(THREE.MathUtils.clamp(camDist * 0.72 + 12, 26, 56));
+    if (desiredSpan !== currentShadowSpan) {
+      currentShadowSpan = desiredSpan;
+      sunLight.shadow.camera.left = -currentShadowSpan;
+      sunLight.shadow.camera.right = currentShadowSpan;
+      sunLight.shadow.camera.top = currentShadowSpan;
+      sunLight.shadow.camera.bottom = -currentShadowSpan;
+      sunLight.shadow.camera.updateProjectionMatrix();
+    }
+    const texelSize = (currentShadowSpan * 2) / 2048;
+    const u = Math.round(focusVec.dot(lightRight) / texelSize) * texelSize;
+    const v = Math.round(focusVec.dot(lightUp) / texelSize) * texelSize;
+    const wProj = focusVec.dot(lightFwd);
+    focusVec
+      .set(0, 0, 0)
+      .addScaledVector(lightRight, u)
+      .addScaledVector(lightUp, v)
+      .addScaledVector(lightFwd, wProj);
+    sunLight.position.copy(focusVec).add(sunOffset);
+    sunLight.target.position.copy(focusVec);
+    sunLight.target.updateMatrixWorld();
+
     minimap.update(dt, net.state, camFocus.x, camFocus.z);
 
     worldRenderer.updateDynamicOverlays(net.state, tools, elapsedSec);
@@ -202,7 +319,11 @@ function bootstrap(): void {
     const labels = ziplineVfx.update(net.state, net.playerId, elapsedSec, dt);
     hud.update(dt, cameraRig.camera, labels);
 
-    renderer.render(scene, cameraRig.camera);
+    if (composer) {
+      composer.render();
+    } else {
+      renderer.render(scene, cameraRig.camera);
+    }
   };
 
   hud.pushMilestoneToast(

@@ -1,12 +1,61 @@
-import { MAP_SIZE, tileIdx } from '../../shared/constants.ts';
+import {
+  CORE_POWER_RADIUS,
+  ELEVATION_HEIGHT,
+  inBounds,
+  MAP_SIZE,
+  OUTPOST_POWER_RADIUS,
+  PYLON_POWER_RADIUS,
+  tileIdx,
+} from '../../shared/constants.ts';
 import type { WorldState } from '../../shared/types.ts';
+
+const RADAR_CSS_SIZE = 156;
+
+interface DebugCameraLike {
+  position: { x: number; y: number; z: number };
+  fov: number;
+  aspect: number;
+}
+
+interface AnchorworksWindowHook {
+  __ANCHORWORKS__?: {
+    net?: { playerId?: string };
+    cameraRig?: {
+      camera?: DebugCameraLike;
+      mode?: 'pioneer' | 'architect';
+    };
+  };
+}
+
+function computeTerrainSig(state: WorldState): string {
+  const len = state.elevations.length;
+  if (len === 0) return '';
+
+  let hash = 2166136261;
+  // Always include index 0 and stride with prime step 7 across all 9216 tiles
+  for (let i = 0; i < len; i += 7) {
+    const elev = state.elevations[i] ?? 0;
+    const ramp = state.ramps[i] ?? 0;
+    const res = state.resources[i];
+    const resCode =
+      res === 'ferrium' ? 1 : res === 'quartz' ? 2 : res === 'vita_patch' ? 3 : 0;
+    hash ^= (elev << 4) | (ramp << 2) | resCode;
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${len}:${state.elevations[0] ?? 0}:${hash >>> 0}`;
+}
 
 export class TacticalMinimap {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly bgCanvas: HTMLCanvasElement;
-  private bgReady = false;
-  private accum = 0;
+  private readonly auraCanvas: HTMLCanvasElement;
+  private readonly auraCtx: CanvasRenderingContext2D;
+
+  private currentDpr = 0;
+  private lastTerrainSig = '';
+  private elapsed = 0;
+  private renderAccum = 0;
   private isDragging = false;
   private readonly onNavigate: (worldX: number, worldZ: number) => void;
 
@@ -19,11 +68,29 @@ export class TacticalMinimap {
     this.ctx = ctx;
 
     this.bgCanvas = document.createElement('canvas');
-    this.bgCanvas.width = el.width;
-    this.bgCanvas.height = el.height;
-    this.onNavigate = onNavigate;
+    this.auraCanvas = document.createElement('canvas');
+    const actx = this.auraCanvas.getContext('2d');
+    if (!actx) throw new Error('Failed to create offscreen aura context for minimap');
+    this.auraCtx = actx;
 
+    this.onNavigate = onNavigate;
+    this.syncHiDpiBuffers();
     this.bindPointer();
+  }
+
+  private syncHiDpiBuffers(): void {
+    const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 3));
+    if (Math.abs(dpr - this.currentDpr) < 0.01) return;
+
+    this.currentDpr = dpr;
+    const px = Math.round(RADAR_CSS_SIZE * dpr);
+    this.canvas.width = px;
+    this.canvas.height = px;
+    this.bgCanvas.width = px;
+    this.bgCanvas.height = px;
+    this.auraCanvas.width = px;
+    this.auraCanvas.height = px;
+    this.lastTerrainSig = '';
   }
 
   private bindPointer(): void {
@@ -50,53 +117,50 @@ export class TacticalMinimap {
   }
 
   private buildStaticBg(state: WorldState): void {
-    const w = this.bgCanvas.width;
-    const h = this.bgCanvas.height;
+    const pxSize = this.bgCanvas.width;
+    const dpr = this.currentDpr || 1;
     const bctx = this.bgCanvas.getContext('2d')!;
-    const img = bctx.createImageData(w, h);
+    const img = bctx.createImageData(pxSize, pxSize);
     const data = img.data;
 
-    for (let py = 0; py < h; py++) {
-      const tz = Math.min(MAP_SIZE - 1, Math.floor((py / h) * MAP_SIZE));
-      for (let px = 0; px < w; px++) {
-        const tx = Math.min(MAP_SIZE - 1, Math.floor((px / w) * MAP_SIZE));
+    // 1. HiDPI Base Terrain Elevation Pixels
+    for (let py = 0; py < pxSize; py++) {
+      const tz = Math.min(MAP_SIZE - 1, Math.floor((py / pxSize) * MAP_SIZE));
+      for (let px = 0; px < pxSize; px++) {
+        const tx = Math.min(MAP_SIZE - 1, Math.floor((px / pxSize) * MAP_SIZE));
         const idx = tileIdx(tx, tz);
         const elev = state.elevations[idx];
         const ramp = state.ramps[idx];
-        const res = state.resources[idx];
 
-        let r = 20;
-        let g = 27;
-        let b = 38;
+        // Tier 0: Deep Obsidian Basin, Tier 1: Mid Basalt Shelf, Tier 2: Sunlit Steel Ridge
+        let r = 16;
+        let g = 23;
+        let b = 32;
         if (elev === 1) {
-          r = 46;
-          g = 39;
-          b = 34;
+          r = 28;
+          g = 38;
+          b = 50;
         } else if (elev === 2) {
-          r = 52;
-          g = 64;
-          b = 80;
-        }
-        if (ramp === 1) {
-          r = 76;
-          g = 88;
-          b = 104;
-        }
-        if (res === 'ferrium') {
-          r = 217;
-          g = 119;
-          b = 6;
-        } else if (res === 'quartz') {
-          r = 56;
-          g = 189;
-          b = 248;
-        } else if (res === 'vita_patch') {
-          r = 16;
-          g = 185;
-          b = 129;
+          r = 42;
+          g = 56;
+          b = 72;
         }
 
-        const p = (py * w + px) * 4;
+        if (ramp === 1) {
+          // Striped ramp pass pattern in pixel space
+          const stripe = (px + py) % Math.max(4, Math.round(4 * dpr)) < Math.max(2, Math.round(2 * dpr));
+          if (stripe) {
+            r = 82;
+            g = 76;
+            b = 58;
+          } else {
+            r = 44;
+            g = 57;
+            b = 73;
+          }
+        }
+
+        const p = (py * pxSize + px) * 4;
         data[p] = r;
         data[p + 1] = g;
         data[p + 2] = b;
@@ -104,97 +168,669 @@ export class TacticalMinimap {
       }
     }
     bctx.putImageData(img, 0, 0);
-    this.bgReady = true;
+
+    // Switch to logical 156x156 vector coordinates scaled by dpr for razor-sharp cartography
+    bctx.save();
+    bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const scale = RADAR_CSS_SIZE / MAP_SIZE;
+
+    // 2. Subtle Tactical Sector Grid Lines (every 16 tiles)
+    bctx.strokeStyle = 'rgba(148, 169, 196, 0.065)';
+    bctx.lineWidth = 0.65;
+    for (let g = 16; g < MAP_SIZE; g += 16) {
+      const pos = g * scale;
+      bctx.beginPath();
+      bctx.moveTo(pos, 0);
+      bctx.lineTo(pos, RADAR_CSS_SIZE);
+      bctx.moveTo(0, pos);
+      bctx.lineTo(RADAR_CSS_SIZE, pos);
+      bctx.stroke();
+    }
+
+    // 3. Directional Cliff-Edge Relief Highlights (NW Sun) & Drop Shadows (SE Escarpment)
+    for (let tz = 0; tz < MAP_SIZE; tz++) {
+      for (let tx = 0; tx < MAP_SIZE; tx++) {
+        const idx = tileIdx(tx, tz);
+        if (state.ramps[idx] === 1) continue;
+        const elev = state.elevations[idx];
+        const x0 = tx * scale;
+        const z0 = tz * scale;
+        const x1 = (tx + 1) * scale;
+        const z1 = (tz + 1) * scale;
+
+        // North edge highlight if higher than North neighbor
+        if (tz > 0) {
+          const nIdx = tileIdx(tx, tz - 1);
+          const diffN = elev - state.elevations[nIdx];
+          if (diffN > 0 && state.ramps[nIdx] !== 1) {
+            bctx.strokeStyle =
+              diffN > 1 ? 'rgba(224, 242, 254, 0.68)' : 'rgba(186, 214, 242, 0.45)';
+            bctx.lineWidth = diffN > 1 ? 1.15 : 0.85;
+            bctx.beginPath();
+            bctx.moveTo(x0, z0);
+            bctx.lineTo(x1, z0);
+            bctx.stroke();
+          }
+        }
+
+        // West edge highlight if higher than West neighbor
+        if (tx > 0) {
+          const wIdx = tileIdx(tx - 1, tz);
+          const diffW = elev - state.elevations[wIdx];
+          if (diffW > 0 && state.ramps[wIdx] !== 1) {
+            bctx.strokeStyle =
+              diffW > 1 ? 'rgba(216, 236, 252, 0.62)' : 'rgba(180, 208, 238, 0.40)';
+            bctx.lineWidth = diffW > 1 ? 1.1 : 0.8;
+            bctx.beginPath();
+            bctx.moveTo(x0, z0);
+            bctx.lineTo(x0, z1);
+            bctx.stroke();
+          }
+        }
+
+        // South edge cliff shadow if higher than South neighbor
+        if (tz < MAP_SIZE - 1) {
+          const sIdx = tileIdx(tx, tz + 1);
+          const diffS = elev - state.elevations[sIdx];
+          if (diffS > 0 && state.ramps[sIdx] !== 1) {
+            bctx.strokeStyle = 'rgba(4, 7, 12, 0.86)';
+            bctx.lineWidth = diffS > 1 ? 1.7 : 1.25;
+            bctx.beginPath();
+            bctx.moveTo(x0, z1 + 0.35);
+            bctx.lineTo(x1, z1 + 0.35);
+            bctx.stroke();
+          }
+        }
+
+        // East edge cliff shadow if higher than East neighbor
+        if (tx < MAP_SIZE - 1) {
+          const eIdx = tileIdx(tx + 1, tz);
+          const diffE = elev - state.elevations[eIdx];
+          if (diffE > 0 && state.ramps[eIdx] !== 1) {
+            bctx.strokeStyle = 'rgba(4, 7, 12, 0.82)';
+            bctx.lineWidth = diffE > 1 ? 1.6 : 1.15;
+            bctx.beginPath();
+            bctx.moveTo(x1 + 0.35, z0);
+            bctx.lineTo(x1 + 0.35, z1);
+            bctx.stroke();
+          }
+        }
+      }
+    }
+
+    // 4. Ramp Pass Guide Rails along Ramp Boundaries
+    bctx.strokeStyle = 'rgba(245, 158, 11, 0.58)';
+    bctx.lineWidth = 0.75;
+    for (let tz = 0; tz < MAP_SIZE; tz++) {
+      for (let tx = 0; tx < MAP_SIZE; tx++) {
+        const idx = tileIdx(tx, tz);
+        if (state.ramps[idx] !== 1) continue;
+        const x0 = tx * scale;
+        const z0 = tz * scale;
+        const x1 = (tx + 1) * scale;
+        const z1 = (tz + 1) * scale;
+
+        if (tx > 0 && state.ramps[tileIdx(tx - 1, tz)] !== 1 && state.elevations[tileIdx(tx - 1, tz)] !== state.elevations[idx]) {
+          bctx.beginPath();
+          bctx.moveTo(x0, z0);
+          bctx.lineTo(x0, z1);
+          bctx.stroke();
+        }
+        if (tx < MAP_SIZE - 1 && state.ramps[tileIdx(tx + 1, tz)] !== 1 && state.elevations[tileIdx(tx + 1, tz)] !== state.elevations[idx]) {
+          bctx.beginPath();
+          bctx.moveTo(x1, z0);
+          bctx.lineTo(x1, z1);
+          bctx.stroke();
+        }
+        if (tz > 0 && state.ramps[tileIdx(tx, tz - 1)] !== 1 && state.elevations[tileIdx(tx, tz - 1)] !== state.elevations[idx]) {
+          bctx.beginPath();
+          bctx.moveTo(x0, z0);
+          bctx.lineTo(x1, z0);
+          bctx.stroke();
+        }
+        if (tz < MAP_SIZE - 1 && state.ramps[tileIdx(tx, tz + 1)] !== 1 && state.elevations[tileIdx(tx, tz + 1)] !== state.elevations[idx]) {
+          bctx.beginPath();
+          bctx.moveTo(x0, z1);
+          bctx.lineTo(x1, z1);
+          bctx.stroke();
+        }
+      }
+    }
+
+    // 5. Crisp Mineral & Botanical Resource Deposits
+    for (let tz = 0; tz < MAP_SIZE; tz++) {
+      for (let tx = 0; tx < MAP_SIZE; tx++) {
+        const res = state.resources[tileIdx(tx, tz)];
+        if (res === 'none') continue;
+        const rx = tx * scale;
+        const rz = tz * scale;
+
+        if (res === 'ferrium') {
+          bctx.fillStyle = '#d97706';
+        } else if (res === 'quartz') {
+          bctx.fillStyle = '#0ea5e9';
+        } else {
+          bctx.fillStyle = '#10b981';
+        }
+        bctx.fillRect(rx, rz, scale + 0.25, scale + 0.25);
+      }
+    }
+
+    bctx.restore();
+  }
+
+  private renderPowerCoverage(
+    ctx: CanvasRenderingContext2D,
+    state: WorldState,
+    scale: number,
+    dpr: number
+  ): void {
+    const actx = this.auraCtx;
+    actx.setTransform(1, 0, 0, 1, 0, 0);
+    actx.clearRect(0, 0, this.auraCanvas.width, this.auraCanvas.height);
+    actx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    actx.fillStyle = '#38bdf8';
+
+    const poweredCircles: Array<{ cx: number; cz: number; r: number }> = [];
+
+    for (const b of Object.values(state.buildings)) {
+      if (b.type === 'anchor_core') {
+        poweredCircles.push({
+          cx: (b.x + b.w * 0.5) * scale,
+          cz: (b.z + b.h * 0.5) * scale,
+          r: CORE_POWER_RADIUS * scale,
+        });
+      } else if (b.type === 'outpost_alpha' && b.powered && state.outpostReclaimed) {
+        poweredCircles.push({
+          cx: (b.x + b.w * 0.5) * scale,
+          cz: (b.z + b.h * 0.5) * scale,
+          r: OUTPOST_POWER_RADIUS * scale,
+        });
+      } else if (b.type === 'orbital_spire' && b.powered) {
+        poweredCircles.push({
+          cx: (b.x + b.w * 0.5) * scale,
+          cz: (b.z + b.h * 0.5) * scale,
+          r: 5.5 * scale,
+        });
+      } else if (b.type === 'relay_pylon' && b.powered) {
+        poweredCircles.push({
+          cx: (b.x + 0.5) * scale,
+          cz: (b.z + 0.5) * scale,
+          r: PYLON_POWER_RADIUS * scale,
+        });
+      }
+    }
+
+    if (poweredCircles.length === 0) return;
+
+    for (const c of poweredCircles) {
+      actx.beginPath();
+      actx.arc(c.cx, c.cz, c.r, 0, Math.PI * 2);
+      actx.fill();
+    }
+
+    // Uniform non-stacking cyan coverage tint
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 0.11;
+    ctx.drawImage(this.auraCanvas, 0, 0);
+    ctx.restore();
+
+    // Subtle coverage boundary rings
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.18)';
+    ctx.lineWidth = 0.65;
+    for (const c of poweredCircles) {
+      ctx.beginPath();
+      ctx.arc(c.cx, c.cz, c.r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  private renderCameraFrustum(
+    ctx: CanvasRenderingContext2D,
+    state: WorldState,
+    camFocusX: number,
+    camFocusZ: number,
+    scale: number,
+    cam: DebugCameraLike | undefined
+  ): void {
+    let xTopLeft: number;
+    let xTopRight: number;
+    let zTop: number;
+    let xBotLeft: number;
+    let xBotRight: number;
+    let zBot: number;
+
+    if (cam && Number.isFinite(cam.position.y) && Number.isFinite(cam.fov)) {
+      const fx = Math.max(0, Math.min(MAP_SIZE - 1, Math.floor(camFocusX)));
+      const fz = Math.max(0, Math.min(MAP_SIZE - 1, Math.floor(camFocusZ)));
+      const focusY =
+        state.elevations.length > 0
+          ? state.elevations[tileIdx(fx, fz)] * ELEVATION_HEIGHT
+          : 0;
+
+      const vertDist = Math.max(5, cam.position.y - focusY);
+      const horizDist = Math.max(0.2, cam.position.z - camFocusZ);
+      const pitch = Math.atan2(vertDist, horizDist);
+      const halfFov = ((cam.fov * Math.PI) / 180) * 0.5;
+      const tanHalf = Math.tan(halfFov);
+      const aspect = Math.max(0.5, Math.min(3.5, cam.aspect || 16 / 9));
+
+      const sinP = Math.sin(pitch);
+      const cosP = Math.cos(pitch);
+
+      // Intersect top & bottom viewport planes with ground plane y = focusY
+      const ryTop = Math.max(0.22, sinP - cosP * tanHalf);
+      const tTop = Math.min(115, vertDist / ryTop);
+      const rzTop = -cosP - sinP * tanHalf;
+      const worldZTop = cam.position.z + rzTop * tTop;
+      const halfWTop = tanHalf * aspect * tTop;
+
+      const ryBot = Math.max(0.25, sinP + cosP * tanHalf);
+      const tBot = Math.min(95, vertDist / ryBot);
+      const rzBot = -cosP + sinP * tanHalf;
+      const worldZBot = cam.position.z + rzBot * tBot;
+      const halfWBot = tanHalf * aspect * tBot;
+
+      xTopLeft = (camFocusX - halfWTop) * scale;
+      xTopRight = (camFocusX + halfWTop) * scale;
+      zTop = worldZTop * scale;
+      xBotLeft = (camFocusX - halfWBot) * scale;
+      xBotRight = (camFocusX + halfWBot) * scale;
+      zBot = worldZBot * scale;
+    } else {
+      const halfW = 14 * scale;
+      const halfH = 10 * scale;
+      xTopLeft = camFocusX * scale - halfW;
+      xTopRight = camFocusX * scale + halfW;
+      zTop = camFocusZ * scale - halfH;
+      xBotLeft = xTopLeft;
+      xBotRight = xTopRight;
+      zBot = camFocusZ * scale + halfH;
+    }
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0.5, 0.5, RADAR_CSS_SIZE - 1, RADAR_CSS_SIZE - 1);
+    ctx.clip();
+
+    // Frustum polygon
+    ctx.fillStyle = 'rgba(226, 240, 253, 0.04)';
+    ctx.strokeStyle = 'rgba(226, 240, 253, 0.65)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(xTopLeft, zTop);
+    ctx.lineTo(xTopRight, zTop);
+    ctx.lineTo(xBotRight, zBot);
+    ctx.lineTo(xBotLeft, zBot);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Crisp corner vertex pips
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
+    const corners: ReadonlyArray<readonly [number, number]> = [
+      [xTopLeft, zTop],
+      [xTopRight, zTop],
+      [xBotRight, zBot],
+      [xBotLeft, zBot],
+    ];
+    for (const [vx, vz] of corners) {
+      ctx.fillRect(vx - 1, vz - 1, 2, 2);
+    }
+
+    // Center focus reticle cross
+    const cx = camFocusX * scale;
+    const cz = camFocusZ * scale;
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.55)';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(cx - 2.5, cz);
+    ctx.lineTo(cx + 2.5, cz);
+    ctx.moveTo(cx, cz - 2.5);
+    ctx.lineTo(cx, cz + 2.5);
+    ctx.stroke();
+
+    ctx.restore();
   }
 
   update(dt: number, state: WorldState, camFocusX: number, camFocusZ: number): void {
-    this.accum += dt;
-    if (this.accum < 0.08 && this.bgReady) return;
-    this.accum = 0;
+    this.elapsed += dt;
+    this.renderAccum += dt;
+    this.syncHiDpiBuffers();
 
-    if (!this.bgReady && state.elevations.length > 0) {
+    const terrainSig = computeTerrainSig(state);
+    const needBgRebuild = terrainSig !== '' && terrainSig !== this.lastTerrainSig;
+
+    if (this.renderAccum < 0.032 && !needBgRebuild) return;
+    this.renderAccum = 0;
+
+    if (needBgRebuild && inBounds(0, 0)) {
+      this.lastTerrainSig = terrainSig;
       this.buildStaticBg(state);
     }
 
-    const w = this.canvas.width;
-    const scale = w / MAP_SIZE;
+    const dpr = this.currentDpr || 1;
+    const scale = RADAR_CSS_SIZE / MAP_SIZE;
     const ctx = this.ctx;
 
+    // Blit HiDPI static terrain relief buffer 1:1
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.bgCanvas, 0, 0);
 
-    // 1. Relay Pylon Zipline/Power Cables
-    ctx.lineWidth = 1.25;
+    // Switch to logical 156x156 vector space scaled by native devicePixelRatio
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // 1. Subtle Cyan Power-Coverage Tint
+    this.renderPowerCoverage(ctx, state, scale, dpr);
+
+    // 2. Relay Pylon Zipline & Power Grid Cables
     for (const link of state.pylonLinks) {
-      ctx.strokeStyle = link.powered ? 'rgba(56, 189, 248, 0.78)' : 'rgba(148, 163, 184, 0.35)';
-      ctx.beginPath();
-      ctx.moveTo(link.ax * scale, link.az * scale);
-      ctx.lineTo(link.bx * scale, link.bz * scale);
-      ctx.stroke();
+      const ax = link.ax * scale;
+      const az = link.az * scale;
+      const bx = link.bx * scale;
+      const bz = link.bz * scale;
+
+      if (link.powered) {
+        ctx.strokeStyle = 'rgba(14, 165, 233, 0.26)';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(ax, az);
+        ctx.lineTo(bx, bz);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.88)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(ax, az);
+        ctx.lineTo(bx, bz);
+        ctx.stroke();
+      } else {
+        ctx.save();
+        ctx.setLineDash([2.2, 2.2]);
+        ctx.strokeStyle = 'rgba(148, 169, 196, 0.42)';
+        ctx.lineWidth = 0.95;
+        ctx.beginPath();
+        ctx.moveTo(ax, az);
+        ctx.lineTo(bx, bz);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
-    // 2. Built Facilities & Major Landmarks
+    // 3. Queued Construction Ghosts
+    for (const g of Object.values(state.ghosts)) {
+      const gx = g.x * scale;
+      const gz = g.z * scale;
+      const gw = Math.max(1.8, g.w * scale);
+      const gh = Math.max(1.8, g.h * scale);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
+      ctx.fillRect(gx, gz, gw, gh);
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.78)';
+      ctx.lineWidth = 0.7;
+      ctx.strokeRect(gx, gz, gw, gh);
+    }
+
+    // 4. Built Logistics, Production, Relay Pylons, Turrets & Sector Landmarks
     for (const b of Object.values(state.buildings)) {
       const bx = b.x * scale;
       const bz = b.z * scale;
       const bw = Math.max(1.6, b.w * scale);
       const bh = Math.max(1.6, b.h * scale);
+      const cx = (b.x + b.w * 0.5) * scale;
+      const cz = (b.z + b.h * 0.5) * scale;
 
-      if (b.type === 'anchor_core') {
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(bx - 1, bz - 1, bw + 2, bh + 2);
+      if (b.type === 'belt' || b.type === 'splitter' || b.type === 'merger' || b.type === 'belt_bridge') {
+        ctx.fillStyle =
+          b.type === 'belt' ? 'rgba(184, 199, 217, 0.62)' : 'rgba(226, 232, 240, 0.85)';
+        ctx.fillRect(bx, bz, bw, bh);
+      } else if (b.type === 'relay_pylon') {
+        const r = 2.1;
+        ctx.fillStyle = b.powered ? '#38bdf8' : '#64748b';
+        ctx.strokeStyle = '#090d14';
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(cx, cz - r);
+        ctx.lineTo(cx + r, cz);
+        ctx.lineTo(cx, cz + r);
+        ctx.lineTo(cx - r, cz);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (b.type === 'pulse_turret') {
+        ctx.fillStyle = b.powered ? '#22d3ee' : '#64748b';
+        ctx.strokeStyle = '#090d14';
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.arc(cx, cz, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = b.powered ? '#cffafe' : '#94a3b8';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(cx - 3.1, cz);
+        ctx.lineTo(cx + 3.1, cz);
+        ctx.moveTo(cx, cz - 3.1);
+        ctx.lineTo(cx, cz + 3.1);
+        ctx.stroke();
+      } else if (b.type === 'anchor_core') {
+        ctx.fillStyle = '#090d14';
+        ctx.fillRect(bx - 1.4, bz - 1.4, bw + 2.8, bh + 2.8);
+        ctx.fillStyle = '#0284c7';
+        ctx.fillRect(bx - 0.6, bz - 0.6, bw + 1.2, bh + 1.2);
+        ctx.strokeStyle = '#7dd3fc';
+        ctx.lineWidth = 1.1;
+        ctx.strokeRect(bx - 0.6, bz - 0.6, bw + 1.2, bh + 1.2);
+
+        const dr = 2.6;
+        ctx.fillStyle = '#e0f2fe';
+        ctx.beginPath();
+        ctx.moveTo(cx, cz - dr);
+        ctx.lineTo(cx + dr, cz);
+        ctx.lineTo(cx, cz + dr);
+        ctx.lineTo(cx - dr, cz);
+        ctx.closePath();
+        ctx.fill();
       } else if (b.type === 'outpost_alpha') {
-        ctx.fillStyle = state.outpostReclaimed ? '#38bdf8' : '#f59e0b';
-        ctx.fillRect(bx - 1, bz - 1, bw + 2, bh + 2);
+        const col = state.outpostReclaimed ? '#38bdf8' : '#f59e0b';
+        ctx.fillStyle = '#090d14';
+        ctx.fillRect(bx - 1.2, bz - 1.2, bw + 2.4, bh + 2.4);
+        ctx.fillStyle = col;
+        ctx.fillRect(bx - 0.4, bz - 0.4, bw + 0.8, bh + 0.8);
+        ctx.fillStyle = '#0d1219';
+        ctx.beginPath();
+        ctx.arc(cx, cz, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = state.outpostReclaimed ? '#e0f2fe' : '#fef3c7';
+        ctx.beginPath();
+        ctx.arc(cx, cz, 0.8, 0, Math.PI * 2);
+        ctx.fill();
       } else if (b.type === 'orbital_spire') {
-        ctx.fillStyle = state.spireCompleted ? '#34d399' : '#fde047';
-        ctx.fillRect(bx - 1, bz - 1, bw + 2, bh + 2);
-      } else if (b.type === 'belt') {
-        ctx.fillStyle = 'rgba(203, 213, 225, 0.65)';
-        ctx.fillRect(bx, bz, bw, bh);
+        const col = state.spireCompleted ? '#34d399' : '#fde047';
+        const sr = 4.6;
+        ctx.fillStyle = '#090d14';
+        ctx.beginPath();
+        ctx.arc(cx, cz, sr + 0.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(cx, cz - sr);
+        ctx.lineTo(cx + 1.5, cz - 1.5);
+        ctx.lineTo(cx + sr, cz);
+        ctx.lineTo(cx + 1.5, cz + 1.5);
+        ctx.lineTo(cx, cz + sr);
+        ctx.lineTo(cx - 1.5, cz + 1.5);
+        ctx.lineTo(cx - sr, cz);
+        ctx.lineTo(cx - 1.5, cz - 1.5);
+        ctx.closePath();
+        ctx.fill();
       } else {
-        ctx.fillStyle = '#fbbf24';
+        ctx.fillStyle = b.powered ? '#f59e0b' : '#dc2626';
         ctx.fillRect(bx, bz, bw, bh);
+        ctx.strokeStyle = '#090d14';
+        ctx.lineWidth = 0.65;
+        ctx.strokeRect(bx, bz, bw, bh);
       }
     }
 
-    // 3. Frontier Enemies / Corruption Nests
-    ctx.fillStyle = '#f43f5e';
+    // 5. Corruption Nests (Diamond + Ring) vs Mobile Raiders (Blips)
     for (const e of Object.values(state.enemies)) {
-      const r = e.kind === 'nest' ? 2.6 : 1.7;
-      ctx.beginPath();
-      ctx.arc(e.x * scale, e.z * scale, r, 0, Math.PI * 2);
-      ctx.fill();
+      const ex = e.x * scale;
+      const ez = e.z * scale;
+
+      if (e.kind === 'nest') {
+        ctx.strokeStyle = 'rgba(244, 63, 94, 0.65)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(ex, ez, 4.2, 0, Math.PI * 2);
+        ctx.stroke();
+
+        const nr = 2.8;
+        ctx.fillStyle = '#f43f5e';
+        ctx.strokeStyle = '#090d14';
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(ex, ez - nr);
+        ctx.lineTo(ex + nr, ez);
+        ctx.lineTo(ex, ez + nr);
+        ctx.lineTo(ex - nr, ez);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffe4e6';
+        ctx.beginPath();
+        ctx.arc(ex, ez, 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const rr = e.kind === 'warden' ? 2.3 : e.kind === 'stalker' ? 1.85 : 1.5;
+        ctx.fillStyle = e.kind === 'warden' ? '#fb7185' : '#f43f5e';
+        ctx.beginPath();
+        ctx.arc(ex, ez, rr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#090d14';
+        ctx.lineWidth = 0.7;
+        ctx.stroke();
+      }
     }
 
-    // 4. Co-op Pings
+    // 6. Animated Expanding Co-op Ping Radar Rings
     for (const ping of state.pings) {
-      ctx.strokeStyle = ping.color;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(ping.x * scale, ping.z * scale, 4.5, 0, Math.PI * 2);
-      ctx.stroke();
-    }
+      const px = ping.x * scale;
+      const pz = ping.z * scale;
+      const col = ping.color || '#f59e0b';
 
-    // 5. Co-op Pioneers
-    for (const p of Object.values(state.players)) {
-      ctx.fillStyle = p.color;
+      for (let ring = 0; ring < 2; ring++) {
+        const phase = (this.elapsed * 1.15 + ring * 0.5) % 1;
+        const radius = 2.2 + phase * 10.5;
+        ctx.save();
+        ctx.globalAlpha = (1 - phase) * 0.85;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.arc(px, pz, radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.fillStyle = col;
       ctx.beginPath();
-      ctx.arc(p.x * scale, p.z * scale, 3.0, 0, Math.PI * 2);
+      ctx.arc(px, pz, 1.9, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = '#090d14';
+      ctx.lineWidth = 0.8;
       ctx.stroke();
     }
 
-    // 6. Camera Reticle Box
-    const boxSize = 22 * scale;
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.55)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(
-      camFocusX * scale - boxSize * 0.5,
-      camFocusZ * scale - boxSize * 0.5,
-      boxSize,
-      boxSize
-    );
+    // Resolve local player ID & live camera from window debug handle if available
+    const dbg = (window as unknown as AnchorworksWindowHook).__ANCHORWORKS__;
+    const localPlayerId = dbg?.net?.playerId ?? 'local-1';
+
+    // 7. Co-op Squadmates, ADA-7 Bot & Local Pioneer Directional Heading Chevrons
+    const players = Object.values(state.players);
+    const localPlayer = state.players[localPlayerId] ?? players.find((p) => !p.isBot) ?? null;
+
+    for (const p of players) {
+      if (localPlayer && p.id === localPlayer.id) continue;
+      const px = p.x * scale;
+      const pz = p.z * scale;
+      const dirX = Math.sin(p.facing);
+      const dirZ = Math.cos(p.facing);
+      const canvasAngle = Math.atan2(dirZ, dirX);
+
+      ctx.save();
+      ctx.translate(px, pz);
+      ctx.rotate(canvasAngle);
+
+      ctx.beginPath();
+      ctx.moveTo(4.1, 0);
+      ctx.lineTo(-2.9, 2.8);
+      ctx.lineTo(-1.3, 0);
+      ctx.lineTo(-2.9, -2.8);
+      ctx.closePath();
+
+      // Bright #f8fafc outer contrast halo so ADA-7 (#f59e0b) pops cleanly over #f59e0b machines
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = 2.4;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+
+      ctx.strokeStyle = '#090d14';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.fillStyle = p.color || '#f59e0b';
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    if (localPlayer) {
+      const lx = localPlayer.x * scale;
+      const lz = localPlayer.z * scale;
+      // World facing convention: dx = sin(facing), dz = cos(facing)
+      const dirX = Math.sin(localPlayer.facing);
+      const dirZ = Math.cos(localPlayer.facing);
+      const canvasAngle = Math.atan2(dirZ, dirX);
+
+      ctx.save();
+      ctx.translate(lx, lz);
+      ctx.rotate(canvasAngle);
+
+      // Subtle forward tactical FOV wedge
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, 9.5, -0.45, 0.45);
+      ctx.closePath();
+      ctx.fill();
+
+      // Crisp directional heading chevron
+      ctx.beginPath();
+      ctx.moveTo(4.7, 0);
+      ctx.lineTo(-3.2, 3.1);
+      ctx.lineTo(-1.5, 0);
+      ctx.lineTo(-3.2, -3.1);
+      ctx.closePath();
+
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = 2.3;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+
+      ctx.strokeStyle = '#090d14';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.fillStyle = localPlayer.color || '#38bdf8';
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    // 8. Zoom-Proportional Camera Viewport Frustum
+    this.renderCameraFrustum(ctx, state, camFocusX, camFocusZ, scale, dbg?.cameraRig?.camera);
   }
 }

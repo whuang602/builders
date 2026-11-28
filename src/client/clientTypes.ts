@@ -78,21 +78,55 @@ export function terrainHeightAt(state: WorldState, x: number, z: number): number
     return baseElev * ELEVATION_HEIGHT;
   }
 
-  // Smoothly blend ramp height across neighbor elevation differential
-  const fx = x - ix;
-  const fz = z - iz;
-  const nN = inBounds(ix, iz - 1) ? state.elevations[tileIdx(ix, iz - 1)] : baseElev;
-  const nS = inBounds(ix, iz + 1) ? state.elevations[tileIdx(ix, iz + 1)] : baseElev;
-  const nW = inBounds(ix - 1, iz) ? state.elevations[tileIdx(ix - 1, iz)] : baseElev;
-  const nE = inBounds(ix + 1, iz) ? state.elevations[tileIdx(ix + 1, iz)] : baseElev;
+  const fx = Math.max(0, Math.min(1, x - ix));
+  const fz = Math.max(0, Math.min(1, z - iz));
 
-  if (nN !== nS) {
-    const blended = nN * (1 - fz) + nS * fz;
-    return blended * ELEVATION_HEIGHT;
+  // Expand contiguous ramp bounding box [x0..x1, z0..z1] so flanking side cliffs
+  // never trick an edge column of an E-W ramp (e.g. Ramp C at x=55..57, z=22..25) into N-S!
+  let xStart = ix;
+  while (xStart > 0 && state.ramps[tileIdx(xStart - 1, iz)] === 1) xStart--;
+  let xEnd = ix;
+  while (xEnd < MAP_SIZE - 1 && state.ramps[tileIdx(xEnd + 1, iz)] === 1) xEnd++;
+
+  let zStart = iz;
+  while (zStart > 0 && state.ramps[tileIdx(ix, zStart - 1)] === 1) zStart--;
+  let zEnd = iz;
+  while (zEnd < MAP_SIZE - 1 && state.ramps[tileIdx(ix, zEnd + 1)] === 1) zEnd++;
+
+  let nsVotes = 0;
+  for (let tx = xStart; tx <= xEnd; tx++) {
+    const nOk = inBounds(tx, zStart - 1) && state.ramps[tileIdx(tx, zStart - 1)] !== 1;
+    const sOk = inBounds(tx, zEnd + 1) && state.ramps[tileIdx(tx, zEnd + 1)] !== 1;
+    if (nOk && sOk && state.elevations[tileIdx(tx, zStart - 1)] !== state.elevations[tileIdx(tx, zEnd + 1)]) {
+      nsVotes++;
+    }
   }
-  if (nW !== nE) {
-    const blended = nW * (1 - fx) + nE * fx;
-    return blended * ELEVATION_HEIGHT;
+
+  let ewVotes = 0;
+  for (let tz = zStart; tz <= zEnd; tz++) {
+    const wOk = inBounds(xStart - 1, tz) && state.ramps[tileIdx(xStart - 1, tz)] !== 1;
+    const eOk = inBounds(xEnd + 1, tz) && state.ramps[tileIdx(xEnd + 1, tz)] !== 1;
+    if (wOk && eOk && state.elevations[tileIdx(xStart - 1, tz)] !== state.elevations[tileIdx(xEnd + 1, tz)]) {
+      ewVotes++;
+    }
   }
+
+  if (nsVotes >= ewVotes && nsVotes > 0) {
+    const elevN = inBounds(ix, zStart - 1) ? state.elevations[tileIdx(ix, zStart - 1)] : baseElev;
+    const elevS = inBounds(ix, zEnd + 1) ? state.elevations[tileIdx(ix, zEnd + 1)] : baseElev;
+    const span = zEnd - zStart + 1;
+    const t = (iz - zStart + fz) / span;
+    return (elevN + (elevS - elevN) * t) * ELEVATION_HEIGHT;
+  }
+
+  if (ewVotes > 0) {
+    const elevW = inBounds(xStart - 1, iz) ? state.elevations[tileIdx(xStart - 1, iz)] : baseElev;
+    const elevE = inBounds(xEnd + 1, iz) ? state.elevations[tileIdx(xEnd + 1, iz)] : baseElev;
+    const span = xEnd - xStart + 1;
+    const t = (ix - xStart + fx) / span;
+    return (elevW + (elevE - elevW) * t) * ELEVATION_HEIGHT;
+  }
+
   return baseElev * ELEVATION_HEIGHT;
 }
+

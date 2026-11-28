@@ -29,7 +29,16 @@ import type {
 import { sfx } from '../audioSynth.ts';
 import type { ClientToolState, WorldLabelItem } from '../clientTypes.ts';
 import type { NetClient } from '../netClient.ts';
+import {
+  renderChevronSvg,
+  renderGearIcon,
+  renderItemIcon,
+  renderToolIcon,
+} from './icons.ts';
 
+/**
+ * Strict sequential left-to-right physical keyboard order: 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, -, =
+ */
 const HOTBAR_BUILDING_ORDER: readonly BuildingType[] = [
   'belt',
   'splitter',
@@ -61,9 +70,16 @@ const CORE_SPOUT_LABELS: readonly [string, string, string, string] = [
 
 interface PooledLabelEntry {
   el: HTMLDivElement;
+  dirEl: HTMLSpanElement;
+  textEl: HTMLSpanElement;
   lastText: string;
   lastColor: string;
-  lastPing: boolean;
+  lastClassName: string;
+  lastDir: string;
+  lastTransform: string;
+  lastOpacity: string;
+  cachedW: number;
+  cachedH: number;
   visible: boolean;
 }
 
@@ -90,6 +106,26 @@ function formatCostSummary(cost: Partial<Record<ItemId, number>>): string {
   return parts.length > 0 ? parts.join(' · ') : 'Free';
 }
 
+function renderInlineCostChips(
+  cost: Partial<Record<ItemId, number>>,
+  depot?: Record<ItemId, number>,
+  iconSize = 14,
+  includeShortName = true
+): string {
+  const entries = Object.entries(cost).filter(([, qty]) => Boolean(qty)) as Array<[ItemId, number]>;
+  if (entries.length === 0) {
+    return '<span class="cost-chip">Free</span>';
+  }
+  return entries
+    .map(([itemId, qty]) => {
+      const def = ITEMS[itemId];
+      const have = depot ? (depot[itemId] ?? 0) : qty;
+      const shortClass = depot && have < qty ? ' is-short' : '';
+      return `<span class="cost-chip${shortClass}" title="${escapeHtml(def.name)}: ${have} / ${qty}">${renderItemIcon(itemId, iconSize)}<span class="cost-qty">${qty}</span>${includeShortName ? `<span class="cost-name">${escapeHtml(def.short)}</span>` : ''}</span>`;
+    })
+    .join('');
+}
+
 function formatStatusLabel(status: MachineStatus, powered: boolean): { text: string; color: string } {
   if (!powered && status === 'no_power') {
     return { text: 'NO POWER', color: 'var(--signal-danger)' };
@@ -98,7 +134,7 @@ function formatStatusLabel(status: MachineStatus, powered: boolean): { text: str
     case 'working':
       return { text: 'WORKING', color: 'var(--signal-emerald)' };
     case 'starved':
-      return { text: 'STARVED (AWAITING INPUT)', color: 'var(--signal-amber)' };
+      return { text: 'STARVED · AWAITING INPUT', color: 'var(--signal-amber)' };
     case 'output_full':
       return { text: 'OUTPUT FULL', color: 'var(--signal-amber)' };
     case 'no_power':
@@ -112,14 +148,18 @@ function shortHotbarName(def: BuildingDef): string {
   switch (def.type) {
     case 'belt':
       return 'Belt';
+    case 'splitter':
+      return 'Splitter';
+    case 'merger':
+      return 'Merger';
     case 'belt_bridge':
       return 'Bridge';
     case 'mining_rig':
-      return 'Mining Rig';
+      return 'Miner';
     case 'refiner':
       return 'Refiner';
     case 'relay_pylon':
-      return 'Relay Pylon';
+      return 'Relay';
     case 'assembler':
       return 'Assembler';
     case 'thermal_bank':
@@ -129,7 +169,7 @@ function shortHotbarName(def: BuildingDef): string {
     case 'pulse_turret':
       return 'Turret';
     case 'stash_port':
-      return 'Stash Port';
+      return 'Stash';
     default:
       return def.name;
   }
@@ -142,6 +182,7 @@ export class HudController {
 
   // Persistent DOM elements
   private readonly worldLabelsLayer: HTMLElement;
+  private readonly topbarEl: HTMLElement;
   private readonly cameraBadgeEl: HTMLElement;
   private readonly depotStripEl: HTMLElement;
   private readonly powerReadoutEl: HTMLElement;
@@ -155,12 +196,16 @@ export class HudController {
   private readonly contractCardEl: HTMLElement;
   private readonly coopRosterEl: HTMLElement;
 
+  private readonly rightRailEl: HTMLElement;
+  private readonly panelTabsEl: HTMLElement;
   private readonly tabArmoryBtn: HTMLButtonElement;
   private readonly tabCodexBtn: HTMLButtonElement;
   private readonly tabControlsBtn: HTMLButtonElement;
+  private readonly tabCollapseBtn: HTMLButtonElement | null;
   private readonly sideDrawerEl: HTMLElement;
   private readonly inspectorEl: HTMLElement;
 
+  private readonly minimapPanelEl: HTMLElement | null;
   private readonly toastStackEl: HTMLElement;
   private readonly blueprintBarEl: HTMLElement;
   private readonly buildHotbarEl: HTMLElement;
@@ -179,12 +224,18 @@ export class HudController {
   private lastInspectorLiveSig = '';
   private lastBpSig = '';
   private lastHotbarSig = '';
+  private lastTopbarOffsetPx = 0;
 
   private activeTab: 'armory' | 'codex' | 'controls' = 'armory';
+  private drawerCollapsed = false;
+  private userDrawerCollapsedPref = false;
+  private inspectorActive = false;
+
   private readonly labelPool = new Map<string, PooledLabelEntry>();
   private readonly seenLabelIds = new Set<string>();
   private readonly projVec = new THREE.Vector3();
   private readonly activeToasts: ActiveToast[] = [];
+  private readonly hudObstacleRects: DOMRect[] = [];
 
   constructor(net: NetClient, tools: ClientToolState, onToggleCamera: () => void) {
     this.net = net;
@@ -192,6 +243,7 @@ export class HudController {
     this.onToggleCamera = onToggleCamera;
 
     this.worldLabelsLayer = this.mustEl('world-labels-layer');
+    this.topbarEl = this.mustEl('hud-topbar');
     this.cameraBadgeEl = this.mustEl('camera-mode-badge');
     this.depotStripEl = this.mustEl('depot-strip');
     this.powerReadoutEl = this.mustEl('power-readout');
@@ -205,12 +257,16 @@ export class HudController {
     this.contractCardEl = this.mustEl('contract-card');
     this.coopRosterEl = this.mustEl('coop-roster');
 
+    this.rightRailEl = this.mustEl('hud-right-rail');
     this.tabArmoryBtn = this.mustEl('tab-btn-armory') as HTMLButtonElement;
     this.tabCodexBtn = this.mustEl('tab-btn-codex') as HTMLButtonElement;
     this.tabControlsBtn = this.mustEl('tab-btn-controls') as HTMLButtonElement;
+    this.tabCollapseBtn = document.getElementById('tab-btn-collapse') as HTMLButtonElement | null;
+    this.panelTabsEl = (this.rightRailEl.querySelector('.panel-tabs') as HTMLElement | null) ?? this.rightRailEl;
     this.sideDrawerEl = this.mustEl('side-drawer-body');
     this.inspectorEl = this.mustEl('building-inspector');
 
+    this.minimapPanelEl = document.getElementById('minimap-panel');
     this.toastStackEl = this.mustEl('milestone-toast-stack');
     this.blueprintBarEl = this.mustEl('blueprint-bar');
     this.buildHotbarEl = this.mustEl('build-hotbar');
@@ -239,8 +295,9 @@ export class HudController {
     this.updateWaveBanner(state);
     this.updateContractCard(state);
     this.updateCoopRoster(state);
-    this.updateRightDrawer(state);
+    // Run inspector first so auto-collapse/restore updates drawerCollapsed on the same frame
     this.updateBuildingInspector(state);
+    this.updateRightDrawer(state);
     this.updateBlueprintBar(state);
     this.updateBuildHotbar(state);
     this.updateWorldLabels(camera, labels);
@@ -252,6 +309,20 @@ export class HudController {
       throw new Error(`Missing required HUD element #${id}`);
     }
     return el;
+  }
+
+  private applyDrawerCollapsed(collapsed: boolean): void {
+    this.drawerCollapsed = collapsed;
+    this.sideDrawerEl.classList.toggle('hidden', collapsed);
+    this.rightRailEl.classList.toggle('drawer-collapsed', collapsed);
+    if (this.tabCollapseBtn) {
+      this.tabCollapseBtn.textContent = collapsed ? '▾' : '▴';
+      this.tabCollapseBtn.setAttribute('aria-expanded', String(!collapsed));
+      this.tabCollapseBtn.title = collapsed ? 'Expand right drawer' : 'Collapse right drawer';
+    }
+    if (!collapsed) {
+      this.lastDrawerSig = '';
+    }
   }
 
   private bindDelegatedListeners(): void {
@@ -307,18 +378,51 @@ export class HudController {
       sfx.playPlaceGhost();
     });
 
-    // Right Drawer Tabs
+    // Right Drawer Tabs + Collapse Toggle
     const setTab = (tab: 'armory' | 'codex' | 'controls'): void => {
+      const sameTab = this.activeTab === tab;
       this.activeTab = tab;
       this.tabArmoryBtn.classList.toggle('active', tab === 'armory');
       this.tabCodexBtn.classList.toggle('active', tab === 'codex');
       this.tabControlsBtn.classList.toggle('active', tab === 'controls');
-      this.updateRightDrawer(this.net.state);
+
+      // If a clicked facility was being inspected, dismiss it when user switches to a drawer tab
+      if (this.tools.selectedBuildingId !== null) {
+        this.tools.selectedBuildingId = null;
+        this.inspectorActive = false;
+        this.lastInspectorSig = 'hidden';
+        this.lastInspectorLiveSig = '';
+        this.inspectorEl.classList.add('hidden');
+      }
+
+      if (this.drawerCollapsed) {
+        this.userDrawerCollapsedPref = false;
+        this.applyDrawerCollapsed(false);
+        this.updateRightDrawer(this.net.state);
+      } else if (sameTab && this.inspectorActive) {
+        this.applyDrawerCollapsed(true);
+      } else {
+        this.userDrawerCollapsedPref = false;
+        this.updateRightDrawer(this.net.state);
+      }
     };
 
     this.tabArmoryBtn.addEventListener('click', () => setTab('armory'));
     this.tabCodexBtn.addEventListener('click', () => setTab('codex'));
     this.tabControlsBtn.addEventListener('click', () => setTab('controls'));
+
+    if (this.tabCollapseBtn) {
+      this.tabCollapseBtn.addEventListener('click', () => {
+        const nextCollapsed = !this.drawerCollapsed;
+        if (!this.inspectorActive) {
+          this.userDrawerCollapsedPref = nextCollapsed;
+        }
+        this.applyDrawerCollapsed(nextCollapsed);
+        if (!nextCollapsed) {
+          this.updateRightDrawer(this.net.state);
+        }
+      });
+    }
 
     // Armory Gear unlock delegation
     this.sideDrawerEl.addEventListener('click', (e) => {
@@ -513,7 +617,7 @@ export class HudController {
       this.cameraBadgeEl.classList.toggle('architect', isArch);
     }
 
-    // 2. Shared Depot Strip
+    // 2. Shared Depot Strip with Crisp 15px Item SVGs & Multi-Row Wrap Support
     const displayItems: ItemId[] = [];
     const rawCandidates: ItemId[] = ['ferrium_ore', 'aether_quartz', 'vita_pod', 'vita_seed'];
     for (const rawId of rawCandidates) {
@@ -550,8 +654,9 @@ export class HudController {
           const def = ITEMS[id];
           const qty = state.depot[id] ?? 0;
           const rate = Math.round(state.depotRates[id] ?? 0);
-          return `<div class="depot-chip" title="${escapeHtml(def.name)}">
-            <span class="depot-swatch" style="background:${def.color}"></span>
+          const tooltip = `${def.name}: ${qty}${rate > 0 ? ` (+${rate}/min)` : ''}`;
+          return `<div class="depot-chip" title="${escapeHtml(tooltip)}">
+            ${renderItemIcon(id, 15)}
             <span class="depot-name">${escapeHtml(def.short)}</span>
             <span class="depot-qty">${qty}</span>
             ${rate > 0 ? `<span class="depot-rate">+${rate}/m</span>` : ''}
@@ -567,6 +672,7 @@ export class HudController {
     if (powerSig !== this.lastPowerSig) {
       this.lastPowerSig = powerSig;
       this.powerNumbersEl.textContent = `${gen} / ${load} kW`;
+      this.powerReadoutEl.classList.toggle('overlay-active', this.tools.showPowerOverlay);
       const overloaded = load > gen;
       const highLoad = !overloaded && gen > 0 && load >= gen * 0.85;
       const pct = gen > 0 ? Math.min(100, Math.round((load / gen) * 100)) : load > 0 ? 100 : 0;
@@ -590,6 +696,7 @@ export class HudController {
     if (botSig !== this.lastBotSig) {
       this.lastBotSig = botSig;
       this.btnToggleBotEl.textContent = botActive ? 'Dismiss Bot' : '+ Co-op Bot';
+      this.btnToggleBotEl.classList.toggle('active', botActive);
     }
 
     const roomCode = state.roomCode || this.net.roomCode;
@@ -626,7 +733,7 @@ export class HudController {
     this.waveBannerEl.innerHTML = `
       <div class="wave-title">
         <span>${title}</span>
-        <span>${secs}s</span>
+        <span class="tabular">${secs}s</span>
       </div>
       <div class="wave-bar">
         <div class="wave-bar-fill" style="width:${pct}%"></div>
@@ -659,8 +766,8 @@ export class HudController {
           </p>
           <div class="req-list">
             <div class="req-row met">
-              <span>All Sector Contracts</span>
-              <span>COMPLETED</span>
+              <span class="req-label">${renderItemIcon('stabilizer_core', 16)}<span>All Sector Contracts</span></span>
+              <span class="req-val">COMPLETED</span>
             </div>
           </div>
         `;
@@ -700,8 +807,8 @@ export class HudController {
       if (!met) allMet = false;
       rowsHtml.push(`
         <div class="req-row ${met ? 'met' : 'unmet'}">
-          <span>${escapeHtml(ITEMS[itemId].name)}</span>
-          <span>${have} / ${needed}</span>
+          <span class="req-label">${renderItemIcon(itemId, 16)}<span>${escapeHtml(ITEMS[itemId].name)}</span></span>
+          <span class="req-val">${have} / ${needed}</span>
         </div>
       `);
     }
@@ -710,8 +817,8 @@ export class HudController {
       if (!outpostPowered) allMet = false;
       rowsHtml.push(`
         <div class="req-row ${outpostPowered ? 'met' : 'unmet'}">
-          <span>Outpost Alpha Powered</span>
-          <span>${outpostPowered ? 'LINKED' : 'UNPOWERED'}</span>
+          <span class="req-label">${renderToolIcon('relay_pylon', 16)}<span>Outpost Alpha Grid</span></span>
+          <span class="req-val">${outpostPowered ? 'LINKED' : 'UNPOWERED'}</span>
         </div>
       `);
     }
@@ -720,8 +827,8 @@ export class HudController {
       if (!spirePowered) allMet = false;
       rowsHtml.push(`
         <div class="req-row ${spirePowered ? 'met' : 'unmet'}">
-          <span>Orbital Spire Powered</span>
-          <span>${spirePowered ? 'LINKED' : 'UNPOWERED'}</span>
+          <span class="req-label">${renderToolIcon('orbital_spire', 16)}<span>Orbital Spire Grid</span></span>
+          <span class="req-val">${spirePowered ? 'LINKED' : 'UNPOWERED'}</span>
         </div>
       `);
     }
@@ -742,7 +849,7 @@ export class HudController {
       <div class="contract-heading">${escapeHtml(active.title)}</div>
       <p class="contract-desc">${escapeHtml(active.subtitle)}</p>
       <div class="req-list">${rowsHtml.join('')}</div>
-      <p class="contract-desc" style="margin-top:8px;margin-bottom:2px;font-size:11px;color:var(--signal-amber);">
+      <p class="contract-reward">
         Reward: ${escapeHtml(active.rewardText)}
       </p>
       <button
@@ -766,7 +873,7 @@ export class HudController {
           : p.droneTargetGhostId !== null
             ? 'weld'
             : p.selectedTool ?? 'inspect';
-        return `${p.id}:${p.name}:${p.color}:${status}`;
+        return `${p.id}:${p.name}:${p.color}:${status}:${Math.ceil(p.hp)}:${p.maxHp}`;
       })
       .join('|');
 
@@ -783,11 +890,31 @@ export class HudController {
         } else if (p.selectedTool && BUILDINGS[p.selectedTool]) {
           activity = shortHotbarName(BUILDINGS[p.selectedTool]);
         }
-        const youSuffix = p.id === this.net.playerId ? ' (You)' : '';
+
+        const isYou = p.id === this.net.playerId;
+        const hpCur = Math.max(0, Math.ceil(p.hp));
+        const hpMax = Math.max(1, Math.ceil(p.maxHp));
+        const hpPct = Math.max(0, Math.min(100, Math.round((hpCur / hpMax) * 100)));
+        const hpState =
+          hpPct <= 35 ? 'critical' : hpPct <= 68 ? 'caution' : 'nominal';
+
         return `
-          <div class="roster-item">
-            <span><span class="roster-dot" style="background:${p.color}"></span>${escapeHtml(p.name)}${youSuffix}</span>
-            <span style="color:var(--text-secondary);font-size:11px;">${escapeHtml(activity)}</span>
+          <div class="roster-item ${isYou ? 'is-local' : ''}">
+            <div class="roster-row-top">
+              <span class="roster-ident">
+                <span class="roster-dot" style="background:${p.color}"></span>
+                <span class="roster-name">${escapeHtml(p.name)}</span>
+                ${isYou ? '<span class="roster-you">YOU</span>' : ''}
+              </span>
+              <span class="roster-activity">${escapeHtml(activity)}</span>
+            </div>
+            <div class="roster-hp-row" title="Suit Integrity: ${hpCur} / ${hpMax} HP">
+              <span class="roster-hp-label">SUIT</span>
+              <div class="roster-hp-track">
+                <div class="roster-hp-fill ${hpState}" style="width:${hpPct}%"></div>
+              </div>
+              <span class="roster-hp-val ${hpState}">${hpCur}/${hpMax}</span>
+            </div>
           </div>
         `;
       })
@@ -796,15 +923,17 @@ export class HudController {
     this.coopRosterEl.innerHTML = `
       <div class="section-kicker">CO-OP SQUAD (${players.length})</div>
       <div class="roster-list">${rows}</div>
-      <div style="margin-top:7px;font-size:10.5px;color:var(--text-muted);">
-        Share Room button above so friends join live!
+      <div class="roster-hint">
+        Share Room invite above to synchronize live co-op pioneers.
       </div>
     `;
   }
 
   private updateRightDrawer(state: WorldState): void {
+    if (this.drawerCollapsed) return;
+
     if (this.activeTab === 'controls') {
-      const sig = 'controls-v1';
+      const sig = 'controls-v2';
       if (sig === this.lastDrawerSig) return;
       this.lastDrawerSig = sig;
       this.sideDrawerEl.innerHTML = `
@@ -835,20 +964,31 @@ export class HudController {
 
       const cards = unlockedRecipes
         .map((r) => {
-          const inStr = Object.entries(r.inputs)
-            .map(([id, qty]) => `${qty} ${ITEMS[id as ItemId].short}`)
-            .join(' + ');
+          const inHtml = Object.entries(r.inputs)
+            .map(([id, qty]) => {
+              const itemId = id as ItemId;
+              return `<span class="recipe-io-chip">${renderItemIcon(itemId, 16)}<span class="tabular">${qty}</span><span>${escapeHtml(ITEMS[itemId].short)}</span></span>`;
+            })
+            .join('<span class="recipe-plus">+</span>');
+
           const outPerMin = Math.round((60 / r.craftTime) * r.outputCount);
           const outDef = ITEMS[r.output];
           const machineLabel = r.machine === 'refiner' ? 'Refiner' : 'Assembler';
+
           return `
             <div class="recipe-card">
               <div class="gear-header">
                 <span>${escapeHtml(r.name)}</span>
-                <span class="badge-owned">${outPerMin}/m · ${machineLabel}</span>
+                <span class="badge-owned tabular">${outPerMin}/m · ${machineLabel}</span>
               </div>
-              <div class="gear-benefit" style="margin-bottom:0;font-family:var(--font-mono);font-size:11px;">
-                ${escapeHtml(inStr)} &rarr; <strong style="color:${outDef.color}">${r.outputCount} ${escapeHtml(outDef.short)}</strong> (${r.craftTime}s)
+              <div class="recipe-flow">
+                ${inHtml}
+                <span class="recipe-arrow">${renderChevronSvg(12)}</span>
+                <span class="recipe-io-chip is-output" style="color:${outDef.color}">
+                  ${renderItemIcon(r.output, 16)}
+                  <strong class="tabular">${r.outputCount} ${escapeHtml(outDef.short)}</strong>
+                </span>
+                <span class="recipe-cycle tabular">(${r.craftTime}s)</span>
               </div>
             </div>
           `;
@@ -860,12 +1000,12 @@ export class HudController {
         <div class="recipe-card">
           <div class="gear-header">
             <span>Golden Factory Ratios</span>
-            <span class="badge-owned">TIPS</span>
+            <span class="badge-owned">TELEMETRY</span>
           </div>
-          <div class="gear-benefit" style="margin-bottom:0;font-family:var(--font-mono);font-size:10.5px;">
-            • 2 Mining Rigs = 1 Full Belt (60/m)<br/>
-            • 1 Seed Refiner -> 2 Planters = Infinite Vita-Pods<br/>
-            • 1 Power Cell = 350 kW for 20s
+          <div class="ratio-notes">
+            <div>2 Mining Rigs ${renderChevronSvg(11)} 1 Full Belt (60/m)</div>
+            <div>1 Seed Refiner ${renderChevronSvg(11)} 2 Planters = Net +Vita</div>
+            <div>1 Power Cell ${renderChevronSvg(11)} 350 kW for 20s</div>
           </div>
         </div>
         ${cards}
@@ -882,7 +1022,10 @@ export class HudController {
           const owned = state.unlockedGear[g.id] ? '1' : '0';
           const tierOk = state.techTier >= g.unlockTier ? '1' : '0';
           const afford = canAffordCost(state.depot, g.cost) ? '1' : '0';
-          return `${g.id}:${owned}:${tierOk}:${afford}`;
+          const itemBits = Object.entries(g.cost)
+            .map(([k, q]) => ((state.depot[k as ItemId] ?? 0) >= (q ?? 0) ? '1' : '0'))
+            .join('');
+          return `${g.id}:${owned}:${tierOk}:${afford}:${itemBits}`;
         })
         .join('|');
 
@@ -894,16 +1037,21 @@ export class HudController {
         const owned = state.unlockedGear[g.id];
         const tierLocked = g.unlockTier > state.techTier;
         const affordable = canAffordCost(state.depot, g.cost);
-        const costText = formatCostSummary(g.cost);
 
         let actionMarkup = '';
         if (!owned) {
           if (tierLocked) {
-            actionMarkup = `<div class="badge-locked">Unlocks at Sector Tier ${g.unlockTier} (${escapeHtml(costText)})</div>`;
+            actionMarkup = `
+              <div class="armory-cost-row locked">
+                <span class="badge-locked">Unlocks Tier ${g.unlockTier}:</span>
+                <div class="cost-chip-group">${renderInlineCostChips(g.cost, undefined, 14, true)}</div>
+              </div>
+            `;
           } else {
             actionMarkup = `
-              <div style="font-family:var(--font-mono);font-size:10.5px;color:var(--text-secondary);margin-bottom:4px;">
-                Cost: ${escapeHtml(costText)}
+              <div class="armory-cost-row">
+                <span class="cost-kicker">COST</span>
+                <div class="cost-chip-group">${renderInlineCostChips(g.cost, state.depot, 16, true)}</div>
               </div>
               <button
                 type="button"
@@ -921,7 +1069,7 @@ export class HudController {
         return `
           <div class="gear-card">
             <div class="gear-header">
-              <span>${escapeHtml(g.name)}</span>
+              <span class="gear-title-wrap">${renderGearIcon(g.id, 16)}<span>${escapeHtml(g.name)}</span></span>
               ${
                 owned
                   ? '<span class="badge-owned">EQUIPPED</span>'
@@ -934,6 +1082,28 @@ export class HudController {
         `;
       })
       .join('');
+  }
+
+  private renderRecipePreviewStrip(recipeId: RecipeId | undefined): string {
+    if (!recipeId || !RECIPES[recipeId]) return '';
+    const r = RECIPES[recipeId];
+    const inHtml = Object.entries(r.inputs)
+      .map(([id, qty]) => {
+        const itemId = id as ItemId;
+        return `<span class="recipe-io-chip">${renderItemIcon(itemId, 16)}<span class="tabular">${qty}</span><span>${escapeHtml(ITEMS[itemId].short)}</span></span>`;
+      })
+      .join('<span class="recipe-plus">+</span>');
+    const outDef = ITEMS[r.output];
+    return `
+      <div class="inspector-recipe-preview">
+        ${inHtml}
+        <span class="recipe-arrow">${renderChevronSvg(12)}</span>
+        <span class="recipe-io-chip is-output" style="color:${outDef.color}">
+          ${renderItemIcon(r.output, 16)}
+          <strong class="tabular">${r.outputCount} ${escapeHtml(outDef.short)}</strong>
+        </span>
+      </div>
+    `;
   }
 
   private updateBuildingInspector(state: WorldState): void {
@@ -959,6 +1129,10 @@ export class HudController {
       preconfigTool !== null && (!selectedBuilding || selectedBuilding.type !== preconfigTool);
 
     if (!selectedBuilding && !showPreconfig) {
+      if (this.inspectorActive) {
+        this.inspectorActive = false;
+        this.applyDrawerCollapsed(this.userDrawerCollapsedPref);
+      }
       if (this.lastInspectorSig !== 'hidden') {
         this.lastInspectorSig = 'hidden';
         this.lastInspectorLiveSig = '';
@@ -967,13 +1141,19 @@ export class HudController {
       return;
     }
 
+    // Auto-collapse #side-drawer-body when #building-inspector opens so they never crush vertically
+    if (!this.inspectorActive) {
+      this.inspectorActive = true;
+      this.applyDrawerCollapsed(true);
+    }
+
     this.inspectorEl.classList.remove('hidden');
 
     if (showPreconfig && preconfigTool) {
       const def = BUILDINGS[preconfigTool];
       const selectedRecipe =
         this.tools.selectedRecipeByMachine[preconfigTool] ?? defaultRecipeForBuilding(preconfigTool);
-      const stashVal = this.tools.selectedStashFilter ?? '';
+      const stashVal = (this.tools.selectedStashFilter ?? '') as ItemId | '';
       const structSig = `pre:${preconfigTool}:${selectedRecipe ?? ''}:${stashVal}:${state.techTier}:${state.bootstrapDone ? 1 : 0}`;
 
       if (structSig === this.lastInspectorSig) return;
@@ -995,20 +1175,26 @@ export class HudController {
             <select class="inspector-select" data-action="preconfig-recipe" data-machine="${preconfigTool}">
               ${options}
             </select>
+            ${this.renderRecipePreviewStrip(selectedRecipe)}
           </div>
         `;
       } else if (preconfigTool === 'stash_port') {
         const itemOptions = ALL_ITEM_IDS.map(
           (id) =>
-            `<option value="${id}" ${stashVal === id ? 'selected' : ''}>Source -> Output ${escapeHtml(ITEMS[id].name)}</option>`
+            `<option value="${id}" ${stashVal === id ? 'selected' : ''}>Source \u2192 Output ${escapeHtml(ITEMS[id].name)}</option>`
         ).join('');
+        const stashPreview =
+          stashVal && ITEMS[stashVal]
+            ? `<div class="inspector-recipe-preview"><span class="recipe-io-chip">Depot</span><span class="recipe-arrow">${renderChevronSvg(12)}</span><span class="recipe-io-chip">${renderItemIcon(stashVal, 16)}<span>${escapeHtml(ITEMS[stashVal].name)}</span></span></div>`
+            : `<div class="inspector-recipe-preview"><span class="recipe-io-chip">Belt Input</span><span class="recipe-arrow">${renderChevronSvg(12)}</span><span class="recipe-io-chip">Shared Depot</span></div>`;
         controlHtml = `
           <div class="inspector-row">
             <span class="section-kicker" style="margin-bottom:0;">DEFAULT STASH I/O MODE</span>
             <select class="inspector-select" data-action="preconfig-stash">
-              <option value="" ${stashVal === '' ? 'selected' : ''}>Sink -> Store in Depot</option>
+              <option value="" ${stashVal === '' ? 'selected' : ''}>Sink \u2192 Store in Depot</option>
               ${itemOptions}
             </select>
+            ${stashPreview}
           </div>
         `;
       }
@@ -1016,12 +1202,12 @@ export class HudController {
       this.inspectorEl.innerHTML = `
         <div class="section-kicker">PLACEMENT CONFIG</div>
         <div class="gear-header">
-          <span>${escapeHtml(def.name)}</span>
-          <span class="badge-owned">${def.powerDrawKw} kW</span>
+          <span class="gear-title-wrap">${renderToolIcon(preconfigTool, 18)}<span>${escapeHtml(def.name)}</span></span>
+          <span class="badge-owned tabular">${def.powerDrawKw} kW</span>
         </div>
-        <p class="gear-benefit">${escapeHtml(def.summary)}</p>
+        <p class="gear-benefit insp-summary">${escapeHtml(def.summary.replace(/->/g, '\u2192'))}</p>
         ${controlHtml}
-        <button type="button" class="hud-btn" style="width:100%;margin-top:10px;" data-action="close-inspector">
+        <button type="button" class="hud-btn subtle insp-close-btn" data-action="close-inspector">
           Close [Esc]
         </button>
       `;
@@ -1061,13 +1247,14 @@ export class HudController {
             >
               ${options}
             </select>
+            ${this.renderRecipePreviewStrip(curRecipe)}
           </div>
         `;
       } else if (b.type === 'stash_port') {
         const curFilter = b.filterItem ?? '';
         const itemOptions = ALL_ITEM_IDS.map(
           (id) =>
-            `<option value="${id}" ${curFilter === id ? 'selected' : ''}>Source -> Output ${escapeHtml(ITEMS[id].name)}</option>`
+            `<option value="${id}" ${curFilter === id ? 'selected' : ''}>Source \u2192 Output ${escapeHtml(ITEMS[id].name)}</option>`
         ).join('');
         controlsHtml = `
           <div class="inspector-row">
@@ -1077,7 +1264,7 @@ export class HudController {
               data-action="config-stash"
               data-building-id="${b.id}"
             >
-              <option value="" ${curFilter === '' ? 'selected' : ''}>Sink -> Store in Depot</option>
+              <option value="" ${curFilter === '' ? 'selected' : ''}>Sink \u2192 Store in Depot</option>
               ${itemOptions}
             </select>
           </div>
@@ -1089,13 +1276,18 @@ export class HudController {
             const cur = filters[dir] ?? '';
             const opts = ALL_ITEM_IDS.map(
               (id) =>
-                `<option value="${id}" ${cur === id ? 'selected' : ''}>Output ${escapeHtml(ITEMS[id].name)}</option>`
+                `<option value="${id}" ${cur === id ? 'selected' : ''}>Output \u2192 ${escapeHtml(ITEMS[id].name)}</option>`
             ).join('');
+            const spoutBadge =
+              cur && ITEMS[cur]
+                ? `<span class="spout-active-item">${renderItemIcon(cur, 14)}<span>${escapeHtml(ITEMS[cur].short)}</span></span>`
+                : '<span class="spout-closed-tag">IN ONLY</span>';
             return `
-              <div class="inspector-row" style="margin-top:6px;">
-                <span style="font-family:var(--font-mono);font-size:10.5px;color:var(--text-secondary);">
-                  ${CORE_SPOUT_LABELS[dir]}
-                </span>
+              <div class="inspector-row">
+                <div class="spout-label-row">
+                  <span>${CORE_SPOUT_LABELS[dir]}</span>
+                  ${spoutBadge}
+                </div>
                 <select
                   class="inspector-select"
                   data-action="config-core-spout"
@@ -1110,8 +1302,8 @@ export class HudController {
           })
           .join('');
         controlsHtml = `
-          <div style="margin-top:6px;">
-            <div class="section-kicker" style="margin-bottom:2px;">DIRECTIONAL DEPOT SPOUTS</div>
+          <div class="spouts-group">
+            <div class="section-kicker" style="margin-bottom:1px;">DIRECTIONAL DEPOT SPOUTS</div>
             ${spouts}
           </div>
         `;
@@ -1120,33 +1312,32 @@ export class HudController {
       this.inspectorEl.innerHTML = `
         <div class="section-kicker">FACILITY INSPECTOR</div>
         <div class="gear-header">
-          <span>${escapeHtml(def.name)}</span>
-          <span data-insp-status style="font-family:var(--font-mono);font-size:10.5px;"></span>
+          <span class="gear-title-wrap">${renderToolIcon(b.type, 18)}<span>${escapeHtml(def.name)}</span></span>
+          <span data-insp-status class="insp-status-tag"></span>
         </div>
-        <p class="gear-benefit" style="margin-bottom:6px;">${escapeHtml(def.summary)}</p>
-        <div
-          data-insp-buffers
-          style="font-family:var(--font-mono);font-size:11px;color:var(--text-secondary);padding:6px 8px;border-radius:4px;background:rgba(0,0,0,0.25);"
-        ></div>
+        <p class="gear-benefit insp-summary">${escapeHtml(def.summary.replace(/->/g, '\u2192'))}</p>
+        <div data-insp-buffers class="insp-buffers-box"></div>
         ${controlsHtml}
-        <button type="button" class="hud-btn" style="width:100%;margin-top:10px;" data-action="close-inspector">
+        <button type="button" class="hud-btn subtle insp-close-btn" data-action="close-inspector">
           Close [Esc]
         </button>
       `;
     }
 
-    // Update live telemetry text nodes without touching <select> elements
-    const inParts = Object.entries(b.inputs)
-      .filter(([, count]) => (count ?? 0) > 0)
-      .map(([id, count]) => `${count} ${ITEMS[id as ItemId].short}`);
-    const outPart =
+    // Update live telemetry buffers with crisp SVG icons without touching <select> elements
+    const inEntries = (Object.entries(b.inputs) as Array<[ItemId, number | undefined]>).filter(
+      ([, count]) => (count ?? 0) > 0
+    );
+    const inSig = inEntries.map(([id, c]) => `${id}:${c}`).join(',');
+    const outItem: ItemId | null =
       b.outputItem && b.outputCount > 0
-        ? `${b.outputCount} ${ITEMS[b.outputItem].short}`
+        ? b.outputItem
         : b.beltItem
-          ? `1 ${ITEMS[b.beltItem.item].short}`
-          : 'Empty';
+          ? b.beltItem.item
+          : null;
+    const outCount = b.outputItem && b.outputCount > 0 ? b.outputCount : b.beltItem ? 1 : 0;
     const pct = Math.round(b.progress * 100);
-    const liveSig = `${b.status}:${b.powered ? 1 : 0}:${Math.ceil(b.hp)}:${inParts.join(',')}:${outPart}:${pct}:${state.spireCoresDelivered}`;
+    const liveSig = `${b.status}:${b.powered ? 1 : 0}:${Math.ceil(b.hp)}:${inSig}:${outItem ?? 'none'}:${outCount}:${pct}:${state.spireCoresDelivered}`;
 
     if (liveSig !== this.lastInspectorLiveSig) {
       this.lastInspectorLiveSig = liveSig;
@@ -1159,12 +1350,44 @@ export class HudController {
       }
       if (bufEl) {
         if (b.type === 'orbital_spire') {
-          bufEl.textContent = `Stabilizer Cores Fed: ${state.spireCoresDelivered} / 20 · Integrity ${Math.ceil(b.hp)}/${b.maxHp}`;
+          bufEl.innerHTML = `
+            <div class="insp-io-line">
+              <span class="recipe-io-chip">${renderItemIcon('stabilizer_core', 16)}<span class="tabular">${state.spireCoresDelivered} / 20</span><span>Cores</span></span>
+              <span class="tabular">HP ${Math.ceil(b.hp)}/${b.maxHp}</span>
+            </div>
+          `;
         } else if (b.type === 'anchor_core' || b.type === 'outpost_alpha') {
-          bufEl.textContent = `Grid Hub Integrity: ${Math.ceil(b.hp)}/${b.maxHp} · Shared Team Depot Linked`;
+          bufEl.innerHTML = `
+            <div class="insp-io-line">
+              <span>Shared Depot Hub Linked</span>
+              <span class="tabular">HP ${Math.ceil(b.hp)}/${b.maxHp}</span>
+            </div>
+          `;
         } else {
-          const inLabel = inParts.length > 0 ? inParts.join(', ') : 'None';
-          bufEl.textContent = `In: ${inLabel} · Out: ${outPart} · Cycle: ${pct}%`;
+          const inMarkup =
+            inEntries.length > 0
+              ? inEntries
+                  .map(
+                    ([id, count]) =>
+                      `<span class="recipe-io-chip">${renderItemIcon(id, 16)}<span class="tabular">${count}</span><span>${escapeHtml(ITEMS[id].short)}</span></span>`
+                  )
+                  .join(' ')
+              : '<span class="insp-empty">Empty</span>';
+
+          const outMarkup =
+            outItem && outCount > 0
+              ? `<span class="recipe-io-chip">${renderItemIcon(outItem, 16)}<span class="tabular">${outCount}</span><span>${escapeHtml(ITEMS[outItem].short)}</span></span>`
+              : '<span class="insp-empty">Empty</span>';
+
+          bufEl.innerHTML = `
+            <div class="insp-io-line">
+              <span class="insp-io-side"><span class="insp-io-tag">IN</span>${inMarkup}</span>
+              <span class="recipe-arrow">${renderChevronSvg(12)}</span>
+              <span class="insp-io-side"><span class="insp-io-tag">OUT</span>${outMarkup}</span>
+              <span class="insp-cycle tabular">${pct}%</span>
+            </div>
+            <div class="insp-progress-track"><div class="insp-progress-fill" style="width:${pct}%"></div></div>
+          `;
         }
       }
     }
@@ -1213,88 +1436,211 @@ export class HudController {
       ? `bp:${this.tools.activeBlueprint.id}`
       : `tool:${this.tools.activeTool ?? 'inspect'}`;
 
-    const unlockBits = HOTBAR_BUILDING_ORDER.map((t) =>
-      isBuildingUnlocked(state, t) ? '1' : '0'
-    ).join('');
+    const slotStates = HOTBAR_BUILDING_ORDER.map((t) => {
+      const def = BUILDINGS[t];
+      const unlocked = isBuildingUnlocked(state, t) ? '1' : '0';
+      const afford = canAffordCost(state.depot, def.cost) ? '1' : '0';
+      const partBits = Object.entries(def.cost)
+        .map(([itemKey, qty]) => ((state.depot[itemKey as ItemId] ?? 0) >= (qty ?? 0) ? '1' : '0'))
+        .join('');
+      return `${unlocked}${afford}${partBits}`;
+    }).join('|');
 
-    const sig = `${activeKey}|${unlockBits}|rot:${this.tools.rotation}`;
+    const sig = `${activeKey}|${slotStates}|rot:${this.tools.rotation}|t:${state.techTier}|b:${state.bootstrapDone ? 1 : 0}`;
     if (sig === this.lastHotbarSig) return;
     this.lastHotbarSig = sig;
 
     const inspectActive = this.tools.activeTool === null && this.tools.activeBlueprint === null;
     const demolishActive = this.tools.activeTool === 'demolish';
 
-    const utilitySlots = `
-      <button
-        type="button"
-        class="tool-slot ${inspectActive ? 'active' : ''}"
-        data-action="select-tool"
-        data-tool="inspect"
-        title="Inspect facilities, configure recipes/spouts, harvest nodes, or fire blaster [Esc]"
-      >
-        <div class="tool-top"><span>[Esc]</span><span>ACT</span></div>
-        <div class="tool-name">Inspect</div>
-        <div class="tool-cost">Select / Aim</div>
-      </button>
-      <button
-        type="button"
-        class="tool-slot ${demolishActive ? 'active' : ''}"
-        data-action="select-tool"
-        data-tool="demolish"
-        title="Demolish built facilities (100% refund) or cancel ghosts [X]"
-      >
-        <div class="tool-top"><span>[X]</span><span>DEL</span></div>
-        <div class="tool-name">Demolish</div>
-        <div class="tool-cost">100% Refund</div>
-      </button>
+    const toolsGroupHtml = `
+      <div class="hotbar-group">
+        <div class="hotbar-group-label">Tools</div>
+        <div class="hotbar-group-slots">
+          <button
+            type="button"
+            class="tool-slot ${inspectActive ? 'active' : ''}"
+            data-action="select-tool"
+            data-tool="inspect"
+            title="Inspect facilities, configure recipes/spouts, harvest nodes, or fire blaster [Esc]"
+          >
+            <div class="tool-top"><span class="tool-key">Esc</span><span class="tool-dim">ACT</span></div>
+            <div class="tool-icon-wrap">${renderToolIcon('inspect', 22)}</div>
+            <div class="tool-name">Inspect</div>
+            <div class="tool-cost">Select</div>
+          </button>
+          <button
+            type="button"
+            class="tool-slot ${demolishActive ? 'active demolish-mode' : ''}"
+            data-action="select-tool"
+            data-tool="demolish"
+            title="Demolish built facilities (100% refund) or cancel ghosts [X]"
+          >
+            <div class="tool-top"><span class="tool-key">X</span><span class="tool-dim">DEL</span></div>
+            <div class="tool-icon-wrap">${renderToolIcon('demolish', 22)}</div>
+            <div class="tool-name">Demolish</div>
+            <div class="tool-cost">Refund</div>
+          </button>
+        </div>
+      </div>
     `;
 
-    const buildingSlots = HOTBAR_BUILDING_ORDER.map((type) => {
+    const buildSlotsHtml = HOTBAR_BUILDING_ORDER.map((type) => {
       const def = BUILDINGS[type];
       const unlocked = isBuildingUnlocked(state, type);
+      const affordable = unlocked && canAffordCost(state.depot, def.cost);
       const active = this.tools.activeBlueprint === null && this.tools.activeTool === type;
-      const costLabel = unlocked
-        ? formatCostSummary(def.cost)
-        : def.requireBootstrap && !state.bootstrapDone
-          ? 'Phase 1 Req'
-          : `Tier ${def.unlockTier}`;
+
+      let costHtml = '';
+      if (!unlocked) {
+        const lockText =
+          def.requireBootstrap && !state.bootstrapDone
+            ? 'Phase 1'
+            : `Tier ${def.unlockTier}`;
+        costHtml = `<span class="tool-lock-tag">${escapeHtml(lockText)}</span>`;
+      } else {
+        costHtml = renderInlineCostChips(def.cost, state.depot, 12, false);
+      }
+
+      const catClass =
+        def.category === 'logistics'
+          ? 'logistics'
+          : def.category === 'production'
+            ? 'production'
+            : 'power';
+
+      const stateClasses = [
+        'tool-slot',
+        `cat-${catClass}`,
+        active ? 'active' : '',
+        unlocked ? '' : 'locked',
+        unlocked && !affordable ? 'unaffordable' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      const fullCostTooltip = formatCostSummary(def.cost);
 
       return `
         <button
           type="button"
-          class="tool-slot ${active ? 'active' : ''} ${unlocked ? '' : 'locked'}"
+          class="${stateClasses}"
           data-action="select-tool"
           data-tool="${type}"
-          title="${escapeHtml(def.name)} — ${escapeHtml(def.summary)}"
+          title="${escapeHtml(def.name)} [${escapeHtml(def.hotkey ?? '')}] — Cost: ${escapeHtml(fullCostTooltip)} — ${escapeHtml(def.summary.replace(/->/g, '\u2192'))}"
         >
           <div class="tool-top">
-            <span>[${escapeHtml(def.hotkey ?? '')}]</span>
-            <span>${def.w}&times;${def.h}</span>
+            <span class="tool-key">${escapeHtml(def.hotkey ?? '')}</span>
+            <span class="tool-dim"><i class="cat-pip ${catClass}" aria-hidden="true"></i>${def.w}&times;${def.h}</span>
           </div>
+          <div class="tool-icon-wrap">${renderToolIcon(type, 22)}</div>
           <div class="tool-name">${escapeHtml(shortHotbarName(def))}</div>
-          <div class="tool-cost">${escapeHtml(costLabel)}</div>
+          <div class="tool-cost">${costHtml}</div>
         </button>
       `;
     }).join('');
 
-    this.buildHotbarEl.innerHTML = utilitySlots + buildingSlots;
+    const buildGroupHtml = `
+      <div class="hotbar-divider" aria-hidden="true"></div>
+      <div class="hotbar-group">
+        <div class="hotbar-group-label build-legend">
+          <span>Build [1–=]</span>
+          <span class="cat-legend">
+            <span class="cat-legend-item"><i class="cat-pip logistics" aria-hidden="true"></i>Logistics</span>
+            <span class="cat-legend-item"><i class="cat-pip production" aria-hidden="true"></i>Production</span>
+            <span class="cat-legend-item"><i class="cat-pip power" aria-hidden="true"></i>Power &amp; Defense</span>
+          </span>
+        </div>
+        <div class="hotbar-group-slots">${buildSlotsHtml}</div>
+      </div>
+    `;
+
+    this.buildHotbarEl.innerHTML = toolsGroupHtml + buildGroupHtml;
+  }
+
+  private collectHudObstacleRects(): DOMRect {
+    this.hudObstacleRects.length = 0;
+
+    const topRect = this.topbarEl.getBoundingClientRect();
+    this.hudObstacleRects.push(topRect);
+
+    // Keep left/right rail & toast top offset dynamically cleared below #hud-topbar if it wraps
+    const desiredTopOffset = Math.max(66, Math.round(topRect.bottom + 10));
+    if (desiredTopOffset !== this.lastTopbarOffsetPx && topRect.height > 0) {
+      this.lastTopbarOffsetPx = desiredTopOffset;
+      document.documentElement.style.setProperty('--topbar-offset', `${desiredTopOffset}px`);
+    }
+
+    const pushIfVisible = (el: HTMLElement | null): void => {
+      if (!el || el.classList.contains('hidden')) return;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        this.hudObstacleRects.push(r);
+      }
+    };
+
+    pushIfVisible(this.waveBannerEl);
+    pushIfVisible(this.contractCardEl);
+    pushIfVisible(this.coopRosterEl);
+    pushIfVisible(this.panelTabsEl);
+    pushIfVisible(this.sideDrawerEl);
+    pushIfVisible(this.inspectorEl);
+    pushIfVisible(this.minimapPanelEl);
+    pushIfVisible(this.blueprintBarEl);
+    pushIfVisible(this.buildHotbarEl);
+
+    return topRect;
+  }
+
+  private isWorldBoxOccluded(left: number, top: number, right: number, bottom: number): boolean {
+    for (let i = 0; i < this.hudObstacleRects.length; i++) {
+      const r = this.hudObstacleRects[i];
+      if (
+        left < r.right + 2 &&
+        right > r.left - 2 &&
+        top < r.bottom + 2 &&
+        bottom > r.top - 2
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private updateWorldLabels(camera: THREE.Camera, labels: WorldLabelItem[]): void {
     this.seenLabelIds.clear();
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    const centerX = vw * 0.5;
+    const centerY = vh * 0.5;
+
+    const topbarRect = this.collectHudObstacleRects();
+    const rightRailOpen = !this.drawerCollapsed || !this.inspectorEl.classList.contains('hidden');
+    const panelTabsRect = this.panelTabsEl.getBoundingClientRect();
 
     for (const item of labels) {
       this.seenLabelIds.add(item.id);
       this.projVec.set(item.worldX, item.worldY, item.worldZ).project(camera);
 
+      const isPing = Boolean(item.isPing);
       const inFront = this.projVec.z >= -1 && this.projVec.z <= 1;
-      const onScreen =
+
+      let nx = this.projVec.x;
+      let ny = this.projVec.y;
+      if (!inFront) {
+        nx = -nx;
+        ny = -ny;
+      }
+
+      let px = (nx * 0.5 + 0.5) * vw;
+      let py = (-ny * 0.5 + 0.5) * vh;
+
+      const withinViewport =
         inFront && Math.abs(this.projVec.x) <= 1.08 && Math.abs(this.projVec.y) <= 1.08;
 
       let entry = this.labelPool.get(item.id);
-      if (!onScreen) {
+
+      if (!withinViewport && !isPing) {
         if (entry && entry.visible) {
           entry.visible = false;
           entry.el.style.display = 'none';
@@ -1302,53 +1648,202 @@ export class HudController {
         continue;
       }
 
+      const accentColor = item.color || (isPing ? '#f59e0b' : '#38bdf8');
+
+      // Ensure pooled DOM element exists and has up-to-date text before measuring width/height
       if (!entry) {
         const el = document.createElement('div');
-        el.className = item.isPing ? 'world-tag ping' : 'world-tag';
-        el.textContent = item.text;
-        if (item.color) {
-          el.style.borderColor = item.color;
-          if (!item.isPing) {
-            el.style.color = item.color;
-          }
-        }
+        el.className = isPing ? 'world-tag ping' : 'world-tag';
+        el.style.setProperty('--tag-accent', accentColor);
+
+        const dirEl = document.createElement('span');
+        dirEl.className = 'world-tag-dir';
+        dirEl.style.display = 'none';
+
+        const dotEl = document.createElement('span');
+        dotEl.className = 'world-tag-dot';
+
+        const textEl = document.createElement('span');
+        textEl.className = 'world-tag-text';
+        textEl.textContent = item.text;
+
+        el.append(dirEl, dotEl, textEl);
         this.worldLabelsLayer.appendChild(el);
+
         entry = {
           el,
+          dirEl,
+          textEl,
           lastText: item.text,
-          lastColor: item.color ?? '',
-          lastPing: Boolean(item.isPing),
+          lastColor: accentColor,
+          lastClassName: el.className,
+          lastDir: '',
+          lastTransform: '',
+          lastOpacity: '1',
+          cachedW: el.offsetWidth || 156,
+          cachedH: el.offsetHeight || 24,
           visible: true,
         };
         this.labelPool.set(item.id, entry);
       } else {
         if (!entry.visible) {
           entry.visible = true;
-          entry.el.style.display = 'block';
+          entry.el.style.display = 'inline-flex';
         }
-        const isPing = Boolean(item.isPing);
-        if (entry.lastPing !== isPing) {
-          entry.lastPing = isPing;
-          entry.el.className = isPing ? 'world-tag ping' : 'world-tag';
+        if (entry.lastColor !== accentColor) {
+          entry.lastColor = accentColor;
+          entry.el.style.setProperty('--tag-accent', accentColor);
         }
         if (entry.lastText !== item.text) {
           entry.lastText = item.text;
-          entry.el.textContent = item.text;
-        }
-        const col = item.color ?? '';
-        if (entry.lastColor !== col) {
-          entry.lastColor = col;
-          entry.el.style.borderColor = col;
-          if (!isPing) {
-            entry.el.style.color = col;
-          }
+          entry.textEl.textContent = item.text;
+          entry.cachedW = entry.el.offsetWidth || 156;
+          entry.cachedH = entry.el.offsetHeight || 24;
         }
       }
 
-      const px = (this.projVec.x * 0.5 + 0.5) * vw;
-      const py = (-this.projVec.y * 0.5 + 0.5) * vh;
-      entry.el.style.left = `${px.toFixed(1)}px`;
-      entry.el.style.top = `${py.toFixed(1)}px`;
+      let dirIndicator = '';
+      let isClamped = false;
+      let opacityStr = '1';
+
+      if (isPing) {
+        // Account for the ~16px directional glyph width when computing safe inner bounds
+        const baseW = entry.cachedW || entry.el.offsetWidth || 160;
+        const baseH = entry.cachedH || entry.el.offsetHeight || 24;
+        const estClampedHalfW = (baseW + (entry.lastDir ? 0 : 16)) * 0.5;
+        const halfH = baseH * 0.5;
+
+        const leftMargin = vw > 960 ? 324 : 272;
+        const rightMargin = vw > 960 ? (rightRailOpen ? 340 : 24) : 24;
+
+        const rawLeftSafe = leftMargin + estClampedHalfW;
+        const rawRightSafe = vw - rightMargin - estClampedHalfW;
+        const minX = rawLeftSafe <= rawRightSafe ? rawLeftSafe : (rawLeftSafe + rawRightSafe) * 0.5;
+        const maxX = rawLeftSafe <= rawRightSafe ? rawRightSafe : minX;
+
+        const rawTopSafe = Math.max(74, Math.ceil(topbarRect.bottom) + 10) + halfH;
+        const rawBottomSafe = vh - 178 - halfH;
+        const minY = rawTopSafe <= rawBottomSafe ? rawTopSafe : (rawTopSafe + rawBottomSafe) * 0.5;
+        const maxY = rawTopSafe <= rawBottomSafe ? rawBottomSafe : minY;
+
+        const onScreenCenterY = py - halfH;
+        const hitsCollapsedTabs =
+          !rightRailOpen &&
+          panelTabsRect.width > 0 &&
+          px + estClampedHalfW > panelTabsRect.left - 6 &&
+          py - baseH < panelTabsRect.bottom + 6;
+
+        const outOfSafeBox =
+          !inFront ||
+          px < minX ||
+          px > maxX ||
+          onScreenCenterY < minY ||
+          onScreenCenterY > maxY ||
+          hitsCollapsedTabs;
+
+        if (outOfSafeBox) {
+          isClamped = true;
+          const originX = Math.max(minX, Math.min(maxX, centerX));
+          const originY = Math.max(minY, Math.min(maxY, centerY));
+
+          let dx = px - originX;
+          let dy = onScreenCenterY - originY;
+          if (!inFront) {
+            const len = Math.hypot(nx, ny) || 1;
+            dx = (nx / len) * Math.max(vw, vh);
+            dy = (-ny / len) * Math.max(vw, vh);
+          }
+
+          const boundX = dx < 0 ? Math.max(1, originX - minX) : Math.max(1, maxX - originX);
+          const boundY = dy < 0 ? Math.max(1, originY - minY) : Math.max(1, maxY - originY);
+
+          const tx = Math.abs(dx) > 1e-4 ? boundX / Math.abs(dx) : 1e9;
+          const ty = Math.abs(dy) > 1e-4 ? boundY / Math.abs(dy) : 1e9;
+          const scale = Math.min(tx, ty);
+
+          px = Math.max(minX, Math.min(maxX, originX + dx * scale));
+          py = Math.max(minY, Math.min(maxY, originY + dy * scale));
+
+          if (
+            !rightRailOpen &&
+            panelTabsRect.width > 0 &&
+            px + estClampedHalfW > panelTabsRect.left - 6 &&
+            py - halfH < panelTabsRect.bottom + 6
+          ) {
+            py = Math.min(maxY, Math.max(py, panelTabsRect.bottom + 8 + halfH));
+          }
+
+          if (tx <= ty) {
+            dirIndicator = dx < 0 ? '\u25C0' : '\u25B6';
+          } else {
+            dirIndicator = dy < 0 ? '\u25B2' : '\u25BC';
+          }
+        }
+      } else {
+        const fullW = entry.cachedW || entry.el.offsetWidth || 110;
+        const fullH = entry.cachedH || entry.el.offsetHeight || 22;
+        const halfW = fullW * 0.5;
+        const tagLeft = px - halfW;
+        const tagRight = px + halfW;
+        const tagTop = py - fullH;
+        const tagBottom = py;
+
+        const outOfEdges =
+          tagLeft < 6 || tagRight > vw - 6 || tagTop < 6 || tagBottom > vh - 6;
+        if (outOfEdges || this.isWorldBoxOccluded(tagLeft, tagTop, tagRight, tagBottom)) {
+          opacityStr = '0';
+        }
+      }
+
+      const className = isPing
+        ? isClamped
+          ? 'world-tag ping clamped'
+          : 'world-tag ping'
+        : 'world-tag';
+
+      let dimsDirty = false;
+      if (entry.lastClassName !== className) {
+        entry.lastClassName = className;
+        entry.el.className = className;
+        dimsDirty = true;
+      }
+      if (entry.lastDir !== dirIndicator) {
+        entry.lastDir = dirIndicator;
+        entry.dirEl.textContent = dirIndicator;
+        entry.dirEl.style.display = dirIndicator ? 'inline-block' : 'none';
+        dimsDirty = true;
+      }
+      if (dimsDirty) {
+        entry.cachedW = entry.el.offsetWidth || entry.cachedW;
+        entry.cachedH = entry.el.offsetHeight || entry.cachedH;
+        if (isClamped) {
+          const exactHalfW = entry.cachedW * 0.5;
+          const exactHalfH = entry.cachedH * 0.5;
+          const leftMargin = vw > 960 ? 324 : 272;
+          const rightMargin = vw > 960 ? (rightRailOpen ? 340 : 24) : 24;
+          const exactMinX = Math.min(leftMargin + exactHalfW, vw * 0.5);
+          const exactMaxX = Math.max(vw - rightMargin - exactHalfW, vw * 0.5);
+          const exactMinY = Math.min(
+            Math.max(74, Math.ceil(topbarRect.bottom) + 10) + exactHalfH,
+            vh * 0.5
+          );
+          const exactMaxY = Math.max(vh - 178 - exactHalfH, vh * 0.5);
+          px = Math.max(exactMinX, Math.min(exactMaxX, px));
+          py = Math.max(exactMinY, Math.min(exactMaxY, py));
+        }
+      }
+
+      const anchorOffset = isClamped ? 'translate(-50%, -50%)' : 'translate(-50%, -100%)';
+      const transformStr = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) ${anchorOffset}`;
+
+      if (entry.lastTransform !== transformStr) {
+        entry.lastTransform = transformStr;
+        entry.el.style.transform = transformStr;
+      }
+      if (entry.lastOpacity !== opacityStr) {
+        entry.lastOpacity = opacityStr;
+        entry.el.style.opacity = opacityStr;
+      }
     }
 
     for (const [id, entry] of this.labelPool) {

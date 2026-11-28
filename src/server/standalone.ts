@@ -14,6 +14,9 @@ const MIME_TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
 };
 
 function resolveStaticAsset(pathname: string): string | null {
@@ -21,6 +24,10 @@ function resolveStaticAsset(pathname: string): string | null {
   const assetsIdx = pathname.indexOf('/assets/');
   if (assetsIdx > 0) {
     candidates.push(pathname.slice(assetsIdx));
+  }
+  const texIdx = pathname.indexOf('/textures/');
+  if (texIdx > 0) {
+    candidates.push(pathname.slice(texIdx));
   }
   if (pathname.endsWith('/favicon.svg')) {
     candidates.push('/favicon.svg');
