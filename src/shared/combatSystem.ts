@@ -201,6 +201,8 @@ export function startPlayerZipline(
 
   if (!chosen) return false;
 
+  player.x = nearestX;
+  player.z = nearestZ;
   player.zipline = {
     fromId: nearestNodeId,
     toId: chosen.toId,

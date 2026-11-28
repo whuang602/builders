@@ -7,6 +7,12 @@ export interface WorldTextureSet {
   facilityAtlasRoughness: THREE.Texture;
   facilityAtlasEmissive: THREE.Texture;
 
+  // Dedicated 2048x2048 16-Cell Character, Visor, Cloth, Companion & Xenomorph PBR Texture Atlas
+  characterAtlasAlbedo: THREE.Texture;
+  characterAtlasBump: THREE.Texture;
+  characterAtlasRoughness: THREE.Texture;
+  characterAtlasEmissive: THREE.Texture;
+
   // Structured 2048x2048 2x2 Toroidal-Padded Active Geological Feature Biome Atlas
   // (topLeft: Basin Cobble/Moss, topRight: Canyon Terracotta Rock, bottomLeft: Ridge Aether Veins, bottomRight: Cliff Strata)
   biomeAtlasAlbedo: THREE.Texture;
@@ -90,6 +96,11 @@ export function getWorldTextures(): WorldTextureSet {
     facilityAtlasBump: loadTextureAsset(loader, 'atlases/facility_atlas_bump.jpg', false, THREE.ClampToEdgeWrapping),
     facilityAtlasRoughness: loadTextureAsset(loader, 'atlases/facility_atlas_roughness.jpg', false, THREE.ClampToEdgeWrapping),
     facilityAtlasEmissive: loadTextureAsset(loader, 'atlases/facility_atlas_emissive.jpg', true, THREE.ClampToEdgeWrapping),
+
+    characterAtlasAlbedo: loadTextureAsset(loader, 'atlases/character_atlas_albedo.jpg', true, THREE.ClampToEdgeWrapping),
+    characterAtlasBump: loadTextureAsset(loader, 'atlases/character_atlas_bump.jpg', false, THREE.ClampToEdgeWrapping),
+    characterAtlasRoughness: loadTextureAsset(loader, 'atlases/character_atlas_roughness.jpg', false, THREE.ClampToEdgeWrapping),
+    characterAtlasEmissive: loadTextureAsset(loader, 'atlases/character_atlas_emissive.jpg', true, THREE.ClampToEdgeWrapping),
 
     biomeAtlasAlbedo: loadTextureAsset(loader, 'atlases/biome_atlas_albedo.jpg', true, THREE.ClampToEdgeWrapping),
     biomeAtlasBump: loadTextureAsset(loader, 'atlases/biome_atlas_bump.jpg', false, THREE.ClampToEdgeWrapping),
