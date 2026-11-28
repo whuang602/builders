@@ -85,7 +85,9 @@ When aiming for a gritty *Factorio*-style 2.5D aesthetic ("intricate 2D isometri
 
 ---
 
-## 5. Bundled Atlas Compiler Script
+## 5. Bundled Atlas Compiler Scripts
 
-Run `scripts/compile_pbr_atlas.py` (fetch via `get_skill_resources` when using this skill) to synthesize variance-preserving seamless tiles and compile `albedo`, `bump`, `roughness`, and `emissive` JPEG/PNG atlases with edge-extruded mipmap gutters.
+- `scripts/compile_pbr_atlas.py`: Synthesizes variance-preserving seamless tiles and compiles `albedo`, `bump`, `roughness`, and `emissive` JPEG/PNG atlases with edge-extruded mipmap gutters.
+- `scripts/compile_factorio_sprites.py <artifact_dir> <public/textures>`: Flood-fills studio backgrounds (with per-icon `allow_enclosed_holes` control so truss cutouts clear cleanly while bright metallic highlights stay intact), unmixes anti-aliased white fringes, dilates edge RGBs, and compiles halo-free RGBA 2.5D isometric sprite & 2D inventory icon atlases.
+
 

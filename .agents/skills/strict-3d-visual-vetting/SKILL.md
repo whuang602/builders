@@ -27,33 +27,36 @@ Never rely on code inspection alone — Three.js Euler orders, UV seams, bloom t
    - Use `/usr/bin/google-chrome` via Playwright with `--use-gl=angle --use-angle=swiftshader --enable-webgl --ignore-gpu-blocklist --no-sandbox` and `preserveDrawingBuffer: true` when `?capture=1` is present.
 2. **Wait for GPU Texture Atlas Upload**:
    - Poll `performance.getEntriesByType('resource')` until all PBR atlas textures (`*_albedo.jpg`) have loaded before capturing, and set `wait_for_function` timeout to `90000ms` to accommodate cold SwiftShader shader compilation.
-3. **Fast Simulation Pre-Stepping Before Single-RAF Capture**:
+3. **Fast Simulation Pre-Stepping & `__PAUSE_RAF__` Compositor Isolation**:
    - Full `1600×960` SwiftShader `composer.render()` frames take seconds on CPU, whereas stepping simulation/spring-cloth/IK in JavaScript takes `< 0.5ms`.
-   - Advance cloth, gait, and IK in a synchronous JS loop (`10–16` steps of `dt = 0.04s`), trigger any transient `SimEvent` VFX (such as `0.16s` muzzle-locked lasers) right *after* the pre-step loop, and then await a **single** `requestAnimationFrame` before calling `page.screenshot()`.
+   - Advance cloth, gait, and IK in a synchronous JS loop (`10–16` steps of `dt = 0.04s`), unpause `window.__PAUSE_RAF__ = false` for **2 `requestAnimationFrame`s** (`preserveDrawingBuffer: true`), then set `window.__PAUSE_RAF__ = true` *before* calling `page.screenshot()` so continuous SwiftShader rendering never starves Chrome's screenshot compositor or races loading watchdogs.
 4. **Mandatory Multi-Angle & Viewport Coverage**:
-   - Close-up front hero lineup (`18°–22°` pitch)
-   - Rear-quarter sprint/motion pose (`22°–26°` pitch — exposes backpack/cape/capelet clipping!)
-   - Action / 3D zipline / combat shot (verifies 2-bone IK grips & world-space muzzle-to-target beams)
-   - `1600×960` Desktop Gameplay Camera (`50°`) WITH full HUD enabled
-   - `1280×800` Laptop Top-Down Camera (`84°`) WITH full HUD enabled (exposes topbar/drawer overlap & roof silhouette contrast!)
+   - Loading (`< 100%`) & Ready (`100%`) Start Screen states
+   - Close-up hero lineup / 2.5D factory bus (`48°` pitch, zero border-clipped machines)
+   - Action / cliff-leap / 3D zipline shot (verifies airborne posture, soft feathered contact shadow + directional 3D sun shadow)
+   - `1600×960` Desktop Gameplay Camera (`48°–50°`) WITH full HUD (`>= 85%` open world)
+   - `1280×800` Laptop Tactical Camera (`84°`) WITH full HUD (`>= 85%` open world, North-offset landmark tags, crisp pole/roof contrast)
 
 ---
 
-## 3. Independent `visual_vetter` Audit Checklist (`< 8.5 / 10` = Automatic `FAIL`)
+## 3. Independent `visual_vetter` Audit Checklist (`>= 9.6 / 10` Unyielding Bar)
 
-Spawn an independent **read-only** `visual_vetter` subagent ("vet every mesh, UV, pose, and HUD element as if your life depends on it; never rubber-stamp") checking BOTH the rendered PNGs (`view_file`) AND the source math against these 7 frequent failure modes:
+Spawn an independent **read-only** `visual_vetter` subagent ("do not yield or issue `PASS` unless every category and every screenshot genuinely achieves `>= 9.6 / 10` with zero P0/P1/P2 defects") checking BOTH the rendered PNGs (`view_file`) AND the source math against these frequent failure modes:
 
 1. **Stale Visual Cache on Variant/Archetype Change**:
    - Whenever an entity's name, recipe, filter, or archetype changes, ensure the visual pool invalidates cached instances (not just checking `id` or `color`).
-2. **Euler Order Twists (`'XYZ'` vs `'ZYX'`)**:
+2. **Euler Order Twists (`'XYZ'` vs `'ZYX'`) & Cardinal vs `45°` Sprite Alignment**:
    - Curved `+Z` patches mounted on `±X` shoulders/flanks MUST use `'ZYX'` Euler order so `Ry(±90°)` runs before `Rz(±tilt)`.
+   - Never lock `45°` diamond-painted `1×1` logistics sprites (`splitter`, `merger`, `stash_port`) onto a `0°/90°` cardinal belt grid — build rotatable `1×1` directional logistics blocks as true 3D PBR mechanical assemblies (`<= 0.90m` footprint) so intakes/outputs dock 100% flush.
 3. **Cloth vs Backpack / Dorsal Spine Interpenetration**:
-   - Verify mathematically that across the entire `[idle .. full sprint]` pitch range, capes/scarves/capelets stay strictly behind (`z < packBackZ - 0.02`) or above dorsal packs and coat-tails.
-4. **Flat Loft Crown Caps & UV Border Bleed**:
+   - Verify mathematically that across the entire `[idle .. full sprint .. airborne leap]` pitch range, capes/scarves/capelets stay strictly behind (`z < packBackZ - 0.02`) or above dorsal packs and coat-tails.
+4. **Flat Loft Crown Caps, Halo-Free Alpha & Hover Hologram Z-Occlusion**:
    - Verify all upward-facing lofts taper to `rx <= 0.015` at `t = 1.0`, `radialSegs` is an integer multiple of `circumferenceFolds`, and `uPad` excludes any painted cell border.
+   - Make 2.5D placement hover sprites alpha-cutout opaque (`transparent: false, alphaTest: 0.44, depthWrite: true`) so rear perimeter bars and additive cursor grid lines are hardware Z-occluded behind the hologram rather than bleeding across it.
 5. **Unclamped `cooldown` / `progress` Animation Explosions**:
    - Clamp any `1 - cooldown / period` term with `Math.max(0, Math.min(1, ...))` so large test/idle cooldowns (`999`) never blow meshes up to `100m`.
-6. **Grounding & Zero Z-Fighting**:
-   - Verify `y = 0.000m` boot/hoof/plinth contact with terrain (`terrainHeightAt`) and `>= 0.006–0.015m` vertical separation between stacked ground rings/aprons.
-7. **HUD Breathing Room & Clean Framing**:
-   - Ensure `>= 80%` of gameplay screen space remains unobstructed 3D world, zero overlapping labels/drawers at `1280×800`, and zero clipped limbs or distracting background clutter at showcase frame borders.
+6. **Grounding, Non-Stacking `customDepthMaterial` Shadows & Zero Z-Fighting**:
+   - Verify `y = 0.000m` boot/hoof/plinth contact with terrain (`terrainHeightAt`), `>= 0.006–0.015m` vertical separation between stacked ground layers, and explicit `mesh.customDepthMaterial` on invisible shadow-caster proxies (`depthWrite: false` on main material).
+7. **HUD Breathing Room & Zero Border Guillotining**:
+   - Ensure `>= 85%` of gameplay screen space remains unobstructed world at both `1600×960` and `1280×800`, zero truncated (`...`) inventory cards, zero console warnings/errors (`errors: []`), and zero half-chopped machines or power-pole crowns at frame borders.
+
