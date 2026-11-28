@@ -419,7 +419,7 @@ function createSharedFacilityMaterial(tex: WorldTextureSet): THREE.MeshStandardM
     bumpScale: 0.035,
     roughnessMap: tex.facilityAtlasRoughness,
     roughness: 1.0,
-    metalness: 0.36,
+    metalness: 0.16,
     emissiveMap: tex.facilityAtlasEmissive,
     emissive: 0xffffff,
     emissiveIntensity: 0.85,
@@ -428,8 +428,8 @@ function createSharedFacilityMaterial(tex: WorldTextureSet): THREE.MeshStandardM
 
 /**
  * Creates a MeshStandardMaterial that samples a toroidal-padded quadrant of a 2x2 ClampToEdge
- * PBR Atlas (`biomeAtlas` or `overlayAtlas`) via `textureGrad` with dFdx/dFdy before `fract()`,
- * preserving 100% seamless hardware anisotropic mipmapping & bump relief with zero gutter seams!
+ * PBR Atlas (`biomeAtlas`, `calmBiomeAtlas`, or `overlayAtlas`) via `textureGrad` with dFdx/dFdy
+ * before `fract()`, preserving 100% seamless hardware anisotropic mipmapping & bump relief!
  */
 function createToroidalAtlasMaterial(
   albedoAtlas: THREE.Texture,
@@ -442,6 +442,7 @@ function createToroidalAtlasMaterial(
     roughness?: number;
     metalness?: number;
     flatShading?: boolean;
+    samplingMode?: 'grid' | 'dualRotated' | 'strataHorizontal';
     cacheKey: string;
   }
 ): THREE.MeshStandardMaterial {
@@ -459,24 +460,96 @@ function createToroidalAtlasMaterial(
   const ox = quadOrigin.x.toFixed(5);
   const oy = quadOrigin.y.toFixed(5);
   const span = TOROIDAL_ATLAS_INNER_SPAN.toFixed(4);
+  const mode = opts.samplingMode ?? 'grid';
 
-  mat.customProgramCacheKey = () => `toroidal-atlas-${opts.cacheKey}-${ox}-${oy}`;
+  mat.customProgramCacheKey = () => `toroidal-atlas-${opts.cacheKey}-${mode}-${ox}-${oy}`;
   mat.onBeforeCompile = (shader) => {
+    const commonHelpers = `
+const mat2 TOROIDAL_DUAL_ROT = mat2( 0.7986, -0.6018, 0.6018, 0.7986 );
+
+float toroidalHash21( vec2 p ) {
+  p = fract( p * vec2( 123.34, 456.21 ) );
+  p += dot( p, p + 45.32 );
+  return fract( p.x * p.y );
+}
+
+float toroidalVnoise2( vec2 p ) {
+  vec2 i = floor( p );
+  vec2 f = fract( p );
+  vec2 u = f * f * ( 3.0 - 2.0 * f );
+  float a = toroidalHash21( i );
+  float b = toroidalHash21( i + vec2( 1.0, 0.0 ) );
+  float c = toroidalHash21( i + vec2( 0.0, 1.0 ) );
+  float d = toroidalHash21( i + vec2( 1.0, 1.0 ) );
+  return mix( mix( a, b, u.x ), mix( c, d, u.x ), u.y );
+}
+
+float toroidalFbm2( vec2 p ) {
+  float v = 0.65 * toroidalVnoise2( p );
+  p = mat2( 0.80, -0.60, 0.60, 0.80 ) * p * 2.03 + vec2( 11.7, 5.3 );
+  v += 0.35 * toroidalVnoise2( p );
+  return v;
+}
+
+vec4 sampleToroidalCell( sampler2D atlas, vec2 quadOrigin, vec2 tileUV ) {
+  vec2 dx = dFdx( tileUV ) * ${span};
+  vec2 dy = dFdy( tileUV ) * ${span};
+  vec2 uv = quadOrigin + fract( tileUV ) * ${span};
+  return textureGrad( atlas, uv, dx, dy );
+}`;
+
+    const mapSampleExpr =
+      mode === 'dualRotated'
+        ? `vec2 uvA = vMapUv;
+  vec2 uvB = TOROIDAL_DUAL_ROT * ( vMapUv * 0.43 ) + vec2( 17.31, 9.17 );
+  float dualBlend = smoothstep( 0.32, 0.68, toroidalFbm2( vMapUv * 0.42 ) );
+  vec4 sampledDiffuseColor = mix(
+    sampleToroidalCell( map, vec2( ${ox}, ${oy} ), uvA ),
+    sampleToroidalCell( map, vec2( ${ox}, ${oy} ), uvB ),
+    dualBlend
+  );
+  float atmoWash = toroidalFbm2( vMapUv * 0.18 + vec2( 6.7, 19.3 ) );
+  sampledDiffuseColor.rgb *= mix( vec3( 0.95, 0.98, 1.04 ), vec3( 1.05, 1.01, 0.95 ), atmoWash );`
+        : mode === 'strataHorizontal'
+          ? `vec2 uvA = vMapUv;
+  vec2 uvB = vec2( vMapUv.x * 0.41 + 7.31, vMapUv.y * 0.94 + 0.03 );
+  float strataBlend = smoothstep( 0.30, 0.70, toroidalFbm2( vec2( vMapUv.x * 0.34, vMapUv.y * 0.55 ) ) );
+  vec4 sampledDiffuseColor = mix(
+    sampleToroidalCell( map, vec2( ${ox}, ${oy} ), uvA ),
+    sampleToroidalCell( map, vec2( ${ox}, ${oy} ), uvB ),
+    strataBlend
+  );`
+          : `vec4 sampledDiffuseColor = sampleToroidalCell( map, vec2( ${ox}, ${oy} ), vMapUv );`;
+
+    const bumpExpr =
+      mode === 'dualRotated'
+        ? `vec2 uvB = TOROIDAL_DUAL_ROT * ( vBumpMapUv * 0.43 ) + vec2( 17.31, 9.17 );
+    vec2 dSTdxB = dFdx( uvB ) * ${span};
+    vec2 dSTdyB = dFdy( uvB ) * ${span};
+    vec2 uvBaseB = vec2( ${ox}, ${oy} ) + fract( uvB ) * ${span};
+    float HllB = bumpScale * textureGrad( bumpMap, uvBaseB, dSTdxB, dSTdyB ).x;
+    float dBxB = bumpScale * textureGrad( bumpMap, uvBaseB + dSTdxB, dSTdxB, dSTdyB ).x - HllB;
+    float dByB = bumpScale * textureGrad( bumpMap, uvBaseB + dSTdyB, dSTdxB, dSTdyB ).x - HllB;
+    float dualB = smoothstep( 0.32, 0.68, toroidalFbm2( vBumpMapUv * 0.42 ) );
+    return mix( vec2( dBx, dBy ), vec2( dBxB, dByB ), dualB );`
+        : mode === 'strataHorizontal'
+          ? `vec2 uvB = vec2( vBumpMapUv.x * 0.41 + 7.31, vBumpMapUv.y * 0.94 + 0.03 );
+    vec2 dSTdxB = dFdx( uvB ) * ${span};
+    vec2 dSTdyB = dFdy( uvB ) * ${span};
+    vec2 uvBaseB = vec2( ${ox}, ${oy} ) + fract( uvB ) * ${span};
+    float HllB = bumpScale * textureGrad( bumpMap, uvBaseB, dSTdxB, dSTdyB ).x;
+    float dBxB = bumpScale * textureGrad( bumpMap, uvBaseB + dSTdxB, dSTdxB, dSTdyB ).x - HllB;
+    float dByB = bumpScale * textureGrad( bumpMap, uvBaseB + dSTdyB, dSTdxB, dSTdyB ).x - HllB;
+    float strataB = smoothstep( 0.30, 0.70, toroidalFbm2( vec2( vBumpMapUv.x * 0.34, vBumpMapUv.y * 0.55 ) ) );
+    return mix( vec2( dBx, dBy ), vec2( dBxB, dByB ), strataB );`
+          : `return vec2( dBx, dBy );`;
+
     shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-vec4 sampleToroidalAtlas(sampler2D atlas, vec2 worldTileUV, vec2 quadOrigin) {
-  vec2 dx = dFdx(worldTileUV) * ${span};
-  vec2 dy = dFdy(worldTileUV) * ${span};
-  vec2 uv = quadOrigin + fract(worldTileUV) * ${span};
-  return textureGrad(atlas, uv, dx, dy);
-}`
-      )
+      .replace('#include <common>', `#include <common>\n${commonHelpers}`)
       .replace(
         '#include <map_fragment>',
         `#ifdef USE_MAP
-  vec4 sampledDiffuseColor = sampleToroidalAtlas( map, vMapUv, vec2( ${ox}, ${oy} ) );
+  ${mapSampleExpr}
   diffuseColor *= sampledDiffuseColor;
 #endif`
       )
@@ -493,7 +566,7 @@ vec4 sampleToroidalAtlas(sampler2D atlas, vec2 worldTileUV, vec2 quadOrigin) {
     float Hll = bumpScale * textureGrad( bumpMap, uvBase, dSTdx, dSTdy ).x;
     float dBx = bumpScale * textureGrad( bumpMap, uvBase + dSTdx, dSTdx, dSTdy ).x - Hll;
     float dBy = bumpScale * textureGrad( bumpMap, uvBase + dSTdy, dSTdx, dSTdy ).x - Hll;
-    return vec2( dBx, dBy );
+    ${bumpExpr}
   }
 
   vec3 perturbNormalArb( vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDirection ) {
@@ -514,38 +587,50 @@ vec4 sampleToroidalAtlas(sampler2D atlas, vec2 worldTileUV, vec2 quadOrigin) {
 }
 
 /**
- * Heavy sloped steel/concrete ramp retaining curb (1.0m unit length along Z) mapped into
- * `facility_atlas`: inner/outer vertical faces (`px`/`nx`) display `'hazard_bumper'`
- * (45° black-and-amber caution stripes framed by bolted steel rails!) and top face (`py`)
- * displays corrugated `'steel_ribbing'`, with bolted `'amber_casing'` top tie-plates.
+ * Engineered Endfield sloped ramp retaining curb (1.0m unit length along Z) mapped into
+ * `facility_atlas`: grounded `'endfield_apron'` / `'slate_armor'` architectural top coping rail
+ * over `'hazard_bumper'` caution cheek plates, `'highvolt_carbon'` sub-deck skirt, and
+ * `'brass_instrument_trim'` tie-cleats (never blowing out into white specular bars).
  */
 function createRampCurbGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
 
-  // Upper visible retaining rail (y = -0.01 .. +0.24)
-  const upperRail = createUvBoxGeometry(0.19, 0.25, 1.0, {
+  // Main sloped safety cheek rail (y = -0.01 .. +0.19)
+  const cheekRail = createUvBoxGeometry(0.185, 0.2, 1.0, {
     px: 'hazard_bumper',
     nx: 'hazard_bumper',
-    py: 'steel_ribbing',
+    py: 'slate_armor',
+    pz: 'highvolt_carbon',
+    nz: 'highvolt_carbon',
+    ny: 'highvolt_carbon',
+  });
+  cheekRail.translate(0, 0.09, 0);
+  parts.push(cheekRail);
+
+  // Grounded dark basalt & slate-steel architectural top coping rail (y = +0.19 .. +0.242)
+  const topCoping = createUvBoxGeometry(0.198, 0.052, 1.0, {
+    px: 'slate_armor',
+    nx: 'slate_armor',
+    py: 'endfield_apron',
     pz: 'slate_armor',
     nz: 'slate_armor',
-    ny: 'slate_armor',
+    ny: 'highvolt_carbon',
   });
-  upperRail.translate(0, 0.115, 0);
-  parts.push(upperRail);
+  topCoping.translate(0, 0.216, 0);
+  parts.push(topCoping);
 
-  // Lower sub-deck foundation skirt sealing underside into sloped ramp bank
-  const lowerSkirt = createUvBoxGeometry(0.2, 0.27, 1.0, 'slate_armor');
+  // Lower sub-deck carbon-armor foundation skirt sealing underside into sloped ramp bank
+  const lowerSkirt = createUvBoxGeometry(0.204, 0.27, 1.0, 'highvolt_carbon');
   lowerSkirt.translate(0, -0.145, 0);
   parts.push(lowerSkirt);
 
-  // Sheared top tie-cleats mapped to `'amber_casing'` via remapGeometryToAtlasCell
+  // Sheared top tie-cleats mapped to `'brass_instrument_trim'` via remapGeometryToAtlasCell
   const shearMat = new THREE.Matrix4().makeShear(0, 0, 0, 0, 0.42, 0);
   for (const zOff of [-0.34, 0.32]) {
-    const cleat = new THREE.BoxGeometry(0.118, 0.024, 0.16);
+    const cleat = new THREE.BoxGeometry(0.126, 0.024, 0.15);
     cleat.applyMatrix4(shearMat);
-    remapGeometryToAtlasCell(cleat, 'amber_casing', true);
-    cleat.translate(0, 0.248, zOff);
+    remapGeometryToAtlasCell(cleat, 'brass_instrument_trim', true);
+    cleat.translate(0, 0.252, zOff);
     parts.push(cleat);
   }
 
@@ -553,62 +638,75 @@ function createRampCurbGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Octagonal industrial ramp guide bollard mapped into `'hazard_bumper'`, `'amber_casing'`,
- * `'slate_armor'`, and self-illuminated `'louver_vent'` beacon slits in `facility_atlas`.
+ * Octagonal Endfield industrial ramp guide bollard mapped into `'highvolt_carbon'`, `'slate_armor'`,
+ * `'vermilion_hazard_trim'`, self-illuminated `'aether_conduit'` beacon slit, and `'brass_instrument_trim'` cap.
  */
 function createRampBollardGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
 
   const baseFlange = createUvCylinderGeometry(
-    0.112,
-    0.124,
-    0.08,
+    0.114,
+    0.128,
+    0.082,
     8,
-    'slate_armor',
-    'slate_armor',
+    'highvolt_carbon',
+    'brass_instrument_trim',
     false,
     2
   );
-  baseFlange.translate(0, 0.04, 0);
+  baseFlange.translate(0, 0.041, 0);
   parts.push(baseFlange);
 
-  const hazardShaft = createUvCylinderGeometry(
-    0.086,
-    0.094,
-    0.26,
+  const armorShaft = createUvCylinderGeometry(
+    0.088,
+    0.096,
+    0.19,
     8,
-    'hazard_bumper',
+    'slate_armor',
+    'endfield_apron',
+    false,
+    2
+  );
+  armorShaft.translate(0, 0.177, 0);
+  parts.push(armorShaft);
+
+  const hazardCollar = createUvCylinderGeometry(
+    0.092,
+    0.092,
+    0.078,
+    8,
+    'vermilion_hazard_trim',
     'amber_casing',
     false,
     2
   );
-  hazardShaft.translate(0, 0.21, 0);
-  parts.push(hazardShaft);
+  hazardCollar.translate(0, 0.311, 0);
+  parts.push(hazardCollar);
 
   const beaconBand = createUvCylinderGeometry(
-    0.09,
-    0.09,
-    0.085,
+    0.088,
+    0.088,
+    0.082,
     8,
-    'louver_vent',
-    'amber_casing',
+    'aether_conduit',
+    'brass_instrument_trim',
     false,
     2
   );
-  beaconBand.translate(0, 0.382, 0);
+  beaconBand.translate(0, 0.391, 0);
   parts.push(beaconBand);
 
   const topCap = createUvCylinderGeometry(
     0.072,
-    0.092,
-    0.048,
+    0.094,
+    0.052,
     8,
-    'amber_casing',
-    'roof_hatch',
+    'brass_instrument_trim',
+    'brass_instrument_trim',
     false,
     2
   );
-  topCap.translate(0, 0.448, 0);
+  topCap.translate(0, 0.458, 0);
   parts.push(topCap);
 
   return mergeNonIndexedGeometries(parts);
@@ -1433,16 +1531,182 @@ export class WorldRenderer {
     }
     this.cornerHeights = corners;
 
+    // Pre-extract resource tiles & contiguous patches so vertex biome composition knows exact craters & groves
+    const ferriumTiles: Array<[number, number]> = [];
+    const quartzTiles: Array<[number, number]> = [];
+    const vitaTiles: Array<[number, number]> = [];
+    const tileCliffFlags = new Uint8Array(TOTAL_TILES); // 1 = cliffToe, 2 = cliffRim, 4 = outerMesaRim
+
+    for (let z = 0; z < MAP_SIZE; z++) {
+      for (let x = 0; x < MAP_SIZE; x++) {
+        const idx = tileIdx(x, z);
+        const res = state.resources[idx];
+        if (res === 'ferrium') ferriumTiles.push([x, z]);
+        else if (res === 'quartz') quartzTiles.push([x, z]);
+        else if (res === 'vita_patch') vitaTiles.push([x, z]);
+
+        if (state.ramps[idx] === 0) {
+          const elev = state.elevations[idx];
+          let flags = 0;
+          for (let d = 0; d < 4; d++) {
+            const nx = x + DIR_DX[d];
+            const nz = z + DIR_DZ[d];
+            if (!inBounds(nx, nz)) {
+              if (elev > 0) flags |= 4;
+              continue;
+            }
+            const nIdx = tileIdx(nx, nz);
+            if (state.ramps[nIdx] === 0) {
+              const nElev = state.elevations[nIdx];
+              if (nElev > elev) flags |= 1;
+              else if (nElev < elev) flags |= 2;
+            }
+          }
+          tileCliffFlags[idx] = flags;
+        }
+      }
+    }
+
+    const ferriumPatches = this.extractResourcePatches(state, 'ferrium', ferriumTiles);
+    const quartzPatches = this.extractResourcePatches(state, 'quartz', quartzTiles);
+    const vitaPatches = this.extractResourcePatches(state, 'vita_patch', vitaTiles);
+
+    // Resolve Landmark centers & Ramp mouth anchors dynamically from WorldState
+    let anchorCx = 48.0;
+    let anchorCz = 68.0;
+    let outpostCx = 25.5;
+    let outpostCz = 25.5;
+    let spireCx = 76.0;
+    let spireCz = 18.0;
+    for (const b of Object.values(state.buildings)) {
+      if (b.type === 'anchor_core') {
+        anchorCx = b.x + b.w * 0.5;
+        anchorCz = b.z + b.h * 0.5;
+      } else if (b.type === 'outpost_alpha') {
+        outpostCx = b.x + b.w * 0.5;
+        outpostCz = b.z + b.h * 0.5;
+      } else if (b.type === 'orbital_spire') {
+        spireCx = b.x + b.w * 0.5;
+        spireCz = b.z + b.h * 0.5;
+      }
+    }
+
+    interface RampMouthAnchor {
+      wx: number;
+      wz: number;
+      elev: number;
+    }
+    const rampMouths: RampMouthAnchor[] = [];
+    const visitedRampSpan = new Uint8Array(TOTAL_TILES);
+    for (let z = 0; z < MAP_SIZE; z++) {
+      for (let x = 0; x < MAP_SIZE; x++) {
+        const idx = tileIdx(x, z);
+        if (state.ramps[idx] !== 1 || visitedRampSpan[idx]) continue;
+        const span = resolveRampSpan(state, x, z);
+        for (let rz = span.zStart; rz <= span.zEnd; rz++) {
+          for (let rx = span.xStart; rx <= span.xEnd; rx++) {
+            visitedRampSpan[tileIdx(rx, rz)] = 1;
+          }
+        }
+        if (span.axis === 'ns') {
+          const midX = (span.xStart + span.xEnd + 1) * 0.5;
+          rampMouths.push({ wx: midX, wz: span.zStart - 0.5, elev: span.elevA });
+          rampMouths.push({ wx: midX, wz: span.zEnd + 1.5, elev: span.elevB });
+        } else if (span.axis === 'ew') {
+          const midZ = (span.zStart + span.zEnd + 1) * 0.5;
+          rampMouths.push({ wx: span.xStart - 0.5, wz: midZ, elev: span.elevA });
+          rampMouths.push({ wx: span.xEnd + 1.5, wz: midZ, elev: span.elevB });
+        }
+      }
+    }
+
+    // Build ONLY 2 narrow (halfWidth = 1.85m) arterial stone trails leading North from
+    // Anchor Core North gate (48, 64) toward Ramp A (33.5, 45.5) and Ramp B (50.5, 45.5),
+    // keeping 70%+ of the Safe Basin factory build floor calm velvety smooth_silt!
+    interface BezierCorridor {
+      ax: number;
+      az: number;
+      cx: number;
+      cz: number;
+      bx: number;
+      bz: number;
+      halfWidth: number;
+    }
+    const basinCorridors: BezierCorridor[] = [];
+    const northGateZ = anchorCz - 4.0;
+    const northBasinRamps = rampMouths
+      .filter((m) => m.elev === 0 && m.wz < northGateZ)
+      .sort((a, b) => a.wx - b.wx);
+
+    const rampATargetX = northBasinRamps.length >= 1 ? northBasinRamps[0].wx - 0.5 : 33.5;
+    const rampATargetZ = northBasinRamps.length >= 1 ? northBasinRamps[0].wz - 1.0 : 45.5;
+    const rampBTargetX = northBasinRamps.length >= 2 ? northBasinRamps[1].wx - 0.5 : 50.5;
+    const rampBTargetZ = northBasinRamps.length >= 2 ? northBasinRamps[1].wz - 1.0 : 45.5;
+
+    // Trail 1: North gate -> Ramp A (curves gently NE around the (37, 56) Vita grove)
+    const startAX = anchorCx - 0.9;
+    basinCorridors.push({
+      ax: startAX,
+      az: northGateZ,
+      cx: (startAX + rampATargetX) * 0.5 + 2.0,
+      cz: (northGateZ + rampATargetZ) * 0.5 - 1.4,
+      bx: rampATargetX,
+      bz: rampATargetZ,
+      halfWidth: 1.85,
+    });
+
+    // Trail 2: North gate -> Ramp B
+    const startBX = anchorCx + 0.9;
+    basinCorridors.push({
+      ax: startBX,
+      az: northGateZ,
+      cx: (startBX + rampBTargetX) * 0.5 + 1.4,
+      cz: (northGateZ + rampBTargetZ) * 0.5,
+      bx: rampBTargetX,
+      bz: rampBTargetZ,
+      halfWidth: 1.85,
+    });
+
+    const distToQuadraticBezier = (
+      px: number,
+      pz: number,
+      c: BezierCorridor
+    ): number => {
+      let minD2 = Infinity;
+      let prevX = c.ax;
+      let prevZ = c.az;
+      const steps = 8;
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const omt = 1 - t;
+        const curX = omt * omt * c.ax + 2 * omt * t * c.cx + t * t * c.bx;
+        const curZ = omt * omt * c.az + 2 * omt * t * c.cz + t * t * c.bz;
+        const vx = curX - prevX;
+        const vz = curZ - prevZ;
+        const wx = px - prevX;
+        const wz = pz - prevZ;
+        const segLen2 = vx * vx + vz * vz;
+        const h = segLen2 > 1e-6 ? THREE.MathUtils.clamp((wx * vx + wz * vz) / segLen2, 0, 1) : 0;
+        const dx = wx - vx * h;
+        const dz = wz - vz * h;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < minD2) minD2 = d2;
+        prevX = curX;
+        prevZ = curZ;
+      }
+      return Math.sqrt(minD2);
+    };
+
     // Step 2: Build TWO dedicated static terrain meshes:
-    //   2A) terrainTopMesh (splatted multi-biome plateaus + ramps)
-    //   2B) cliffStrataMesh (all stratified cliff walls & diorama skirt mapped with cliff_strata.jpg)
+    //   2A) terrainTopMesh (dual-scale stochastic calm negative-space + intentional geological features)
+    //   2B) cliffStrataMesh (biome-tinted stratified cliff walls & diorama skirt with cliffToeAO)
     const topPositions: number[] = [];
     const topNormals: number[] = [];
     const topColors: number[] = [];
     const topUvs: number[] = [];
-    const topBiomeWeights: number[] = []; // vec4(canyonW, ridgeW, padW, bioMossW)
-    const topFerriumWeights: number[] = []; // float
-    const topCorruptionWeights: number[] = []; // float
+    const topBiomeWeights: number[] = []; // vec4(canyonW, ridgeW, padW, rampW)
+    const topDetailWeights: number[] = []; // vec4(geoFeatureW, bioW, ferriumW, corruptW)
+    const topSubBiomeData: number[] = []; // vec2(quartzW, arterySeedW)
 
     const wallPositions: number[] = [];
     const wallNormals: number[] = [];
@@ -1463,9 +1727,13 @@ export class WorldRenderer {
       canyonW: number;
       ridgeW: number;
       padW: number;
+      rampW: number;
+      geoFeatureW: number;
       bioW: number;
       ferriumW: number;
       corruptW: number;
+      quartzW: number;
+      arterySeedW: number;
     }
 
     const makeVertData = (): TopVertexData => ({
@@ -1475,9 +1743,13 @@ export class WorldRenderer {
       canyonW: 0,
       ridgeW: 0,
       padW: 0,
+      rampW: 0,
+      geoFeatureW: 0,
       bioW: 0,
       ferriumW: 0,
       corruptW: 0,
+      quartzW: 0,
+      arterySeedW: 0,
     });
 
     const dNW = makeVertData();
@@ -1521,21 +1793,42 @@ export class WorldRenderer {
         da.canyonW,
         da.ridgeW,
         da.padW,
-        da.bioW,
+        da.rampW,
         db.canyonW,
         db.ridgeW,
         db.padW,
-        db.bioW,
+        db.rampW,
         dc.canyonW,
         dc.ridgeW,
         dc.padW,
-        dc.bioW
+        dc.rampW
       );
-      topFerriumWeights.push(da.ferriumW, db.ferriumW, dc.ferriumW);
-      topCorruptionWeights.push(da.corruptW, db.corruptW, dc.corruptW);
+      topDetailWeights.push(
+        da.geoFeatureW,
+        da.bioW,
+        da.ferriumW,
+        da.corruptW,
+        db.geoFeatureW,
+        db.bioW,
+        db.ferriumW,
+        db.corruptW,
+        dc.geoFeatureW,
+        dc.bioW,
+        dc.ferriumW,
+        dc.corruptW
+      );
+      topSubBiomeData.push(
+        da.quartzW,
+        da.arterySeedW,
+        db.quartzW,
+        db.arterySeedW,
+        dc.quartzW,
+        dc.arterySeedW
+      );
     };
 
     const cliffRimCol = new THREE.Color();
+    const cliffUpperMidCol = new THREE.Color();
     const cliffMidCol = new THREE.Color();
     const cliffFootCol = new THREE.Color();
 
@@ -1578,6 +1871,63 @@ export class WorldRenderer {
       wallUvs.push(au, av, bu, bv, cu, cv);
     };
 
+    const emitWallBand = (
+      lx: number,
+      lz: number,
+      rx: number,
+      rz: number,
+      uL: number,
+      uR: number,
+      uvV: (y: number) => number,
+      topYL: number,
+      topYR: number,
+      botYL: number,
+      botYR: number,
+      topCol: THREE.Color,
+      botCol: THREE.Color
+    ): void => {
+      pushWallTri(
+        lx,
+        topYL,
+        lz,
+        uL,
+        uvV(topYL),
+        topCol,
+        lx,
+        botYL,
+        lz,
+        uL,
+        uvV(botYL),
+        botCol,
+        rx,
+        botYR,
+        rz,
+        uR,
+        uvV(botYR),
+        botCol
+      );
+      pushWallTri(
+        lx,
+        topYL,
+        lz,
+        uL,
+        uvV(topYL),
+        topCol,
+        rx,
+        botYR,
+        rz,
+        uR,
+        uvV(botYR),
+        botCol,
+        rx,
+        topYR,
+        rz,
+        uR,
+        uvV(topYR),
+        topCol
+      );
+    };
+
     const emitStrataWall = (
       lx: number,
       lz: number,
@@ -1594,20 +1944,35 @@ export class WorldRenderer {
       const maxDrop = Math.max(tL - botL, tR - botR);
       if (maxDrop <= 0.002) return;
 
-      // Neutral/warm lighting tint in 0.76..1.06 so cliff_strata.jpg hand-painted colors shine!
+      const isOuterSkirt = Math.min(botL, botR) <= DIORAMA_SKIRT_Y + 0.05;
       const wave = 0.03 * Math.sin((lx + rx) * 0.18 + (lz + rz) * 0.14);
+
       if (elev >= 2) {
-        cliffRimCol.setRGB(0.96 + wave, 1.01 + wave, 1.08);
-        cliffMidCol.setRGB(0.88 + wave, 0.93 + wave, 1.0);
-        cliffFootCol.setRGB(0.68, 0.73, 0.8);
+        // Canyon -> Anomaly Ridge cliffs: pale frosted alpine lip + warm iron-sienna mid-strata + dark cliffToeAO
+        cliffRimCol.setRGB(1.02 + wave, 1.08 + wave, 1.16);
+        cliffUpperMidCol.setRGB(1.06 + wave, 0.83 + wave, 0.69);
+        cliffMidCol.setRGB(0.76 + wave, 0.68 + wave, 0.69);
+        cliffFootCol.setRGB(0.42, 0.41, 0.49);
       } else if (elev === 1) {
-        cliffRimCol.setRGB(1.06 + wave, 1.01 + wave, 0.95);
-        cliffMidCol.setRGB(0.97 + wave, 0.94 + wave, 0.9);
-        cliffFootCol.setRGB(0.72, 0.7, 0.72);
+        if (!isOuterSkirt) {
+          // Basin -> Canyon interior cliffs: crisp highlighted lip + cool basaltic slate strata + dark cliffToeAO
+          cliffRimCol.setRGB(1.04 + wave, 1.05 + wave, 1.1);
+          cliffUpperMidCol.setRGB(0.78 + wave, 0.85 + wave, 0.96);
+          cliffMidCol.setRGB(0.63 + wave, 0.7 + wave, 0.82);
+          cliffFootCol.setRGB(0.4, 0.45, 0.54);
+        } else {
+          // Outer Canyon diorama scarp
+          cliffRimCol.setRGB(1.05 + wave, 0.98 + wave, 0.9);
+          cliffUpperMidCol.setRGB(0.84 + wave, 0.83 + wave, 0.88);
+          cliffMidCol.setRGB(0.64 + wave, 0.69 + wave, 0.78);
+          cliffFootCol.setRGB(0.38, 0.42, 0.5);
+        }
       } else {
-        cliffRimCol.setRGB(0.92 + wave, 0.94 + wave, 0.98);
-        cliffMidCol.setRGB(0.82 + wave, 0.85 + wave, 0.9);
-        cliffFootCol.setRGB(0.62, 0.65, 0.72);
+        // Safe Basin outer diorama skirt: cool basaltic slate + deep grounded skirt AO
+        cliffRimCol.setRGB(0.94 + wave, 0.98 + wave, 1.05);
+        cliffUpperMidCol.setRGB(0.76 + wave, 0.81 + wave, 0.9);
+        cliffMidCol.setRGB(0.6 + wave, 0.65 + wave, 0.75);
+        cliffFootCol.setRGB(0.38, 0.42, 0.5);
       }
 
       const uL = (lx + lz) * 0.22;
@@ -1615,92 +1980,31 @@ export class WorldRenderer {
       const refTop = Math.max(tL, tR);
       const uvV = (y: number): number => 0.96 - (refTop - y) * 0.36;
 
-      const yMidL = THREE.MathUtils.lerp(tL, botL, 0.65);
-      const yMidR = THREE.MathUtils.lerp(tR, botR, 0.65);
+      const yLipL = THREE.MathUtils.lerp(tL, botL, 0.22);
+      const yLipR = THREE.MathUtils.lerp(tR, botR, 0.22);
+      const yBaseL = THREE.MathUtils.lerp(tL, botL, 0.72);
+      const yBaseR = THREE.MathUtils.lerp(tR, botR, 0.72);
 
-      // Upper 65% strata band
-      pushWallTri(
+      // 1. Crisp highlighted cliff-lip rim -> upper strata (0..22%)
+      emitWallBand(lx, lz, rx, rz, uL, uR, uvV, tL, tR, yLipL, yLipR, cliffRimCol, cliffUpperMidCol);
+      // 2. Biome-tinted sedimentary strata body (22..72%)
+      emitWallBand(
         lx,
-        tL,
         lz,
-        uL,
-        uvV(tL),
-        cliffRimCol,
-        lx,
-        yMidL,
-        lz,
-        uL,
-        uvV(yMidL),
-        cliffMidCol,
         rx,
-        yMidR,
         rz,
+        uL,
         uR,
-        uvV(yMidR),
+        uvV,
+        yLipL,
+        yLipR,
+        yBaseL,
+        yBaseR,
+        cliffUpperMidCol,
         cliffMidCol
       );
-      pushWallTri(
-        lx,
-        tL,
-        lz,
-        uL,
-        uvV(tL),
-        cliffRimCol,
-        rx,
-        yMidR,
-        rz,
-        uR,
-        uvV(yMidR),
-        cliffMidCol,
-        rx,
-        tR,
-        rz,
-        uR,
-        uvV(tR),
-        cliffRimCol
-      );
-
-      // Basal 35% AO band
-      pushWallTri(
-        lx,
-        yMidL,
-        lz,
-        uL,
-        uvV(yMidL),
-        cliffMidCol,
-        lx,
-        botL,
-        lz,
-        uL,
-        uvV(botL),
-        cliffFootCol,
-        rx,
-        botR,
-        rz,
-        uR,
-        uvV(botR),
-        cliffFootCol
-      );
-      pushWallTri(
-        lx,
-        yMidL,
-        lz,
-        uL,
-        uvV(yMidL),
-        cliffMidCol,
-        rx,
-        botR,
-        rz,
-        uR,
-        uvV(botR),
-        cliffFootCol,
-        rx,
-        yMidR,
-        rz,
-        uR,
-        uvV(yMidR),
-        cliffMidCol
-      );
+      // 3. Basal cliffToeAO grounding band (72..100%)
+      emitWallBand(lx, lz, rx, rz, uL, uR, uvV, yBaseL, yBaseR, botL, botR, cliffMidCol, cliffFootCol);
     };
 
     const sampleTileCornerY = (nx: number, nz: number, gx: number, gz: number): number => {
@@ -1715,8 +2019,8 @@ export class WorldRenderer {
     };
 
     /**
-     * Computes multi-biome splat weights + clean neutral lighting/AO factor (0.72..1.08)
-     * so vibrant hand-painted textures shine without dark vertex muddying!
+     * Computes opinionated macro negative-space + intentional geological feature weights,
+     * ramp stonework weights, and crisp cliffToeAO / cliff-lip lighting per corner vertex.
      */
     const computeTopCornerData = (
       gx: number,
@@ -1726,13 +2030,32 @@ export class WorldRenderer {
       isRamp: boolean,
       out: TopVertexData
     ): void => {
-      let canyonW = elev === 1 ? 1.0 : 0.0;
-      let ridgeW = elev >= 2 ? 1.0 : 0.0;
-      let padW = isRamp ? 0.92 : 0.0;
+      const canyonW = elev === 1 ? 1.0 : 0.0;
+      const ridgeW = elev >= 2 ? 1.0 : 0.0;
+      let padW = 0.0;
+      let rampW = isRamp ? 1.0 : 0.0;
+      let geoFeatureW = 0.0;
       let bioW = 0.0;
       let ferriumW = 0.0;
+      let quartzW = 0.0;
+      let arterySeedW = 0.0;
 
       if (!isRamp) {
+        // Seamless ramp threshold stonework on level ramp-landing mouths (never across vertical side cliffs!)
+        for (let dz = -1; dz <= 0; dz++) {
+          for (let dx = -1; dx <= 0; dx++) {
+            const nx = gx + dx;
+            const nz = gz + dz;
+            if (!inBounds(nx, nz)) continue;
+            if (state.ramps[tileIdx(nx, nz)] === 1) {
+              const nbY = sampleTileCornerY(nx, nz, gx, gz);
+              if (Math.abs(nbY - myCornerY) < 0.08) {
+                rampW = Math.max(rampW, 0.68);
+              }
+            }
+          }
+        }
+
         // Landmark apron splat weight
         for (const pad of LANDMARK_PADS) {
           if (gx >= pad.xMin && gx <= pad.xMax + 1 && gz >= pad.zMin && gz <= pad.zMax + 1) {
@@ -1777,18 +2100,146 @@ export class WorldRenderer {
           bioW = THREE.MathUtils.clamp(vSum / 1.38, 0, 1);
         }
         if (qSum > 0.001) {
-          // Aether Quartz craters reveal fractured cyan-veined Aether granite!
-          const qSat = THREE.MathUtils.clamp(qSum / 1.42, 0, 1);
-          ridgeW = THREE.MathUtils.lerp(ridgeW, 1.0, qSat * 0.92);
-          canyonW *= 1 - qSat * 0.92;
+          quartzW = THREE.MathUtils.clamp(qSum / 1.42, 0, 1);
+        }
+
+        // Scan 5-tile neighborhood for exact distance to cliff toes & cliff rims on this elevation
+        let minToeDist = 99;
+        let minRimDist = 99;
+        const z0 = Math.max(0, gz - 5);
+        const z1 = Math.min(MAP_SIZE - 1, gz + 4);
+        const x0 = Math.max(0, gx - 5);
+        const x1 = Math.min(MAP_SIZE - 1, gx + 4);
+        for (let tz = z0; tz <= z1; tz++) {
+          for (let tx = x0; tx <= x1; tx++) {
+            const tIdx = tileIdx(tx, tz);
+            const flags = tileCliffFlags[tIdx];
+            if (flags === 0 || state.elevations[tIdx] !== elev) continue;
+            const d = Math.hypot(tx + 0.5 - gx, tz + 0.5 - gz);
+            if ((flags & 1) !== 0 && d < minToeDist) minToeDist = d;
+            if ((flags & 6) !== 0 && d < minRimDist) minRimDist = d;
+          }
+        }
+
+        if (elev === 0) {
+          // Zone 1 Safe Basin:
+          // 1) Active mossy basalt cobble (`geoFeatureW`) restricted to cliff toes (~4.5m), tight crater rims, & Vita outskirts
+          let cobbleAffinity = 0;
+          if (minToeDist < 5.05) {
+            cobbleAffinity = Math.max(
+              cobbleAffinity,
+              THREE.MathUtils.clamp(1.0 - (minToeDist - 0.5) / 4.55, 0, 1)
+            );
+          }
+          for (let i = 0; i < ferriumPatches.length; i++) {
+            const p = ferriumPatches[i];
+            if (p.elev !== 0) continue;
+            const d = Math.hypot(gx - p.cx, gz - p.cz);
+            if (d < p.radius + 1.35) {
+              const rimW = THREE.MathUtils.clamp(
+                1.0 - Math.max(0, d - (p.radius - 0.35)) / 1.7,
+                0,
+                1
+              );
+              cobbleAffinity = Math.max(cobbleAffinity, rimW * 0.92);
+            }
+          }
+          for (let i = 0; i < vitaPatches.length; i++) {
+            const p = vitaPatches[i];
+            if (p.elev !== 0) continue;
+            const d = Math.hypot(gx - p.cx, gz - p.cz);
+            if (d < p.radius + 2.6) {
+              const outW = THREE.MathUtils.clamp(
+                1.0 - Math.max(0, d - (p.radius - 0.5)) / 3.1,
+                0,
+                1
+              );
+              cobbleAffinity = Math.max(cobbleAffinity, outW * 0.94);
+            }
+          }
+          geoFeatureW = cobbleAffinity;
+
+          // 2) Tight ~1.8m Anchor Core plaza forecourt halo (dAnchor fade 5.2..6.8) + ONLY 2 narrow Northern stone trails
+          const dAnchor = Math.hypot(gx - anchorCx, gz - anchorCz);
+          let artW = 0;
+          if (dAnchor < 6.8) {
+            artW = THREE.MathUtils.clamp(1.0 - Math.max(0, dAnchor - 5.2) / 1.6, 0, 1) * 0.95;
+          }
+          const meander =
+            0.65 * Math.sin(gx * 0.14 + gz * 0.11) + 0.42 * Math.cos(gx * 0.22 - gz * 0.17);
+          for (let i = 0; i < basinCorridors.length; i++) {
+            const cor = basinCorridors[i];
+            const dCor = distToQuadraticBezier(gx + meander * 0.45, gz - meander * 0.35, cor);
+            if (dCor < cor.halfWidth + 1.2) {
+              const w = THREE.MathUtils.clamp(
+                1.0 - Math.max(0, dCor - cor.halfWidth * 0.55) / (cor.halfWidth * 0.9),
+                0,
+                1
+              );
+              if (w > artW) artW = w;
+            }
+          }
+          // Suppress flagstones inside raw ore pits & Vita moss cores
+          arterySeedW = artW * (1.0 - Math.max(ferriumW, bioW) * 0.85);
+        } else if (elev === 1) {
+          // Zone 2 Canyon Frontier:
+          // Anchor sculpted terracotta-sienna `terrain_canyon` bedrock shelves around Outpost Alpha,
+          // cliff rims/toes, ramp mouths, and Canyon craters so wind-blown sand sweeps across open flats!
+          let rockShelf = 0;
+          const dOutpost = Math.hypot(gx - outpostCx, gz - outpostCz);
+          if (dOutpost < 9.2) {
+            rockShelf = Math.max(
+              rockShelf,
+              THREE.MathUtils.clamp(1.0 - Math.max(0, dOutpost - 4.2) / 5.0, 0, 1)
+            );
+          }
+          if (minRimDist < 4.1) {
+            rockShelf = Math.max(
+              rockShelf,
+              THREE.MathUtils.clamp(1.0 - (minRimDist - 0.5) / 3.6, 0, 1) * 0.94
+            );
+          }
+          if (minToeDist < 4.2) {
+            rockShelf = Math.max(
+              rockShelf,
+              THREE.MathUtils.clamp(1.0 - (minToeDist - 0.5) / 3.7, 0, 1) * 0.92
+            );
+          }
+          for (let i = 0; i < rampMouths.length; i++) {
+            const rm = rampMouths[i];
+            if (rm.elev !== 1) continue;
+            const dRm = Math.hypot(gx - rm.wx, gz - rm.wz);
+            if (dRm < 5.6) {
+              rockShelf = Math.max(rockShelf, THREE.MathUtils.clamp(1.0 - (dRm - 1.4) / 4.2, 0, 1) * 0.9);
+            }
+          }
+          const canyonPatches = [...ferriumPatches, ...quartzPatches, ...vitaPatches];
+          for (let i = 0; i < canyonPatches.length; i++) {
+            const p = canyonPatches[i];
+            if (p.elev !== 1) continue;
+            const dP = Math.hypot(gx - p.cx, gz - p.cz);
+            if (dP < p.radius + 2.8) {
+              rockShelf = Math.max(
+                rockShelf,
+                THREE.MathUtils.clamp(1.0 - Math.max(0, dP - p.radius * 0.7) / 3.2, 0, 1)
+              );
+            }
+          }
+          geoFeatureW = rockShelf;
+        } else {
+          // Zone 3 Anomaly Ridge: Spire & crater structural proximity
+          const dSpire = Math.hypot(gx - spireCx, gz - spireCz);
+          if (dSpire < 8.5) {
+            geoFeatureW = THREE.MathUtils.clamp(1.0 - Math.max(0, dSpire - 4.2) / 4.3, 0, 1);
+          }
         }
       }
 
-      // Subtle continuous macro sun-dapple + per-vertex cliff AO / rim highlight (0.72..1.08)
+      // Subtle continuous macro sun-dapple + grounded cliffToeAO & crisp cliff-lip rim highlight
       const macroShade =
         1.0 +
-        0.035 * Math.sin(gx * 0.14 + gz * 0.11) +
-        0.025 * Math.cos(gx * 0.27 - gz * 0.21);
+        0.03 * Math.sin(gx * 0.14 + gz * 0.11) +
+        0.022 * Math.cos(gx * 0.27 - gz * 0.21);
 
       let higherCount = 0;
       let lowerCount = 0;
@@ -1811,12 +2262,14 @@ export class WorldRenderer {
 
       let shade = macroShade;
       if (higherCount > 0) {
-        const dropScale = Math.min(1.2, maxHigherDrop / ELEVATION_HEIGHT);
-        const ao = Math.min(0.28, (0.08 + higherCount * 0.065) * dropScale);
-        shade *= 1.0 - ao;
+        // Strong cliffToeAO grounding right where terrain meets vertical cliff base
+        const dropScale = Math.min(1.25, maxHigherDrop / ELEVATION_HEIGHT);
+        const cliffToeAO = Math.min(0.36, (0.12 + higherCount * 0.075) * dropScale);
+        shade *= 1.0 - cliffToeAO;
       } else if (lowerCount > 0 && !isRamp) {
-        const dropScale = Math.min(1.15, maxLowerDrop / ELEVATION_HEIGHT);
-        const boost = Math.min(0.08, (0.025 + lowerCount * 0.018) * dropScale);
+        // Crisp sunlit cliff-lip rim highlight along upper edges
+        const dropScale = Math.min(1.18, maxLowerDrop / ELEVATION_HEIGHT);
+        const boost = Math.min(0.095, (0.032 + lowerCount * 0.022) * dropScale);
         shade += boost;
       }
 
@@ -1831,32 +2284,27 @@ export class WorldRenderer {
         }
       }
 
-      shade = THREE.MathUtils.clamp(shade, 0.72, 1.08);
+      shade = THREE.MathUtils.clamp(shade, 0.64, 1.1);
       out.r = shade;
       out.g = shade;
       out.b = shade;
       out.canyonW = canyonW;
       out.ridgeW = ridgeW;
       out.padW = padW;
+      out.rampW = rampW;
+      out.geoFeatureW = geoFeatureW;
       out.bioW = bioW;
       out.ferriumW = ferriumW;
       out.corruptW = corruptW;
+      out.quartzW = quartzW;
+      out.arterySeedW = arterySeedW;
     };
-
-    const ferriumTiles: Array<[number, number]> = [];
-    const quartzTiles: Array<[number, number]> = [];
-    const vitaTiles: Array<[number, number]> = [];
 
     for (let z = 0; z < MAP_SIZE; z++) {
       for (let x = 0; x < MAP_SIZE; x++) {
         const idx = tileIdx(x, z);
         const elev = state.elevations[idx];
         const isRamp = state.ramps[idx] === 1;
-        const res = state.resources[idx];
-
-        if (res === 'ferrium') ferriumTiles.push([x, z]);
-        else if (res === 'quartz') quartzTiles.push([x, z]);
-        else if (res === 'vita_patch') vitaTiles.push([x, z]);
 
         const cBase = idx * 4;
         const hNW = corners[cBase];
@@ -1876,9 +2324,15 @@ export class WorldRenderer {
         dCenter.canyonW = (dNW.canyonW + dNE.canyonW + dSE.canyonW + dSW.canyonW) * 0.25;
         dCenter.ridgeW = (dNW.ridgeW + dNE.ridgeW + dSE.ridgeW + dSW.ridgeW) * 0.25;
         dCenter.padW = (dNW.padW + dNE.padW + dSE.padW + dSW.padW) * 0.25;
+        dCenter.rampW = (dNW.rampW + dNE.rampW + dSE.rampW + dSW.rampW) * 0.25;
+        dCenter.geoFeatureW =
+          (dNW.geoFeatureW + dNE.geoFeatureW + dSE.geoFeatureW + dSW.geoFeatureW) * 0.25;
         dCenter.bioW = (dNW.bioW + dNE.bioW + dSE.bioW + dSW.bioW) * 0.25;
         dCenter.ferriumW = (dNW.ferriumW + dNE.ferriumW + dSE.ferriumW + dSW.ferriumW) * 0.25;
         dCenter.corruptW = (dNW.corruptW + dNE.corruptW + dSE.corruptW + dSW.corruptW) * 0.25;
+        dCenter.quartzW = (dNW.quartzW + dNE.quartzW + dSE.quartzW + dSW.quartzW) * 0.25;
+        dCenter.arterySeedW =
+          (dNW.arterySeedW + dNE.arterySeedW + dSE.arterySeedW + dSW.arterySeedW) * 0.25;
 
         const xM = x + 0.5;
         const zM = z + 0.5;
@@ -1923,7 +2377,7 @@ export class WorldRenderer {
       }
     }
 
-    // 2A. Multi-Biome Splatted Top Terrain Mesh (2 unified toroidal PBR Atlases via textureGrad!)
+    // 2A. Multi-Biome Splatted Top Terrain Mesh (3 unified toroidal PBR Atlases + Dual-Scale Stochastic Anti-Tiling!)
     const terrainTopGeo = new THREE.BufferGeometry();
     terrainTopGeo.setAttribute('position', new THREE.Float32BufferAttribute(topPositions, 3));
     terrainTopGeo.setAttribute('normal', new THREE.Float32BufferAttribute(topNormals, 3));
@@ -1934,12 +2388,12 @@ export class WorldRenderer {
       new THREE.Float32BufferAttribute(topBiomeWeights, 4)
     );
     terrainTopGeo.setAttribute(
-      'aFerriumWeight',
-      new THREE.Float32BufferAttribute(topFerriumWeights, 1)
+      'aDetailWeights',
+      new THREE.Float32BufferAttribute(topDetailWeights, 4)
     );
     terrainTopGeo.setAttribute(
-      'aCorruptionWeight',
-      new THREE.Float32BufferAttribute(topCorruptionWeights, 1)
+      'aSubBiomeData',
+      new THREE.Float32BufferAttribute(topSubBiomeData, 2)
     );
     terrainTopGeo.computeBoundingSphere();
 
@@ -1961,30 +2415,35 @@ export class WorldRenderer {
     const blY = TOROIDAL_QUAD_ORIGINS.bottomLeft.y.toFixed(5);
     const brX = TOROIDAL_QUAD_ORIGINS.bottomRight.x.toFixed(5);
     const brY = TOROIDAL_QUAD_ORIGINS.bottomRight.y.toFixed(5);
+    const spireHubXStr = spireCx.toFixed(2);
+    const spireHubZStr = spireCz.toFixed(2);
 
-    terrainTopMat.customProgramCacheKey = () => 'sector-terrain-dual-atlas-splat-v3';
+    terrainTopMat.customProgramCacheKey = () => 'sector-terrain-opinionated-triple-atlas-v5';
     terrainTopMat.onBeforeCompile = (shader) => {
       shader.uniforms.uBiomeAtlas = { value: tex.biomeAtlasAlbedo };
+      shader.uniforms.uCalmBiomeAtlas = { value: tex.calmBiomeAtlasAlbedo };
+      shader.uniforms.uCalmBiomeBump = { value: tex.calmBiomeAtlasBump };
       shader.uniforms.uOverlayAtlas = { value: tex.overlayAtlasAlbedo };
+      shader.uniforms.uOverlayBump = { value: tex.overlayAtlasBump };
 
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
           `#include <common>
 attribute vec4 aBiomeWeights;
-attribute float aFerriumWeight;
-attribute float aCorruptionWeight;
+attribute vec4 aDetailWeights;
+attribute vec2 aSubBiomeData;
 varying vec4 vBiomeWeights;
-varying float vFerriumWeight;
-varying float vCorruptionWeight;
+varying vec4 vDetailWeights;
+varying vec2 vSubBiomeData;
 varying vec2 vWorldXZ;`
         )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
 vBiomeWeights = aBiomeWeights;
-vFerriumWeight = aFerriumWeight;
-vCorruptionWeight = aCorruptionWeight;
+vDetailWeights = aDetailWeights;
+vSubBiomeData = aSubBiomeData;
 vWorldXZ = position.xz;`
         );
 
@@ -1993,17 +2452,81 @@ vWorldXZ = position.xz;`
           '#include <common>',
           `#include <common>
 uniform sampler2D uBiomeAtlas;
+uniform sampler2D uCalmBiomeAtlas;
+uniform sampler2D uCalmBiomeBump;
 uniform sampler2D uOverlayAtlas;
+uniform sampler2D uOverlayBump;
+
 varying vec4 vBiomeWeights;
-varying float vFerriumWeight;
-varying float vCorruptionWeight;
+varying vec4 vDetailWeights;
+varying vec2 vSubBiomeData;
 varying vec2 vWorldXZ;
 
-vec4 sampleToroidalAtlas(sampler2D atlas, vec2 worldTileUV, vec2 quadOrigin) {
-  vec2 dx = dFdx(worldTileUV) * ${spanStr};
-  vec2 dy = dFdy(worldTileUV) * ${spanStr};
-  vec2 uv = quadOrigin + fract(worldTileUV) * ${spanStr};
-  return textureGrad(atlas, uv, dx, dy);
+const mat2 DUAL_ROT = mat2( 0.7986, -0.6018, 0.6018, 0.7986 );
+
+float hash21( vec2 p ) {
+  p = fract( p * vec2( 123.34, 456.21 ) );
+  p += dot( p, p + 45.32 );
+  return fract( p.x * p.y );
+}
+
+float vnoise2( vec2 p ) {
+  vec2 i = floor( p );
+  vec2 f = fract( p );
+  vec2 u = f * f * ( 3.0 - 2.0 * f );
+  float a = hash21( i );
+  float b = hash21( i + vec2( 1.0, 0.0 ) );
+  float c = hash21( i + vec2( 0.0, 1.0 ) );
+  float d = hash21( i + vec2( 1.0, 1.0 ) );
+  return mix( mix( a, b, u.x ), mix( c, d, u.x ), u.y );
+}
+
+float fbm2( vec2 p ) {
+  float v = 0.65 * vnoise2( p );
+  p = mat2( 0.80, -0.60, 0.60, 0.80 ) * p * 2.03 + vec2( 11.7, 5.3 );
+  v += 0.35 * vnoise2( p );
+  return v;
+}
+
+float sdSegment2( vec2 p, vec2 a, vec2 b ) {
+  vec2 pa = p - a;
+  vec2 ba = b - a;
+  float h = clamp( dot( pa, ba ) / max( 0.0001, dot( ba, ba ) ), 0.0, 1.0 );
+  return length( pa - ba * h );
+}
+
+vec4 sampleToroidalCellGrad( sampler2D atlas, vec2 quadOrigin, vec2 tileUV, vec2 dTileX, vec2 dTileY ) {
+  vec2 dx = dTileX * ${spanStr};
+  vec2 dy = dTileY * ${spanStr};
+  vec2 uv = quadOrigin + fract( tileUV ) * ${spanStr};
+  return textureGrad( atlas, uv, dx, dy );
+}
+
+vec4 sampleToroidalCell( sampler2D atlas, vec2 quadOrigin, vec2 tileUV ) {
+  return sampleToroidalCellGrad( atlas, quadOrigin, tileUV, dFdx( tileUV ), dFdy( tileUV ) );
+}
+
+vec4 sampleToroidalDual(
+  sampler2D atlas,
+  vec2 quadOrigin,
+  vec2 worldXZ,
+  float baseFreq,
+  float dualBlend,
+  vec2 dWorldX,
+  vec2 dWorldY
+) {
+  vec2 uvA = worldXZ * baseFreq;
+  vec2 dAx = dWorldX * baseFreq;
+  vec2 dAy = dWorldY * baseFreq;
+
+  float macroFreq = baseFreq * 0.43;
+  vec2 uvB = DUAL_ROT * ( worldXZ * macroFreq ) + vec2( 17.31, 9.17 );
+  vec2 dBx = DUAL_ROT * ( dWorldX * macroFreq );
+  vec2 dBy = DUAL_ROT * ( dWorldY * macroFreq );
+
+  vec4 colA = sampleToroidalCellGrad( atlas, quadOrigin, uvA, dAx, dAy );
+  vec4 colB = sampleToroidalCellGrad( atlas, quadOrigin, uvB, dBx, dBy );
+  return mix( colA, colB, dualBlend );
 }`
         )
         .replace(
@@ -2012,18 +2535,39 @@ vec4 sampleToroidalAtlas(sampler2D atlas, vec2 worldTileUV, vec2 quadOrigin) {
   uniform sampler2D bumpMap;
   uniform float bumpScale;
 
-  vec2 dHdxy_fwd() {
-    vec2 tileUV = vWorldXZ * 0.18;
-    vec2 dSTdx = dFdx( tileUV ) * ${spanStr};
-    vec2 dSTdy = dFdy( tileUV ) * ${spanStr};
-    vec2 domOrigin = vBiomeWeights.y > 0.45
-      ? vec2( ${blX}, ${blY} )
-      : ( vBiomeWeights.x > 0.45 ? vec2( ${trX}, ${trY} ) : vec2( ${tlX}, ${tlY} ) );
-    vec2 uvBase = domOrigin + fract( tileUV ) * ${spanStr};
-    float Hll = bumpScale * textureGrad( bumpMap, uvBase, dSTdx, dSTdy ).x;
-    float dBx = bumpScale * textureGrad( bumpMap, uvBase + dSTdx, dSTdx, dSTdy ).x - Hll;
-    float dBy = bumpScale * textureGrad( bumpMap, uvBase + dSTdy, dSTdx, dSTdy ).x - Hll;
-    return vec2( dBx, dBy );
+  vec2 evalDualBumpGrad(
+    sampler2D bumpTex,
+    vec2 quadOrigin,
+    vec2 worldXZ,
+    float baseFreq,
+    float dualBlend,
+    float effScale,
+    vec2 dWorldX,
+    vec2 dWorldY,
+    bool useDual
+  ) {
+    vec2 uvA = worldXZ * baseFreq;
+    vec2 dSTdxA = ( dWorldX * baseFreq ) * ${spanStr};
+    vec2 dSTdyA = ( dWorldY * baseFreq ) * ${spanStr};
+    vec2 baseA = quadOrigin + fract( uvA ) * ${spanStr};
+    float hA0 = textureGrad( bumpTex, baseA, dSTdxA, dSTdyA ).x;
+    float hAx = textureGrad( bumpTex, baseA + dSTdxA, dSTdxA, dSTdyA ).x - hA0;
+    float hAy = textureGrad( bumpTex, baseA + dSTdyA, dSTdxA, dSTdyA ).x - hA0;
+
+    if ( !useDual ) {
+      return vec2( hAx, hAy ) * effScale;
+    }
+
+    float macroFreq = baseFreq * 0.43;
+    vec2 uvB = DUAL_ROT * ( worldXZ * macroFreq ) + vec2( 17.31, 9.17 );
+    vec2 dSTdxB = ( DUAL_ROT * ( dWorldX * macroFreq ) ) * ${spanStr};
+    vec2 dSTdyB = ( DUAL_ROT * ( dWorldY * macroFreq ) ) * ${spanStr};
+    vec2 baseB = quadOrigin + fract( uvB ) * ${spanStr};
+    float hB0 = textureGrad( bumpTex, baseB, dSTdxB, dSTdyB ).x;
+    float hBx = textureGrad( bumpTex, baseB + dSTdxB, dSTdxB, dSTdyB ).x - hB0;
+    float hBy = textureGrad( bumpTex, baseB + dSTdyB, dSTdxB, dSTdyB ).x - hB0;
+
+    return mix( vec2( hAx, hAy ), vec2( hBx, hBy ), dualBlend ) * effScale;
   }
 
   vec3 perturbNormalArb( vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDirection ) {
@@ -2040,33 +2584,262 @@ vec4 sampleToroidalAtlas(sampler2D atlas, vec2 worldTileUV, vec2 quadOrigin) {
         )
         .replace(
           '#include <map_fragment>',
-          `vec2 biomeUV = vWorldXZ * 0.18;
-vec3 basinCol = sampleToroidalAtlas( uBiomeAtlas, biomeUV, vec2( ${tlX}, ${tlY} ) ).rgb;
-vec3 canyonCol = sampleToroidalAtlas( uBiomeAtlas, biomeUV, vec2( ${trX}, ${trY} ) ).rgb;
-vec3 ridgeCol = sampleToroidalAtlas( uBiomeAtlas, biomeUV, vec2( ${blX}, ${blY} ) ).rgb;
-
-vec3 padCol = sampleToroidalAtlas( uOverlayAtlas, vWorldXZ * 0.5, vec2( ${tlX}, ${tlY} ) ).rgb;
-vec3 bioCol = sampleToroidalAtlas( uOverlayAtlas, vWorldXZ * 0.28, vec2( ${trX}, ${trY} ) ).rgb;
-vec3 ferriumCol = sampleToroidalAtlas( uOverlayAtlas, vWorldXZ * 0.25, vec2( ${blX}, ${blY} ) ).rgb;
-vec3 corruptCol = sampleToroidalAtlas( uOverlayAtlas, vWorldXZ * 0.26, vec2( ${brX}, ${brY} ) ).rgb;
+          `vec2 dWorldX = dFdx( vWorldXZ );
+vec2 dWorldY = dFdy( vWorldXZ );
+float dualBlend = smoothstep( 0.32, 0.68, fbm2( vWorldXZ * 0.075 ) );
 
 float canyonW = clamp( vBiomeWeights.x, 0.0, 1.0 );
 float ridgeW = clamp( vBiomeWeights.y, 0.0, 1.0 );
 float padW = clamp( vBiomeWeights.z, 0.0, 1.0 );
-float bioW = clamp( vBiomeWeights.w, 0.0, 1.0 );
-float ferriumW = clamp( vFerriumWeight, 0.0, 1.0 );
-float corruptW = clamp( vCorruptionWeight, 0.0, 1.0 );
+float rampW = clamp( vBiomeWeights.w, 0.0, 1.0 );
+
+float geoFeatureW = clamp( vDetailWeights.x, 0.0, 1.0 );
+float bioW = clamp( vDetailWeights.y, 0.0, 1.0 );
+float ferriumW = clamp( vDetailWeights.z, 0.0, 1.0 );
+float corruptW = clamp( vDetailWeights.w, 0.0, 1.0 );
+
+float quartzW = clamp( vSubBiomeData.x, 0.0, 1.0 );
+float arterySeedW = clamp( vSubBiomeData.y, 0.0, 1.0 );
 
 float basinW = max( 0.0, 1.0 - canyonW - ridgeW );
 float biomeSum = max( 0.0001, basinW + canyonW + ridgeW );
-vec3 splatAlbedo = ( basinCol * basinW + canyonCol * canyonW + ridgeCol * ridgeW ) / biomeSum;
 
-splatAlbedo = mix( splatAlbedo, ferriumCol, ferriumW );
-splatAlbedo = mix( splatAlbedo, bioCol, bioW );
-splatAlbedo = mix( splatAlbedo, corruptCol, corruptW );
-splatAlbedo = mix( splatAlbedo, padCol, padW );
+// Zone 1 — Safe Basin: ~80%+ calm velvety smooth_silt negative space + tight ~1.8m Anchor halo & 2 narrow northern trails + cliff-toe/crater cobble
+float arteryNoise = fbm2( vWorldXZ * 0.14 + vec2( 21.4, 8.9 ) );
+float ashFlagstoneW = smoothstep( 0.34, 0.68, arterySeedW + ( arteryNoise - 0.48 ) * 0.36 ) * smoothstep( 0.04, 0.16, arterySeedW );
+
+float cobbleNoise = fbm2( vWorldXZ * 0.19 + vec2( 5.2, 13.7 ) );
+float basinCobbleW = smoothstep( 0.25, 0.59, geoFeatureW + ( cobbleNoise - 0.48 ) * 0.42 ) * smoothstep( 0.02, 0.13, geoFeatureW );
+
+vec3 basinCol = vec3( 0.0 );
+float basinRough = 0.91;
+float basinMetal = 0.04;
+if ( basinW > 0.001 ) {
+  vec3 siltCol = sampleToroidalDual( uCalmBiomeAtlas, vec2( ${tlX}, ${tlY} ), vWorldXZ, 0.155, dualBlend, dWorldX, dWorldY ).rgb;
+  basinCol = siltCol;
+  if ( ashFlagstoneW > 0.002 ) {
+    vec3 ashCol = sampleToroidalDual( uCalmBiomeAtlas, vec2( ${trX}, ${trY} ), vWorldXZ, 0.185, dualBlend, dWorldX, dWorldY ).rgb;
+    basinCol = mix( basinCol, ashCol, ashFlagstoneW );
+    basinRough = mix( basinRough, 0.80, ashFlagstoneW );
+    basinMetal = mix( basinMetal, 0.09, ashFlagstoneW );
+  }
+  if ( basinCobbleW > 0.002 ) {
+    vec3 cobbleCol = sampleToroidalDual( uBiomeAtlas, vec2( ${tlX}, ${tlY} ), vWorldXZ, 0.19, dualBlend, dWorldX, dWorldY ).rgb;
+    basinCol = mix( basinCol, cobbleCol, basinCobbleW );
+    basinRough = mix( basinRough, 0.76, basinCobbleW );
+    basinMetal = mix( basinMetal, 0.08, basinCobbleW );
+  }
+}
+
+// Zone 2 — Canyon Frontier: ~52% SW-to-NE diagonal sand_drift dunes + ~48% sculpted terracotta bedrock shelves + warm rust-ochre lip
+float windAlong = vWorldXZ.x * 0.788 - vWorldXZ.y * 0.616;
+float windAcross = vWorldXZ.x * 0.616 + vWorldXZ.y * 0.788;
+float duneWarp = ( fbm2( vec2( windAlong * 0.055, windAcross * 0.085 ) + vec2( 4.7, 12.3 ) ) - 0.5 ) * 7.5;
+float duneBand = 0.5 + 0.5 * sin( ( windAcross + duneWarp ) * 0.34 );
+float duneDetail = fbm2( vec2( windAlong * 0.11, windAcross * 0.19 ) + vec2( 19.1, 3.7 ) );
+float rawSandField = duneBand * 0.66 + duneDetail * 0.34;
+float sandField = rawSandField - geoFeatureW * 0.58 + 0.225;
+float canyonSandW = smoothstep( 0.42, 0.58, sandField );
+
+vec3 canyonCol = vec3( 0.0 );
+float canyonRough = 0.84;
+float canyonMetal = 0.06;
+if ( canyonW > 0.001 ) {
+  vec3 rockCol = sampleToroidalDual( uBiomeAtlas, vec2( ${trX}, ${trY} ), vWorldXZ, 0.18, dualBlend, dWorldX, dWorldY ).rgb;
+  vec3 sandCol = sampleToroidalDual( uCalmBiomeAtlas, vec2( ${blX}, ${blY} ), vWorldXZ, 0.17, dualBlend, dWorldX, dWorldY ).rgb;
+  float sandLip = 4.0 * canyonSandW * ( 1.0 - canyonSandW );
+  float rockShadow = smoothstep( 0.04, 0.30, canyonSandW ) * ( 1.0 - smoothstep( 0.30, 0.56, canyonSandW ) );
+  canyonCol = mix( rockCol, sandCol, canyonSandW );
+  canyonCol *= ( 1.0 - rockShadow * 0.09 );
+  canyonCol = mix( canyonCol, canyonCol * vec3( 1.22, 0.86, 0.56 ) + vec3( 0.042, 0.016, 0.003 ), sandLip * 0.68 );
+  canyonRough = mix( 0.78, 0.90, canyonSandW );
+  canyonMetal = mix( 0.08, 0.03, canyonSandW );
+}
+
+// Zone 3 — Anomaly Ridge: ~78% serene ridge_frost dark alpine slate + ~22% crisp sky-cyan tectonic Aether ley-lines converging on Orbital Spire
+vec2 faultWarp = vec2(
+  fbm2( vWorldXZ * 0.13 + vec2( 3.1, 17.9 ) ) - 0.5,
+  fbm2( vWorldXZ * 0.13 + vec2( 29.4, 8.3 ) ) - 0.5
+) * 2.8;
+vec2 wp = vWorldXZ + faultWarp;
+vec2 spireHub = vec2( ${spireHubXStr}, ${spireHubZStr} );
+vec2 qWest = vec2( 65.5, 24.5 );
+vec2 qEast = vec2( 85.5, 25.5 );
+
+// 4 converging tectonic fault arteries into Orbital Spire (76.0, 18.0)
+float dFault = sdSegment2( wp, qWest, spireHub );
+dFault = min( dFault, sdSegment2( wp, vec2( 58.5, 24.2 ), qWest ) * 1.06 );
+dFault = min( dFault, sdSegment2( wp, qEast, spireHub ) );
+dFault = min( dFault, sdSegment2( wp, vec2( 92.5, 28.5 ), qEast ) * 1.08 );
+dFault = min( dFault, sdSegment2( wp, vec2( 65.5, 6.5 ), spireHub ) * 1.02 );
+dFault = min( dFault, sdSegment2( wp, vec2( 88.5, 5.5 ), spireHub ) * 1.02 );
+
+float dSpire = length( wp - spireHub );
+float spireHalo = 1.0 - smoothstep( 4.8, 8.4, dSpire );
+float splayNoise = fbm2( vWorldXZ * 0.25 + vec2( 41.2, 15.6 ) );
+float faultHalfWidth = 2.40 + splayNoise * 1.00;
+float edgeFeather = ( fbm2( vWorldXZ * 0.44 + vec2( 13.7, 31.4 ) ) - 0.5 ) * 0.62;
+float dFeathered = max( 0.0, dFault + edgeFeather );
+float arteryCore = 1.0 - smoothstep( 0.0, faultHalfWidth * 0.50, dFault );
+float arteryMask = 1.0 - smoothstep( faultHalfWidth * 0.56, faultHalfWidth, dFeathered );
+float ridgeLeyW = clamp( max( max( arteryMask, spireHalo * 0.94 ), quartzW * 1.15 ), 0.0, 1.0 );
+
+vec3 ridgeActiveSample = vec3( 0.0 );
+vec3 ridgeCrystallineCol = vec3( 0.0 );
+float ridgeCrystalVein = 0.0;
+if ( ridgeW > 0.001 || quartzW > 0.002 ) {
+  vec3 rColA = sampleToroidalCellGrad( uBiomeAtlas, vec2( ${blX}, ${blY} ), vWorldXZ * 0.19, dWorldX * 0.19, dWorldY * 0.19 ).rgb;
+  vec3 rColB = sampleToroidalDual( uBiomeAtlas, vec2( ${blX}, ${blY} ), vWorldXZ, 0.19, dualBlend, dWorldX, dWorldY ).rgb;
+  ridgeActiveSample = mix( rColB, max( rColA, rColB ), 0.55 );
+  float veinLuma = dot( ridgeActiveSample, vec3( 0.20, 0.46, 0.34 ) );
+  float cyanDelta = clamp( ( ridgeActiveSample.b + ridgeActiveSample.g * 0.55 ) - ridgeActiveSample.r * 1.18, 0.0, 1.0 );
+  ridgeCrystalVein = clamp( smoothstep( 0.16, 0.44, veinLuma ) * 0.65 + smoothstep( 0.08, 0.32, cyanDelta ) * 0.55, 0.0, 1.0 );
+  vec3 slateMatrix = ridgeActiveSample * vec3( 0.68, 0.88, 1.08 );
+  vec3 crystalCyan = clamp( ridgeActiveSample * vec3( 0.58, 1.16, 1.52 ) + vec3( 0.012, 0.085, 0.165 ), vec3( 0.0 ), vec3( 0.82 ) );
+  ridgeCrystallineCol = mix( slateMatrix, crystalCyan, ridgeCrystalVein );
+}
+
+vec3 ridgeCol = vec3( 0.0 );
+float ridgeRough = 0.85;
+float ridgeMetal = 0.10;
+if ( ridgeW > 0.001 ) {
+  vec3 frostSlateCol = sampleToroidalDual( uCalmBiomeAtlas, vec2( ${brX}, ${brY} ), vWorldXZ, 0.165, dualBlend, dWorldX, dWorldY ).rgb;
+  float coreBoost = max( arteryCore, spireHalo * 0.75 ) * ridgeLeyW;
+  vec3 conduitCol = mix( ridgeCrystallineCol, clamp( ridgeCrystallineCol * vec3( 0.85, 1.12, 1.24 ) + vec3( 0.008, 0.048, 0.095 ), vec3( 0.0 ), vec3( 0.84 ) ), coreBoost * 0.65 );
+  ridgeCol = mix( frostSlateCol, conduitCol, ridgeLeyW );
+  ridgeRough = mix( 0.88, 0.58, ridgeLeyW );
+  ridgeMetal = mix( 0.08, 0.16, ridgeLeyW );
+}
+
+vec3 splatAlbedo = ( basinCol * basinW + canyonCol * canyonW + ridgeCol * ridgeW ) / biomeSum;
+float terrainRoughness = ( basinRough * basinW + canyonRough * canyonW + ridgeRough * ridgeW ) / biomeSum;
+float terrainMetalness = ( basinMetal * basinW + canyonMetal * canyonW + ridgeMetal * ridgeW ) / biomeSum;
+vec3 terrainEmissive = vec3( 0.0 );
+
+// Expose fractured cyan Aether veins inside Quartz craters on any elevation
+if ( quartzW > 0.002 ) {
+  float qBlend = quartzW * ( 1.0 - ridgeW ) * 0.90;
+  splatAlbedo = mix( splatAlbedo, ridgeCrystallineCol, qBlend );
+  terrainRoughness = mix( terrainRoughness, 0.60, qBlend );
+  terrainMetalness = mix( terrainMetalness, 0.16, qBlend );
+}
+
+// Crystalline Aether vein emissive & low-roughness sheen ONLY inside active ley-line / quartz fissures!
+float leyPresence = max( ridgeW * ridgeLeyW, quartzW * 0.95 );
+if ( leyPresence > 0.01 ) {
+  float coreGlow = ridgeW * arteryCore * 0.52;
+  float activeFissure = clamp( leyPresence * max( ridgeCrystalVein, coreGlow ), 0.0, 1.0 );
+  terrainRoughness = mix( terrainRoughness, 0.38, activeFissure );
+  terrainMetalness = mix( terrainMetalness, 0.22, activeFissure );
+  terrainEmissive += vec3( 0.035, 0.26, 0.42 ) * activeFissure;
+}
+
+// Subtle +-5.5% hand-painted warm/cool atmospheric ground undulation across open natural terrain
+float macroAtmo = fbm2( vWorldXZ * 0.032 + vec2( 9.4, 27.1 ) );
+vec3 warmCoolWash = mix( vec3( 0.945, 0.98, 1.05 ), vec3( 1.058, 1.01, 0.945 ), macroAtmo );
+splatAlbedo *= mix( warmCoolWash, vec3( 1.0 ), max( padW, rampW * 0.75 ) );
+
+// Resource & Corruption Overlays (dual-scale stochastic blending)
+if ( ferriumW > 0.002 ) {
+  vec3 ferriumCol = sampleToroidalDual( uOverlayAtlas, vec2( ${blX}, ${blY} ), vWorldXZ, 0.25, dualBlend, dWorldX, dWorldY ).rgb;
+  splatAlbedo = mix( splatAlbedo, ferriumCol, ferriumW );
+  terrainRoughness = mix( terrainRoughness, 0.56, ferriumW );
+  terrainMetalness = mix( terrainMetalness, 0.42, ferriumW );
+}
+if ( bioW > 0.002 ) {
+  vec3 bioCol = sampleToroidalDual( uOverlayAtlas, vec2( ${trX}, ${trY} ), vWorldXZ, 0.28, dualBlend, dWorldX, dWorldY ).rgb;
+  splatAlbedo = mix( splatAlbedo, bioCol, bioW );
+  terrainRoughness = mix( terrainRoughness, 0.72, bioW );
+  terrainMetalness = mix( terrainMetalness, 0.04, bioW );
+  float bioGlow = clamp( bioCol.g - max( bioCol.r, bioCol.b ) * 0.85, 0.0, 1.0 );
+  terrainEmissive += vec3( 0.02, 0.14, 0.09 ) * bioW * smoothstep( 0.08, 0.32, bioGlow );
+}
+if ( corruptW > 0.002 ) {
+  vec3 corruptCol = sampleToroidalDual( uOverlayAtlas, vec2( ${brX}, ${brY} ), vWorldXZ, 0.26, dualBlend, dWorldX, dWorldY ).rgb;
+  splatAlbedo = mix( splatAlbedo, corruptCol, corruptW );
+  terrainRoughness = mix( terrainRoughness, 0.58, corruptW );
+  terrainMetalness = mix( terrainMetalness, 0.18, corruptW );
+  float magmaVein = clamp( corruptCol.r - max( corruptCol.g, corruptCol.b ) * 1.15, 0.0, 1.0 );
+  terrainEmissive += vec3( 0.26, 0.028, 0.045 ) * corruptW * smoothstep( 0.08, 0.34, magmaVein );
+}
+
+// Engineered Walkable Ramp Stonework (calm_ash broad flagstones + endfield_apron bronze-inlaid pavers)
+if ( rampW > 0.002 ) {
+  vec3 rampAshCol = sampleToroidalDual( uCalmBiomeAtlas, vec2( ${trX}, ${trY} ), vWorldXZ, 0.22, dualBlend, dWorldX, dWorldY ).rgb;
+  vec3 rampApronCol = sampleToroidalCellGrad( uOverlayAtlas, vec2( ${tlX}, ${tlY} ), vWorldXZ * 0.5, dWorldX * 0.5, dWorldY * 0.5 ).rgb;
+  vec3 rampStoneCol = mix( rampAshCol * vec3( 1.06, 1.04, 1.02 ), rampApronCol, 0.62 );
+  splatAlbedo = mix( splatAlbedo, rampStoneCol, rampW * 0.94 );
+  terrainRoughness = mix( terrainRoughness, 0.68, rampW * 0.94 );
+  terrainMetalness = mix( terrainMetalness, 0.20, rampW * 0.94 );
+}
+
+// Landmark Architectural Plazas (endfield_apron crisp grid-aligned dark basalt + chamfered warm-bronze inlay)
+if ( padW > 0.002 ) {
+  vec3 padCol = sampleToroidalCellGrad( uOverlayAtlas, vec2( ${tlX}, ${tlY} ), vWorldXZ * 0.5, dWorldX * 0.5, dWorldY * 0.5 ).rgb;
+  splatAlbedo = mix( splatAlbedo, padCol, padW );
+  terrainRoughness = mix( terrainRoughness, 0.64, padW );
+  terrainMetalness = mix( terrainMetalness, 0.26, padW );
+}
+
+vec2 terrainBumpDhdxy = vec2( 0.0 );
+#ifdef USE_BUMPMAP
+  if ( padW > 0.45 ) {
+    terrainBumpDhdxy = evalDualBumpGrad( uOverlayBump, vec2( ${tlX}, ${tlY} ), vWorldXZ, 0.5, dualBlend, bumpScale * 0.82, dWorldX, dWorldY, false );
+  } else if ( corruptW > 0.45 ) {
+    terrainBumpDhdxy = evalDualBumpGrad( uOverlayBump, vec2( ${brX}, ${brY} ), vWorldXZ, 0.26, dualBlend, bumpScale * 1.22, dWorldX, dWorldY, true );
+  } else if ( ferriumW > 0.45 ) {
+    terrainBumpDhdxy = evalDualBumpGrad( uOverlayBump, vec2( ${blX}, ${blY} ), vWorldXZ, 0.25, dualBlend, bumpScale * 1.15, dWorldX, dWorldY, true );
+  } else if ( bioW > 0.45 ) {
+    terrainBumpDhdxy = evalDualBumpGrad( uOverlayBump, vec2( ${trX}, ${trY} ), vWorldXZ, 0.28, dualBlend, bumpScale * 0.84, dWorldX, dWorldY, true );
+  } else if ( rampW > 0.48 ) {
+    terrainBumpDhdxy = evalDualBumpGrad( uCalmBiomeBump, vec2( ${trX}, ${trY} ), vWorldXZ, 0.22, dualBlend, bumpScale * 0.78, dWorldX, dWorldY, true );
+  } else if ( ridgeW >= max( basinW, canyonW ) ) {
+    if ( ridgeLeyW > 0.42 ) {
+      terrainBumpDhdxy = evalDualBumpGrad( bumpMap, vec2( ${blX}, ${blY} ), vWorldXZ, 0.19, dualBlend, bumpScale * 1.12, dWorldX, dWorldY, true );
+    } else {
+      terrainBumpDhdxy = evalDualBumpGrad( uCalmBiomeBump, vec2( ${brX}, ${brY} ), vWorldXZ, 0.165, dualBlend, bumpScale * 0.58, dWorldX, dWorldY, true );
+    }
+  } else if ( canyonW >= basinW ) {
+    if ( quartzW > 0.45 ) {
+      terrainBumpDhdxy = evalDualBumpGrad( bumpMap, vec2( ${blX}, ${blY} ), vWorldXZ, 0.19, dualBlend, bumpScale * 1.10, dWorldX, dWorldY, true );
+    } else if ( canyonSandW > 0.5 ) {
+      terrainBumpDhdxy = evalDualBumpGrad( uCalmBiomeBump, vec2( ${blX}, ${blY} ), vWorldXZ, 0.17, dualBlend, bumpScale * 0.48, dWorldX, dWorldY, true );
+    } else {
+      terrainBumpDhdxy = evalDualBumpGrad( bumpMap, vec2( ${trX}, ${trY} ), vWorldXZ, 0.18, dualBlend, bumpScale * 1.15, dWorldX, dWorldY, true );
+    }
+  } else {
+    if ( basinCobbleW > 0.45 ) {
+      terrainBumpDhdxy = evalDualBumpGrad( bumpMap, vec2( ${tlX}, ${tlY} ), vWorldXZ, 0.19, dualBlend, bumpScale * 1.06, dWorldX, dWorldY, true );
+    } else if ( ashFlagstoneW > 0.45 ) {
+      terrainBumpDhdxy = evalDualBumpGrad( uCalmBiomeBump, vec2( ${trX}, ${trY} ), vWorldXZ, 0.185, dualBlend, bumpScale * 0.70, dWorldX, dWorldY, true );
+    } else {
+      terrainBumpDhdxy = evalDualBumpGrad( uCalmBiomeBump, vec2( ${tlX}, ${tlY} ), vWorldXZ, 0.155, dualBlend, bumpScale * 0.34, dWorldX, dWorldY, true );
+    }
+  }
+#endif
 
 diffuseColor.rgb *= splatAlbedo;`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+roughnessFactor = terrainRoughness;`
+        )
+        .replace(
+          '#include <metalnessmap_fragment>',
+          `#include <metalnessmap_fragment>
+metalnessFactor = terrainMetalness;`
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#ifdef USE_BUMPMAP
+  normal = perturbNormalArb( - vViewPosition, normal, terrainBumpDhdxy, faceDirection );
+#endif`
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+totalEmissiveRadiance += terrainEmissive;`
         );
     };
 
@@ -2076,7 +2849,7 @@ diffuseColor.rgb *= splatAlbedo;`
     terrainTopMesh.receiveShadow = true;
     this.staticGroup.add(terrainTopMesh);
 
-    // 2B. Stratified Cliff Walls & Diorama Skirt Mesh (biomeAtlas bottomRight quadrant!)
+    // 2B. Stratified Cliff Walls & Diorama Skirt Mesh (biomeAtlas bottomRight with horizontal anti-tiling!)
     const cliffStrataGeo = new THREE.BufferGeometry();
     cliffStrataGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPositions, 3));
     cliffStrataGeo.setAttribute('normal', new THREE.Float32BufferAttribute(wallNormals, 3));
@@ -2090,9 +2863,10 @@ diffuseColor.rgb *= splatAlbedo;`
       TOROIDAL_QUAD_ORIGINS.bottomRight,
       {
         vertexColors: true,
-        bumpScale: 0.06,
+        bumpScale: 0.062,
         roughness: 0.82,
         metalness: 0.08,
+        samplingMode: 'strataHorizontal',
         cacheKey: 'cliff-strata-wall',
       }
     );
@@ -2109,13 +2883,13 @@ diffuseColor.rgb *= splatAlbedo;`
     // Step 3: Outer Sector Geological Horizon Shelf & Towering Stratified Mesas
     this.buildOuterHorizonShelf(facilityAtlasMat);
 
-    // Step 4: Crisp Low-Profile Textured 3D Landmark Foundation Decks & Flush Mitered Trim
+    // Step 4: Crisp Low-Profile Textured 3D Landmark Foundation Decks & Opinionated Bevel/Curb Trim
     this.buildLandmarkApronTrim(state, facilityAtlasMat);
 
     // Step 5: Seamless Mitered Cliff Cornice Lips (with 90° Corner Caps + Ramp Wing-Walls), Buttresses & Talus
     this.buildCliffArchitecture(state, corners, isNearNest);
 
-    // Step 6: Textured 3D Industrial Ramp Retaining Curbs, Safety-Amber Chevrons, Bollards & Deck Treads
+    // Step 6: Textured 3D Industrial Ramp Retaining Curbs, Bollards & Deck Treads
     this.buildRampArchitecture(state, corners, facilityAtlasMat);
 
     // Step 7: Dramatic 3D Escarpment Ore Craters & Organic Wild Vita-Pod Groves
@@ -2573,26 +3347,27 @@ diffuseColor.rgb *= splatAlbedo;`
   private buildOuterHorizonShelf(facilityAtlasMat: THREE.MeshStandardMaterial): void {
     const tex = getWorldTextures();
 
-    // 1. Natural basalt outer sector floor plane at y = -2.42 sampled from biomeAtlas topLeft
+    // 1. Calm volcanic-silt outer sector floor plane at y = -2.42 sampled via dual-scale stochastic calmBiomeAtlas topLeft
     const shelfSpan = 480;
     const shelfGeo = new THREE.PlaneGeometry(shelfSpan, shelfSpan, 1, 1);
     shelfGeo.rotateX(-Math.PI * 0.5);
     const uvAttr = shelfGeo.getAttribute('uv') as THREE.BufferAttribute;
-    const uvRepeats = shelfSpan * 0.14;
+    const uvRepeats = shelfSpan * 0.13;
     for (let i = 0; i < uvAttr.count; i++) {
       uvAttr.setXY(i, uvAttr.getX(i) * uvRepeats, uvAttr.getY(i) * uvRepeats);
     }
 
     const shelfMat = createToroidalAtlasMaterial(
-      tex.biomeAtlasAlbedo,
-      tex.biomeAtlasBump,
+      tex.calmBiomeAtlasAlbedo,
+      tex.calmBiomeAtlasBump,
       TOROIDAL_QUAD_ORIGINS.topLeft,
       {
-        color: 0x3b4658,
-        bumpScale: 0.04,
-        roughness: 0.94,
-        metalness: 0.06,
-        cacheKey: 'outer-basin-floor',
+        color: 0x485468,
+        bumpScale: 0.022,
+        roughness: 0.93,
+        metalness: 0.04,
+        samplingMode: 'dualRotated',
+        cacheKey: 'outer-basin-calm-silt',
       }
     );
     const shelfMesh = new THREE.Mesh(shelfGeo, shelfMat);
@@ -2600,7 +3375,7 @@ diffuseColor.rgb *= splatAlbedo;`
     shelfMesh.receiveShadow = true;
     this.staticGroup.add(shelfMesh);
 
-    // 2. Stepped diorama foundation plinth framing [0..96, 0..96] mapped into facility_atlas
+    // 2. Stepped Endfield diorama foundation plinth framing [0..96, 0..96] mapped into facility_atlas
     const plinthParts: THREE.BufferGeometry[] = [];
     const rimW = 0.95;
     const rimH = 0.36;
@@ -2608,19 +3383,19 @@ diffuseColor.rgb *= splatAlbedo;`
 
     for (let x = 0; x < MAP_SIZE; x += bayStep) {
       const nBay = createUvBoxGeometry(bayStep, rimH, rimW, {
-        py: 'plinth_pad',
-        nz: 'slate_armor',
-        pz: 'slate_armor',
-        all: 'slate_armor',
+        py: 'ivory_clean_trim',
+        nz: 'endfield_ivory',
+        pz: 'highvolt_carbon',
+        all: 'highvolt_carbon',
       });
       nBay.translate(x + bayStep * 0.5, DIORAMA_SKIRT_Y + rimH * 0.5, -rimW * 0.5);
       plinthParts.push(nBay);
 
       const sBay = createUvBoxGeometry(bayStep, rimH, rimW, {
-        py: 'plinth_pad',
-        pz: 'slate_armor',
-        nz: 'slate_armor',
-        all: 'slate_armor',
+        py: 'ivory_clean_trim',
+        pz: 'endfield_ivory',
+        nz: 'highvolt_carbon',
+        all: 'highvolt_carbon',
       });
       sBay.translate(x + bayStep * 0.5, DIORAMA_SKIRT_Y + rimH * 0.5, MAP_SIZE + rimW * 0.5);
       plinthParts.push(sBay);
@@ -2628,33 +3403,36 @@ diffuseColor.rgb *= splatAlbedo;`
 
     for (let z = 0; z < MAP_SIZE; z += bayStep) {
       const wBay = createUvBoxGeometry(rimW, rimH, bayStep, {
-        py: 'plinth_pad',
-        nx: 'slate_armor',
-        px: 'slate_armor',
-        all: 'slate_armor',
+        py: 'ivory_clean_trim',
+        nx: 'endfield_ivory',
+        px: 'highvolt_carbon',
+        all: 'highvolt_carbon',
       });
       wBay.translate(-rimW * 0.5, DIORAMA_SKIRT_Y + rimH * 0.5, z + bayStep * 0.5);
       plinthParts.push(wBay);
 
       const eBay = createUvBoxGeometry(rimW, rimH, bayStep, {
-        py: 'plinth_pad',
-        px: 'slate_armor',
-        nx: 'slate_armor',
-        all: 'slate_armor',
+        py: 'ivory_clean_trim',
+        px: 'endfield_ivory',
+        nx: 'highvolt_carbon',
+        all: 'highvolt_carbon',
       });
       eBay.translate(MAP_SIZE + rimW * 0.5, DIORAMA_SKIRT_Y + rimH * 0.5, z + bayStep * 0.5);
       plinthParts.push(eBay);
     }
 
-    // 4 corner plinth blocks
+    // 4 corner quantum-gold & carbon monument plinth blocks
     for (const [cx, cz] of [
       [-rimW * 0.5, -rimW * 0.5],
       [MAP_SIZE + rimW * 0.5, -rimW * 0.5],
       [MAP_SIZE + rimW * 0.5, MAP_SIZE + rimW * 0.5],
       [-rimW * 0.5, MAP_SIZE + rimW * 0.5],
     ]) {
-      const cBlock = createUvBoxGeometry(rimW, rimH, rimW, 'slate_armor');
-      cBlock.translate(cx, DIORAMA_SKIRT_Y + rimH * 0.5, cz);
+      const cBlock = createUvBoxGeometry(rimW * 1.06, rimH + 0.05, rimW * 1.06, {
+        py: 'gold_quantum',
+        all: 'highvolt_carbon',
+      });
+      cBlock.translate(cx, DIORAMA_SKIRT_Y + (rimH + 0.05) * 0.5, cz);
       plinthParts.push(cBlock);
     }
 
@@ -2698,10 +3476,11 @@ diffuseColor.rgb *= splatAlbedo;`
       tex.biomeAtlasBump,
       TOROIDAL_QUAD_ORIGINS.bottomRight,
       {
-        bumpScale: 0.05,
+        bumpScale: 0.052,
         roughness: 0.88,
         metalness: 0.08,
         flatShading: true,
+        samplingMode: 'strataHorizontal',
         cacheKey: 'outer-mesa-strata',
       }
     );
@@ -2737,11 +3516,11 @@ diffuseColor.rgb *= splatAlbedo;`
       mesaInst.setMatrixAt(i, this.dummyObj.matrix);
 
       if (mz < 36 && mx > 50) {
-        this.scratchColor.setRGB(0.62, 0.72, 0.85);
+        this.scratchColor.setRGB(0.64, 0.72, 0.86);
       } else if (mz < 44) {
-        this.scratchColor.setRGB(0.76, 0.66, 0.58);
+        this.scratchColor.setRGB(0.84, 0.68, 0.56);
       } else {
-        this.scratchColor.setRGB(0.52, 0.58, 0.68);
+        this.scratchColor.setRGB(0.54, 0.61, 0.72);
       }
       mesaInst.setColorAt(i, this.scratchColor);
     }
@@ -2751,9 +3530,9 @@ diffuseColor.rgb *= splatAlbedo;`
   }
 
   /**
-   * Builds crisp low-profile (y = padY + 0.014) 3D architectural foundation decks sampled from
-   * `overlayAtlas` (`foundationPad`) + flush mitered perimeter curbing mapped to `'plinth_pad'`,
-   * `'slate_armor'`, `'amber_casing'`, and `'aether_conduit'` in `facility_atlas`.
+   * Builds crisp low-profile (y = padY + 0.014) 3D Endfield architectural plaza decks sampled from
+   * `overlayAtlas` (`endfield_apron`) + opinionated division-styled bevel curbing, inner brass/ivory
+   * trim inlays, cardinal energy approach guides, and low-profile octagonal corner bollards.
    */
   private buildLandmarkApronTrim(
     state: WorldState,
@@ -2771,6 +3550,7 @@ diffuseColor.rgb *= splatAlbedo;`
       if (!inBounds(cx, cz)) continue;
 
       const isAmber = pad.accentHex === 0xf59e0b;
+      const isSpire = pad.accentHex === 0x7dd3fc;
       const padY = state.elevations[tileIdx(cx, cz)] * ELEVATION_HEIGHT;
       const x0 = pad.xMin;
       const x1 = pad.xMax + 1;
@@ -2781,8 +3561,21 @@ diffuseColor.rgb *= splatAlbedo;`
       const midX = (x0 + x1) * 0.5;
       const midZ = (z0 + z1) * 0.5;
 
-      // 1. Low-profile 3D architectural ferro-concrete foundation slab (top at padY + 0.014)
-      const trimThick = 0.16;
+      const curbTopCell = isSpire ? 'gold_quantum' : 'ivory_clean_trim';
+      const curbOuterCell = isAmber
+        ? 'foundry_corten'
+        : isSpire
+          ? 'highvolt_carbon'
+          : 'endfield_ivory';
+      const curbInnerCell = isAmber
+        ? 'corten_warm_plate'
+        : isSpire
+          ? 'ivory_clean_trim'
+          : 'highvolt_carbon';
+      const innerBevelCell = isSpire ? 'ivory_clean_trim' : 'brass_instrument_trim';
+
+      // 1. Low-profile 3D architectural Endfield apron slab (`endfield_apron` topLeft of overlayAtlas)
+      const trimThick = 0.17;
       const deckW = w - trimThick * 2;
       const deckH = h - trimThick * 2;
       const slabH = 0.044;
@@ -2795,30 +3588,40 @@ diffuseColor.rgb *= splatAlbedo;`
       }
       deckParts.push(deckSlab);
 
-      // 2. Modular 1m flush mitered perimeter curbing mapped to `'plinth_pad'` / `'slate_armor'`
-      const curbTop = padY + 0.02;
-      const curbDepth = 0.054;
+      // 2. Modular 1m beveled perimeter curbing + recessed inner brass/ivory inlay strip
+      const curbTop = padY + 0.024;
+      const curbDepth = 0.058;
       const curbCenterY = curbTop - curbDepth * 0.5;
+      const bevelW = 0.055;
 
       for (let ix = 0; ix < w; ix++) {
         const nSeg = createUvBoxGeometry(1.0, curbDepth, trimThick, {
-          py: 'plinth_pad',
-          nz: 'slate_armor',
-          pz: 'slate_armor',
-          all: 'slate_armor',
+          py: curbTopCell,
+          nz: curbOuterCell,
+          pz: curbInnerCell,
+          all: curbOuterCell,
         });
         nSeg.translate(x0 + ix + 0.5, curbCenterY, z0 + trimThick * 0.5);
         trimParts.push(nSeg);
 
         const sSeg = createUvBoxGeometry(1.0, curbDepth, trimThick, {
-          py: 'plinth_pad',
-          pz: 'slate_armor',
-          nz: 'slate_armor',
-          all: 'slate_armor',
+          py: curbTopCell,
+          pz: curbOuterCell,
+          nz: curbInnerCell,
+          all: curbOuterCell,
         });
         sSeg.translate(x0 + ix + 0.5, curbCenterY, z1 - trimThick * 0.5);
         trimParts.push(sSeg);
       }
+
+      // Inner chamfered framing strips along North & South deck edges
+      const nBevel = createUvBoxGeometry(deckW, 0.008, bevelW, innerBevelCell);
+      nBevel.translate(midX, padY + 0.016, z0 + trimThick + bevelW * 0.5);
+      trimParts.push(nBevel);
+
+      const sBevel = createUvBoxGeometry(deckW, 0.008, bevelW, innerBevelCell);
+      sBevel.translate(midX, padY + 0.016, z1 - trimThick - bevelW * 0.5);
+      trimParts.push(sBevel);
 
       const innerSpanZ = h - trimThick * 2;
       const zSteps = Math.max(1, Math.round(innerSpanZ));
@@ -2826,25 +3629,51 @@ diffuseColor.rgb *= splatAlbedo;`
       for (let iz = 0; iz < zSteps; iz++) {
         const zPos = z0 + trimThick + (iz + 0.5) * zStepLen;
         const wSeg = createUvBoxGeometry(trimThick, curbDepth, zStepLen, {
-          py: 'plinth_pad',
-          nx: 'slate_armor',
-          px: 'slate_armor',
-          all: 'slate_armor',
+          py: curbTopCell,
+          nx: curbOuterCell,
+          px: curbInnerCell,
+          all: curbOuterCell,
         });
         wSeg.translate(x0 + trimThick * 0.5, curbCenterY, zPos);
         trimParts.push(wSeg);
 
         const eSeg = createUvBoxGeometry(trimThick, curbDepth, zStepLen, {
-          py: 'plinth_pad',
-          px: 'slate_armor',
-          nx: 'slate_armor',
-          all: 'slate_armor',
+          py: curbTopCell,
+          px: curbOuterCell,
+          nx: curbInnerCell,
+          all: curbOuterCell,
         });
         eSeg.translate(x1 - trimThick * 0.5, curbCenterY, zPos);
         trimParts.push(eSeg);
       }
 
-      // Flush L-angle corner brackets mapped to `'slate_armor'` + `'aether_conduit'` / `'amber_casing'`
+      // Inner chamfered framing strips along West & East deck edges
+      const weBevelLen = Math.max(0.2, deckH - bevelW * 2);
+      const wBevel = createUvBoxGeometry(bevelW, 0.008, weBevelLen, innerBevelCell);
+      wBevel.translate(x0 + trimThick + bevelW * 0.5, padY + 0.016, midZ);
+      trimParts.push(wBevel);
+
+      const eBevel = createUvBoxGeometry(bevelW, 0.008, weBevelLen, innerBevelCell);
+      eBevel.translate(x1 - trimThick - bevelW * 0.5, padY + 0.016, midZ);
+      trimParts.push(eBevel);
+
+      // 3. Mitered L-angle corner brackets + compact octagonal Endfield corner bollards at outer vertices
+      const cornerPlateCell = isAmber
+        ? 'corten_warm_plate'
+        : isSpire
+          ? 'gold_quantum'
+          : 'endfield_ivory';
+      const bollardShaftCell = isAmber
+        ? 'foundry_corten'
+        : isSpire
+          ? 'gold_quantum'
+          : 'endfield_ivory';
+      const bollardCapCell = isAmber
+        ? 'brass_instrument_trim'
+        : isSpire
+          ? 'ivory_clean_trim'
+          : 'gold_quantum';
+
       const cornerSpecs: Array<[number, number, number, number]> = [
         [x0, z0, 1, 1],
         [x1, z0, -1, 1],
@@ -2852,55 +3681,122 @@ diffuseColor.rgb *= splatAlbedo;`
         [x0, z1, 1, -1],
       ];
       for (const [kx, kz, sxDir, szDir] of cornerSpecs) {
-        const legA = createUvBoxGeometry(0.52, 0.01, 0.16, {
-          py: 'slate_armor',
-          all: 'slate_armor',
+        const legA = createUvBoxGeometry(0.56, 0.012, 0.18, {
+          py: cornerPlateCell,
+          all: curbOuterCell,
         });
-        legA.translate(kx + sxDir * 0.26, padY + 0.018, kz + szDir * 0.08);
+        legA.translate(kx + sxDir * 0.28, padY + 0.025, kz + szDir * 0.09);
         trimParts.push(legA);
 
-        const legB = createUvBoxGeometry(0.16, 0.01, 0.36, {
-          py: 'slate_armor',
-          all: 'slate_armor',
+        const legB = createUvBoxGeometry(0.18, 0.012, 0.38, {
+          py: cornerPlateCell,
+          all: curbOuterCell,
         });
-        legB.translate(kx + sxDir * 0.08, padY + 0.018, kz + szDir * 0.26);
+        legB.translate(kx + sxDir * 0.09, padY + 0.025, kz + szDir * 0.29);
         trimParts.push(legB);
 
+        // Low-profile octagonal architectural corner marker bollard seated right on the outer vertex
+        const bx = kx + sxDir * 0.09;
+        const bz = kz + szDir * 0.09;
+
+        const bBase = createUvCylinderGeometry(
+          0.096,
+          0.108,
+          0.06,
+          8,
+          'highvolt_carbon',
+          bollardCapCell,
+          false,
+          2
+        );
+        bBase.translate(bx, padY + 0.05, bz);
+        trimParts.push(bBase);
+
+        const bShaft = createUvCylinderGeometry(
+          0.076,
+          0.084,
+          0.13,
+          8,
+          bollardShaftCell,
+          'ivory_clean_trim',
+          false,
+          2
+        );
+        bShaft.translate(bx, padY + 0.145, bz);
+        trimParts.push(bShaft);
+
         if (isAmber) {
-          const cornerPip = new THREE.BoxGeometry(0.12, 0.008, 0.12);
-          cornerPip.translate(kx + sxDir * 0.22, padY + 0.021, kz + szDir * 0.22);
+          const bGlow = new THREE.CylinderGeometry(0.078, 0.078, 0.048, 8);
+          bGlow.translate(bx, padY + 0.234, bz);
+          amberGlowParts.push(bGlow);
+
+          const cornerPip = new THREE.BoxGeometry(0.13, 0.008, 0.13);
+          cornerPip.translate(kx + sxDir * 0.25, padY + 0.022, kz + szDir * 0.25);
           amberGlowParts.push(cornerPip);
         } else {
+          const bGlow = createUvCylinderGeometry(
+            0.078,
+            0.078,
+            0.048,
+            8,
+            'aether_conduit',
+            bollardCapCell,
+            false,
+            2
+          );
+          bGlow.translate(bx, padY + 0.234, bz);
+          trimParts.push(bGlow);
+
           const cornerPip = createUvBoxGeometry(0.13, 0.008, 0.13, {
             py: 'aether_conduit',
-            all: 'slate_armor',
+            all: 'gold_quantum',
           });
-          cornerPip.translate(kx + sxDir * 0.22, padY + 0.021, kz + szDir * 0.22);
+          cornerPip.translate(kx + sxDir * 0.25, padY + 0.022, kz + szDir * 0.25);
           trimParts.push(cornerPip);
         }
+
+        const bCap = createUvCylinderGeometry(
+          0.06,
+          0.082,
+          0.038,
+          8,
+          bollardCapCell,
+          'ivory_clean_trim',
+          false,
+          2
+        );
+        bCap.translate(bx, padY + 0.277, bz);
+        trimParts.push(bCap);
       }
 
-      // Flush cardinal logistics approach guide inlays (self-illuminated `'aether_conduit'` or warm amber!)
+      // 4. Flush cardinal logistics approach guide inlays framed in ivory/gold/corten plates
       const ticks4: Array<[number, number, number, number, number]> = [
-        [midX, z0 + 0.28, 1.36, 0.11, 1],
-        [midX, z1 - 0.28, 1.36, 0.11, 1],
-        [x0 + 0.28, midZ, 0.11, 1.36, 0],
-        [x1 - 0.28, midZ, 0.11, 1.36, 0],
+        [midX, z0 + 0.31, 1.44, 0.12, 1],
+        [midX, z1 - 0.31, 1.44, 0.12, 1],
+        [x0 + 0.31, midZ, 0.12, 1.44, 0],
+        [x1 - 0.31, midZ, 0.12, 1.44, 0],
       ];
       for (const [tx, tz, tw, td, qRot] of ticks4) {
+        const framePad = createUvBoxGeometry(tw + 0.12, 0.006, td + 0.08, {
+          py: cornerPlateCell,
+          all: 'highvolt_carbon',
+        });
+        framePad.translate(tx, padY + 0.015, tz);
+        trimParts.push(framePad);
+
         if (isAmber) {
           const guide = new THREE.BoxGeometry(tw, 0.008, td);
-          guide.translate(tx, padY + 0.016, tz);
+          guide.translate(tx, padY + 0.018, tz);
           amberGlowParts.push(guide);
         } else {
           const guide = createUvBoxGeometry(
             tw,
             0.008,
             td,
-            { py: 'aether_conduit', all: 'slate_armor' },
+            { py: 'aether_conduit', all: 'gold_quantum' },
             qRot
           );
-          guide.translate(tx, padY + 0.016, tz);
+          guide.translate(tx, padY + 0.018, tz);
           trimParts.push(guide);
         }
       }
@@ -2913,10 +3809,10 @@ diffuseColor.rgb *= splatAlbedo;`
         tex.overlayAtlasBump,
         TOROIDAL_QUAD_ORIGINS.topLeft,
         {
-          bumpScale: 0.038,
-          roughness: 0.72,
-          metalness: 0.26,
-          cacheKey: 'landmark-pad-deck',
+          bumpScale: 0.042,
+          roughness: 0.64,
+          metalness: 0.28,
+          cacheKey: 'landmark-pad-endfield-apron',
         }
       );
       const deckMesh = new THREE.Mesh(deckGeo, deckMat);
@@ -2927,6 +3823,7 @@ diffuseColor.rgb *= splatAlbedo;`
     if (trimParts.length > 0) {
       const trimGeo = mergeNonIndexedGeometries(trimParts);
       const trimMesh = new THREE.Mesh(trimGeo, facilityAtlasMat);
+      trimMesh.castShadow = true;
       trimMesh.receiveShadow = true;
       this.staticGroup.add(trimMesh);
     }
@@ -2936,8 +3833,8 @@ diffuseColor.rgb *= splatAlbedo;`
       const amberMat = new THREE.MeshStandardMaterial({
         color: 0xfbbf24,
         emissive: 0xd97706,
-        emissiveIntensity: 0.68,
-        roughness: 0.3,
+        emissiveIntensity: 0.7,
+        roughness: 0.28,
         metalness: 0.25,
       });
       this.staticGroup.add(new THREE.Mesh(amberGeo, amberMat));
@@ -3043,14 +3940,16 @@ diffuseColor.rgb *= splatAlbedo;`
       const gentle = 0.03 * Math.sin(mx * 0.23 - mz * 0.19);
 
       if (elev >= 2) {
-        rimTopCol.setRGB(0.94 + gentle, 1.0 + gentle, 1.08);
-        rimBotCol.setRGB(0.76, 0.82, 0.9);
+        // Anomaly Ridge cliff lip: crisp frosted alpine slate top -> warm iron-sienna underside
+        rimTopCol.setRGB(1.02 + gentle, 1.08 + gentle, 1.16);
+        rimBotCol.setRGB(0.94, 0.78, 0.68);
       } else if (elev === 1) {
-        rimTopCol.setRGB(1.06 + gentle, 0.98 + gentle, 0.9);
-        rimBotCol.setRGB(0.84, 0.78, 0.72);
+        // Canyon -> Basin cliff lip: crisp sunlit rim -> cool basaltic slate underside
+        rimTopCol.setRGB(1.05 + gentle, 1.03 + gentle, 1.05);
+        rimBotCol.setRGB(0.74, 0.8, 0.9);
       } else {
-        rimTopCol.setRGB(0.86 + gentle, 0.9 + gentle, 0.96);
-        rimBotCol.setRGB(0.68, 0.72, 0.78);
+        rimTopCol.setRGB(0.9 + gentle, 0.95 + gentle, 1.02);
+        rimBotCol.setRGB(0.66, 0.72, 0.82);
       }
 
       for (let k = 0; k < 4; k++) {
@@ -3250,9 +4149,10 @@ diffuseColor.rgb *= splatAlbedo;`
         TOROIDAL_QUAD_ORIGINS.bottomRight,
         {
           vertexColors: true,
-          bumpScale: 0.04,
+          bumpScale: 0.042,
           roughness: 0.84,
           metalness: 0.1,
+          samplingMode: 'strataHorizontal',
           cacheKey: 'cliff-cornice-rim',
         }
       );
@@ -3304,9 +4204,9 @@ diffuseColor.rgb *= splatAlbedo;`
         buttressInst.setMatrixAt(i, this.dummyObj.matrix);
 
         if (e.elev >= 2) {
-          this.scratchColor.setRGB(0.84, 0.9, 0.98);
+          this.scratchColor.setRGB(0.92, 0.82, 0.78);
         } else {
-          this.scratchColor.setRGB(0.94, 0.88, 0.82);
+          this.scratchColor.setRGB(0.74, 0.8, 0.9);
         }
         buttressInst.setColorAt(i, this.scratchColor);
       }
@@ -3351,9 +4251,9 @@ diffuseColor.rgb *= splatAlbedo;`
         talusInst.setMatrixAt(i, this.dummyObj.matrix);
 
         if (e.elev >= 2) {
-          this.scratchColor.setRGB(0.8, 0.86, 0.94);
+          this.scratchColor.setRGB(0.86, 0.76, 0.72);
         } else {
-          this.scratchColor.setRGB(0.88, 0.82, 0.76);
+          this.scratchColor.setRGB(0.68, 0.74, 0.84);
         }
         talusInst.setColorAt(i, this.scratchColor);
       }
@@ -3364,8 +4264,8 @@ diffuseColor.rgb *= splatAlbedo;`
   }
 
   /**
-   * Builds per-face atlas-mapped 3D industrial ramp retaining curbs (`hazard_bumper` + `steel_ribbing`),
-   * corner guide bollards (`amber_casing` / `hazard_bumper` / `louver_vent`), and anti-slip deck tread ribs.
+   * Builds per-face atlas-mapped 3D Endfield industrial ramp retaining curbs,
+   * corner guide bollards, and brass-edged anti-slip steel deck tread ribs.
    */
   private buildRampArchitecture(
     state: WorldState,
@@ -3537,9 +4437,9 @@ diffuseColor.rgb *= splatAlbedo;`
     if (treads.length > 0) {
       const treadGeo = createUvBoxGeometry(1.0, 0.024, 0.11, {
         py: 'steel_ribbing',
-        pz: 'hazard_bumper',
-        nz: 'hazard_bumper',
-        all: 'slate_armor',
+        pz: 'brass_instrument_trim',
+        nz: 'brass_instrument_trim',
+        all: 'highvolt_carbon',
       });
       const treadInst = new THREE.InstancedMesh(treadGeo, facilityAtlasMat, treads.length);
       treadInst.receiveShadow = true;
@@ -4170,6 +5070,32 @@ diffuseColor.rgb *= splatAlbedo;`
     }
     const ridgeSprouts: SproutSeed[] = [];
 
+    let spireCx = 76.0;
+    let spireCz = 18.0;
+    for (const b of Object.values(state.buildings)) {
+      if (b.type === 'orbital_spire') {
+        spireCx = b.x + b.w * 0.5;
+        spireCz = b.z + b.h * 0.5;
+      }
+    }
+
+    const distToSeg = (
+      px: number,
+      pz: number,
+      ax: number,
+      az: number,
+      bx: number,
+      bz: number
+    ): number => {
+      const vx = bx - ax;
+      const vz = bz - az;
+      const wx = px - ax;
+      const wz = pz - az;
+      const len2 = vx * vx + vz * vz;
+      const h = len2 > 1e-5 ? THREE.MathUtils.clamp((wx * vx + wz * vz) / len2, 0, 1) : 0;
+      return Math.hypot(wx - vx * h, wz - vz * h);
+    };
+
     for (let z = 1; z < MAP_SIZE - 1; z++) {
       for (let x = 1; x < MAP_SIZE - 1; x++) {
         const idx = tileIdx(x, z);
@@ -4200,7 +5126,8 @@ diffuseColor.rgb *= splatAlbedo;`
         const wy = this.sampleSurfaceHeight(state, wx, wz);
 
         if (elev === 0) {
-          const chance = nearCliffOrVita ? 0.14 : clusterWave > 0.36 ? 0.045 : 0.008;
+          // Keep smooth_silt open buildable Basin flats calm & clean; cluster moss tufts along cliff toes & Vita groves
+          const chance = nearCliffOrVita ? 0.155 : clusterWave > 0.48 ? 0.022 : 0.003;
           if (h1 < chance) {
             this.floraSeeds.push({
               tileIndex: idx,
@@ -4219,7 +5146,16 @@ diffuseColor.rgb *= splatAlbedo;`
             floraColors.push(this.scratchColor.r, this.scratchColor.g, this.scratchColor.b);
           }
         } else if (elev === 1) {
-          const chance = nearCliffOrVita ? 0.11 : clusterWave > 0.4 ? 0.038 : 0.006;
+          // Keep sweeping SW-to-NE sand_drift crests uncluttered; cluster dry sage along terracotta rock shelves & cliffs
+          const windAcross = wx * 0.616 + wz * 0.788;
+          const inSandCrest = Math.sin(windAcross * 0.34) > 0.35 && !nearCliffOrVita;
+          const chance = nearCliffOrVita
+            ? 0.12
+            : inSandCrest
+              ? 0.002
+              : clusterWave > 0.38
+                ? 0.036
+                : 0.006;
           if (h1 < chance) {
             this.floraSeeds.push({
               tileIndex: idx,
@@ -4238,15 +5174,27 @@ diffuseColor.rgb *= splatAlbedo;`
             floraColors.push(this.scratchColor.r, this.scratchColor.g, this.scratchColor.b);
           }
         } else if (elev >= 2) {
-          // Small ambient Aether crystal sprouts along Anomaly Ridge
-          const chance = nearCliffOrVita ? 0.08 : clusterWave > 0.42 ? 0.035 : 0.006;
+          // Channel 3D Aether crystal sprouts along the 4 converging tectonic ley-lines feeding Orbital Spire
+          const warpX = wx + Math.sin(wx * 0.16 + wz * 0.13) * 1.4;
+          const warpZ = wz + Math.cos(wx * 0.14 - wz * 0.17) * 1.4;
+          const dLey = Math.min(
+            distToSeg(warpX, warpZ, 65.5, 24.5, spireCx, spireCz),
+            distToSeg(warpX, warpZ, 58.5, 24.2, 65.5, 24.5),
+            distToSeg(warpX, warpZ, 85.5, 25.5, spireCx, spireCz),
+            distToSeg(warpX, warpZ, 92.5, 28.5, 85.5, 25.5),
+            distToSeg(warpX, warpZ, 65.5, 6.5, spireCx, spireCz),
+            distToSeg(warpX, warpZ, 88.5, 5.5, spireCx, spireCz),
+            Math.max(0, Math.hypot(warpX - spireCx, warpZ - spireCz) - 5.2)
+          );
+          const onLeyLine = dLey < 2.6;
+          const chance = onLeyLine ? 0.135 : nearCliffOrVita ? 0.025 : 0.0025;
           if (h1 < chance) {
             ridgeSprouts.push({
               wx,
               wy,
               wz,
               yaw: h2 * Math.PI * 2,
-              scale: 0.65 + h2 * 0.5,
+              scale: (onLeyLine ? 0.74 : 0.58) + h2 * 0.48,
               tint: h2,
             });
           }

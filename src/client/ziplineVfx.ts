@@ -257,10 +257,21 @@ interface VfxSharedAssets {
   atlasSlateBoxGeo: THREE.BoxGeometry;
   atlasAmberBoxGeo: THREE.BoxGeometry;
   atlasPlinthBoxGeo: THREE.BoxGeometry;
+  atlasIvoryBoxGeo: THREE.BoxGeometry;
+  atlasIvoryTrimBoxGeo: THREE.BoxGeometry;
+  atlasExpeditionWeaveBoxGeo: THREE.BoxGeometry;
+  atlasHighvoltBoxGeo: THREE.BoxGeometry;
+  atlasStealthBoxGeo: THREE.BoxGeometry;
+  atlasVermilionHazardBoxGeo: THREE.BoxGeometry;
+  atlasBrassBoxGeo: THREE.BoxGeometry;
   atlasSteelCylGeo: THREE.CylinderGeometry;
   atlasAmberCylGeo: THREE.CylinderGeometry;
+  atlasBrassCylGeo: THREE.CylinderGeometry;
+  atlasStealthCylGeo: THREE.CylinderGeometry;
+  atlasExpeditionWeaveCylGeo: THREE.CylinderGeometry;
   atlasCopperCylGeo: THREE.CylinderGeometry;
   atlasSlateSphereGeo: THREE.SphereGeometry;
+  atlasIvorySphereGeo: THREE.SphereGeometry;
 
   pioneerPelvisGeo: THREE.BoxGeometry;
   pioneerThighGeo: THREE.BoxGeometry;
@@ -268,9 +279,13 @@ interface VfxSharedAssets {
   pioneerBootGeo: THREE.BoxGeometry;
   pioneerCuirassGeo: THREE.BoxGeometry;
   pioneerChestPlateGeo: THREE.BoxGeometry;
+  pioneerCoatFlapGeo: THREE.BoxGeometry;
+  pioneerTabardGeo: THREE.BoxGeometry;
   pioneerPauldronGeo: THREE.BoxGeometry;
   pioneerPauldronTrimGeo: THREE.BoxGeometry;
   pioneerBackpackGeo: THREE.BoxGeometry;
+  pioneerPackTelemetryGeo: THREE.PlaneGeometry;
+  pioneerPackCellGeo: THREE.CylinderGeometry;
   pioneerPackRollGeo: THREE.CylinderGeometry;
   pioneerCarbineReceiverGeo: THREE.BoxGeometry;
   pioneerCarbineHandguardGeo: THREE.BoxGeometry;
@@ -282,6 +297,7 @@ interface VfxSharedAssets {
   adaChestBezelGeo: THREE.BoxGeometry;
   adaTelemetryQuadGeo: THREE.PlaneGeometry;
   adaRearPackGeo: THREE.BoxGeometry;
+  adaThrusterSkirtGeo: THREE.CylinderGeometry;
   adaThrusterBellGeo: THREE.CylinderGeometry;
   adaHeadShellGeo: THREE.BoxGeometry;
   adaCrownBandGeo: THREE.BoxGeometry;
@@ -295,6 +311,9 @@ interface VfxSharedAssets {
   gridDroneFuselageGeo: THREE.BoxGeometry;
   gridDroneCanopyGeo: THREE.BoxGeometry;
   gridDroneBellyGeo: THREE.BoxGeometry;
+  gridDroneCanardGeo: THREE.BoxGeometry;
+  gridDroneStabilizerFinGeo: THREE.BoxGeometry;
+  gridDroneRotorDuctGeo: THREE.CylinderGeometry;
   gridDroneWingletGeo: THREE.BoxGeometry;
 
   // Semantic Atlas-UV Mapped Corruption Creature & Nest Geometries
@@ -306,6 +325,8 @@ interface VfxSharedAssets {
   chitinBevelDiscGeo: THREE.CylinderGeometry;
   chitinOctCylGeo: THREE.CylinderGeometry;
   magmaMoundGeo: THREE.CylinderGeometry;
+  magmaSphereGeo: THREE.SphereGeometry;
+  magmaOctGeo: THREE.OctahedronGeometry;
   miteBrowGeo: THREE.BoxGeometry;
   wardenLowerMonolithGeo: THREE.CylinderGeometry;
   wardenHelmGeo: THREE.CylinderGeometry;
@@ -313,11 +334,14 @@ interface VfxSharedAssets {
   wardenShieldGlacisGeo: THREE.BoxGeometry;
   wardenConduitGeo: THREE.CylinderGeometry;
 
-  // Shared Atlas-Backed PBR Materials + Calibrated Glow/UI Materials
+  // Shared 32-Cell Atlas-Backed PBR Materials + Calibrated Glow/UI Materials
   atlasArmorMat: THREE.MeshStandardMaterial;
   atlasCeramicMat: THREE.MeshStandardMaterial;
+  atlasBrassMat: THREE.MeshStandardMaterial;
+  atlasStealthDoubleMat: THREE.MeshStandardMaterial;
   atlasDarkMat: THREE.MeshStandardMaterial;
   chitinAtlasMat: THREE.MeshStandardMaterial;
+  magmaAtlasMat: THREE.MeshStandardMaterial;
 
   steelMat: THREE.MeshStandardMaterial;
   botJetMat: THREE.MeshStandardMaterial;
@@ -382,7 +406,7 @@ function createVfxAssets(): VfxSharedAssets {
     spikeCone: new THREE.ConeGeometry(0.24, 1.35, 5),
     ringFlat,
     ringThin,
-    wardenTorusGeo: new THREE.TorusGeometry(0.45, 0.026, 8, 28),
+    wardenTorusGeo: new THREE.TorusGeometry(0.41, 0.022, 8, 32),
     hoverTorusGeo: new THREE.TorusGeometry(0.23, 0.028, 8, 24),
     pingPillarGeo: createFeatheredPingPillarGeometry(),
     rotorDiscGeo: new THREE.CylinderGeometry(0.16, 0.16, 0.012, 14),
@@ -392,6 +416,23 @@ function createVfxAssets(): VfxSharedAssets {
     atlasSlateBoxGeo: createUvBoxGeometry(1, 1, 1, 'slate_armor'),
     atlasAmberBoxGeo: createUvBoxGeometry(1, 1, 1, 'amber_casing'),
     atlasPlinthBoxGeo: createUvBoxGeometry(1, 1, 1, 'plinth_pad'),
+    atlasIvoryBoxGeo: createUvBoxGeometry(1, 1, 1, 'endfield_ivory'),
+    atlasIvoryTrimBoxGeo: createUvBoxGeometry(1, 1, 1, 'ivory_clean_trim'),
+    atlasExpeditionWeaveBoxGeo: createUvBoxGeometry(
+      1,
+      1,
+      1,
+      'pioneer_expedition_weave'
+    ),
+    atlasHighvoltBoxGeo: createUvBoxGeometry(1, 1, 1, 'highvolt_carbon'),
+    atlasStealthBoxGeo: createUvBoxGeometry(1, 1, 1, 'carbon_stealth_plate'),
+    atlasVermilionHazardBoxGeo: createUvBoxGeometry(
+      1,
+      1,
+      1,
+      'vermilion_hazard_trim'
+    ),
+    atlasBrassBoxGeo: createUvBoxGeometry(1, 1, 1, 'brass_instrument_trim'),
     atlasSteelCylGeo: createUvCylinderGeometry(
       1,
       1,
@@ -412,6 +453,36 @@ function createVfxAssets(): VfxSharedAssets {
       false,
       2
     ),
+    atlasBrassCylGeo: createUvCylinderGeometry(
+      1,
+      1,
+      1,
+      10,
+      'brass_instrument_trim',
+      'brass_instrument_trim',
+      false,
+      2
+    ),
+    atlasStealthCylGeo: createUvCylinderGeometry(
+      1,
+      1,
+      1,
+      10,
+      'carbon_stealth_plate',
+      'carbon_stealth_plate',
+      false,
+      2
+    ),
+    atlasExpeditionWeaveCylGeo: createUvCylinderGeometry(
+      1,
+      1,
+      1,
+      10,
+      'pioneer_expedition_weave',
+      'carbon_stealth_plate',
+      false,
+      2
+    ),
     atlasCopperCylGeo: createUvCylinderGeometry(
       1,
       1,
@@ -424,209 +495,296 @@ function createVfxAssets(): VfxSharedAssets {
     ),
     atlasSlateSphereGeo: remapGeometryToAtlasCell(
       new THREE.SphereGeometry(1, 14, 12),
-      'slate_armor',
+      'carbon_stealth_plate',
+      true
+    ),
+    atlasIvorySphereGeo: remapGeometryToAtlasCell(
+      new THREE.SphereGeometry(1, 14, 12),
+      'endfield_ivory',
       true
     ),
 
-    // Real-dimension Pioneer Exosuit UV geometries
+    // Real-dimension Pioneer Exosuit UV geometries (Endfield Expedition Silhouette)
     pioneerPelvisGeo: createUvBoxGeometry(0.3, 0.12, 0.2, {
-      all: 'slate_armor',
-      pz: 'steel_ribbing',
+      all: 'pioneer_expedition_weave',
+      ny: 'carbon_stealth_plate',
     }),
-    pioneerThighGeo: createUvBoxGeometry(0.14, 0.25, 0.155, 'slate_armor'),
+    pioneerThighGeo: createUvBoxGeometry(
+      0.14,
+      0.25,
+      0.155,
+      'pioneer_expedition_weave'
+    ),
     pioneerShinGeo: createUvBoxGeometry(0.125, 0.22, 0.14, {
-      all: 'slate_armor',
-      pz: 'steel_ribbing',
+      all: 'carbon_stealth_plate',
+      pz: 'highvolt_carbon',
     }),
     pioneerBootGeo: createUvBoxGeometry(0.15, 0.105, 0.23, {
-      all: 'slate_armor',
-      py: 'roof_hatch',
-      ny: 'hazard_bumper',
+      all: 'carbon_stealth_plate',
+      py: 'carbon_stealth_plate',
+      ny: 'vermilion_hazard_trim',
     }),
     pioneerCuirassGeo: createUvBoxGeometry(0.34, 0.3, 0.22, {
-      px: 'louver_vent',
-      nx: 'louver_vent',
-      py: 'roof_hatch',
-      ny: 'slate_armor',
-      pz: 'slate_armor',
-      nz: 'steel_ribbing',
+      px: 'ivory_clean_trim',
+      nx: 'ivory_clean_trim',
+      py: 'endfield_ivory_roof',
+      ny: 'carbon_stealth_plate',
+      pz: 'endfield_ivory',
+      nz: 'endfield_ivory',
     }),
     pioneerChestPlateGeo: createUvBoxGeometry(0.28, 0.21, 0.065, {
-      pz: 'plinth_pad',
-      all: 'slate_armor',
+      pz: 'endfield_ivory',
+      all: 'ivory_clean_trim',
+    }),
+    pioneerCoatFlapGeo: createUvBoxGeometry(0.038, 0.22, 0.185, {
+      px: 'endfield_ivory',
+      nx: 'endfield_ivory',
+      pz: 'ivory_clean_trim',
+      nz: 'ivory_clean_trim',
+      py: 'ivory_clean_trim',
+      ny: 'brass_instrument_trim',
+    }),
+    pioneerTabardGeo: createUvBoxGeometry(0.155, 0.22, 0.024, {
+      all: 'ivory_clean_trim',
+      ny: 'brass_instrument_trim',
     }),
     pioneerPauldronGeo: createUvBoxGeometry(0.135, 0.125, 0.2, {
-      py: 'plinth_pad',
-      all: 'slate_armor',
+      py: 'ivory_clean_trim',
+      all: 'ivory_clean_trim',
     }),
     pioneerPauldronTrimGeo: createUvBoxGeometry(
       0.145,
       0.03,
       0.21,
-      'amber_casing'
+      'brass_instrument_trim'
     ),
     pioneerBackpackGeo: createUvBoxGeometry(0.28, 0.36, 0.155, {
-      nz: 'aether_conduit',
-      px: 'louver_vent',
-      nx: 'louver_vent',
-      py: 'roof_hatch',
-      ny: 'slate_armor',
-      pz: 'slate_armor',
+      nz: 'highvolt_carbon',
+      px: 'highvolt_carbon',
+      nx: 'highvolt_carbon',
+      py: 'endfield_ivory_roof',
+      ny: 'carbon_stealth_plate',
+      pz: 'carbon_stealth_plate',
     }),
+    pioneerPackTelemetryGeo: createAtlasQuadGeometry(
+      0.155,
+      0.1,
+      'telemetry_screen'
+    ),
+    pioneerPackCellGeo: createUvCylinderGeometry(
+      0.036,
+      0.036,
+      0.155,
+      10,
+      'aether_conduit',
+      'brass_instrument_trim',
+      false,
+      1
+    ),
     pioneerPackRollGeo: createUvCylinderGeometry(
       0.052,
       0.052,
       0.26,
       10,
-      'steel_ribbing',
-      'amber_casing',
+      'pioneer_expedition_weave',
+      'brass_instrument_trim',
       false,
       1
     ),
     pioneerCarbineReceiverGeo: createUvBoxGeometry(0.076, 0.105, 0.34, {
-      px: 'steel_ribbing',
-      nx: 'steel_ribbing',
-      py: 'slate_armor',
-      ny: 'slate_armor',
-      pz: 'louver_vent',
-      nz: 'slate_armor',
+      px: 'endfield_ivory',
+      nx: 'endfield_ivory',
+      py: 'ivory_clean_trim',
+      ny: 'carbon_stealth_plate',
+      pz: 'brass_instrument_trim',
+      nz: 'carbon_stealth_plate',
     }),
     pioneerCarbineHandguardGeo: createUvBoxGeometry(0.084, 0.075, 0.17, {
       px: 'aether_conduit',
       nx: 'aether_conduit',
-      all: 'slate_armor',
+      all: 'highvolt_carbon',
     }),
 
-    // Real-dimension ADA-7 Automaton UV geometries (telemetry_screen chest + steel_ribbing/slate_armor + hazard_bumper)
+    // Real-dimension ADA-7 Automaton UV geometries (Command Division Endfield Ceramic-Ivory, Brushed Brass & Obsidian)
     adaCoreHullGeo: createUvCylinderGeometry(
       0.245,
       0.245,
       0.34,
       8,
-      'steel_ribbing',
-      'roof_hatch',
+      'endfield_ivory',
+      'endfield_ivory_roof',
       false,
       2
     ),
     adaTopDomeGeo: remapGeometryToAtlasCell(
       new THREE.SphereGeometry(0.225, 14, 10),
-      'plinth_pad',
+      'ivory_clean_trim',
       true
     ),
-    adaSideCowlGeo: createUvBoxGeometry(0.065, 0.22, 0.24, {
-      px: 'slate_armor',
-      nx: 'slate_armor',
-      py: 'roof_hatch',
-      ny: 'slate_armor',
-      pz: 'louver_vent',
-      nz: 'louver_vent',
+    adaSideCowlGeo: createUvBoxGeometry(0.068, 0.22, 0.24, {
+      px: 'endfield_ivory',
+      nx: 'endfield_ivory',
+      py: 'ivory_clean_trim',
+      ny: 'carbon_stealth_plate',
+      pz: 'ivory_clean_trim',
+      nz: 'highvolt_carbon',
     }),
     adaWaistBumperGeo: createUvCylinderGeometry(
       0.268,
       0.268,
       0.082,
       8,
-      'hazard_bumper',
-      'amber_casing',
+      'brass_instrument_trim',
+      'carbon_stealth_plate',
       false,
       2
     ),
-    adaChestBezelGeo: createUvBoxGeometry(0.185, 0.135, 0.052, {
+    adaChestBezelGeo: createUvBoxGeometry(0.19, 0.14, 0.052, {
       pz: 'telemetry_screen',
-      all: 'slate_armor',
+      py: 'brass_instrument_trim',
+      ny: 'brass_instrument_trim',
+      all: 'carbon_stealth_plate',
     }),
     adaTelemetryQuadGeo: createAtlasQuadGeometry(
-      0.16,
-      0.11,
+      0.162,
+      0.112,
       'telemetry_screen'
     ),
     adaRearPackGeo: createUvBoxGeometry(0.22, 0.24, 0.11, {
       nz: 'aether_conduit',
-      px: 'louver_vent',
-      nx: 'louver_vent',
-      py: 'roof_hatch',
-      ny: 'slate_armor',
-      pz: 'slate_armor',
+      px: 'highvolt_carbon',
+      nx: 'highvolt_carbon',
+      py: 'endfield_ivory_roof',
+      ny: 'carbon_stealth_plate',
+      pz: 'carbon_stealth_plate',
     }),
-    adaThrusterBellGeo: createUvCylinderGeometry(
-      0.13,
-      0.16,
-      0.14,
+    adaThrusterSkirtGeo: createUvCylinderGeometry(
+      0.215,
+      0.255,
+      0.15,
       8,
-      'louver_vent',
-      'slate_armor',
+      'carbon_stealth_plate',
+      'carbon_stealth_plate',
+      false,
+      2
+    ),
+    adaThrusterBellGeo: createUvCylinderGeometry(
+      0.125,
+      0.155,
+      0.11,
+      8,
+      'highvolt_carbon',
+      'carbon_stealth_plate',
       false,
       2
     ),
     adaHeadShellGeo: createUvBoxGeometry(0.32, 0.2, 0.26, {
-      px: 'slate_armor',
-      nx: 'slate_armor',
-      py: 'roof_hatch',
-      ny: 'slate_armor',
-      pz: 'slate_armor',
-      nz: 'louver_vent',
+      px: 'endfield_ivory',
+      nx: 'endfield_ivory',
+      py: 'endfield_ivory_roof',
+      ny: 'carbon_stealth_plate',
+      pz: 'ivory_clean_trim',
+      nz: 'endfield_ivory',
     }),
-    adaCrownBandGeo: createUvBoxGeometry(0.12, 0.03, 0.27, 'amber_casing'),
-    adaEarBladeGeo: createUvBoxGeometry(0.038, 0.2, 0.066, 'plinth_pad'),
+    adaCrownBandGeo: createUvBoxGeometry(
+      0.13,
+      0.032,
+      0.272,
+      'brass_instrument_trim'
+    ),
+    adaEarBladeGeo: createUvBoxGeometry(0.04, 0.205, 0.072, {
+      px: 'gold_quantum',
+      nx: 'gold_quantum',
+      pz: 'brass_instrument_trim',
+      nz: 'brass_instrument_trim',
+      py: 'brass_instrument_trim',
+      ny: 'carbon_stealth_plate',
+    }),
     adaArmStrutGeo: createUvBoxGeometry(0.068, 0.068, 0.22, {
-      all: 'amber_casing',
-      ny: 'hazard_bumper',
+      px: 'ivory_clean_trim',
+      nx: 'ivory_clean_trim',
+      py: 'ivory_clean_trim',
+      ny: 'carbon_stealth_plate',
+      pz: 'brass_instrument_trim',
+      nz: 'carbon_stealth_plate',
     }),
     adaBlasterShroudGeo: createUvBoxGeometry(0.095, 0.1, 0.26, {
-      px: 'slate_armor',
-      nx: 'slate_armor',
-      py: 'steel_ribbing',
-      ny: 'slate_armor',
-      pz: 'louver_vent',
-      nz: 'slate_armor',
+      px: 'endfield_ivory',
+      nx: 'endfield_ivory',
+      py: 'ivory_clean_trim',
+      ny: 'carbon_stealth_plate',
+      pz: 'highvolt_carbon',
+      nz: 'carbon_stealth_plate',
     }),
 
-    // Real-dimension Personal & AIC Grid Drone UV geometries
+    // Real-dimension Personal & High-Visibility Two-Tone AIC Grid Drone UV geometries
     personalDroneCoreGeo: createUvCylinderGeometry(
       0.18,
       0.18,
       0.1,
       8,
-      'aether_conduit',
-      'slate_armor',
+      'cobalt_robotics',
+      'cobalt_clean_plate',
       false,
       2
     ),
     personalDroneCapGeo: remapGeometryToAtlasCell(
       new THREE.SphereGeometry(0.14, 12, 10),
-      'roof_hatch',
+      'endfield_ivory_roof',
       true
     ),
     personalDroneWingletGeo: createUvBoxGeometry(
       0.22,
       0.026,
       0.11,
-      'plinth_pad'
+      'ivory_clean_trim'
     ),
-    gridDroneFuselageGeo: createUvBoxGeometry(0.24, 0.11, 0.38, {
-      py: 'amber_casing',
-      px: 'amber_casing',
-      nx: 'amber_casing',
-      ny: 'hazard_bumper',
-      pz: 'telemetry_screen',
-      nz: 'aether_conduit',
+    gridDroneFuselageGeo: createUvBoxGeometry(0.25, 0.115, 0.39, {
+      py: 'endfield_ivory_roof',
+      px: 'endfield_ivory',
+      nx: 'endfield_ivory',
+      ny: 'carbon_stealth_plate',
+      pz: 'vermilion_hazard_trim',
+      nz: 'vermilion_hazard_trim',
     }),
-    gridDroneCanopyGeo: createUvBoxGeometry(0.18, 0.06, 0.24, {
-      py: 'roof_hatch',
-      px: 'slate_armor',
-      nx: 'slate_armor',
-      pz: 'slate_armor',
-      nz: 'louver_vent',
-      ny: 'slate_armor',
+    gridDroneCanopyGeo: createUvBoxGeometry(0.185, 0.062, 0.25, {
+      py: 'endfield_ivory_roof',
+      px: 'ivory_clean_trim',
+      nx: 'ivory_clean_trim',
+      pz: 'ivory_clean_trim',
+      nz: 'vermilion_hazard_trim',
+      ny: 'carbon_stealth_plate',
     }),
-    gridDroneBellyGeo: createUvBoxGeometry(0.2, 0.055, 0.3, {
+    gridDroneBellyGeo: createUvBoxGeometry(0.205, 0.056, 0.31, {
       ny: 'aether_conduit',
-      all: 'slate_armor',
+      all: 'carbon_stealth_plate',
     }),
-    gridDroneWingletGeo: createUvBoxGeometry(0.22, 0.025, 0.12, {
-      py: 'amber_casing',
-      ny: 'amber_casing',
-      all: 'hazard_bumper',
+    gridDroneCanardGeo: createUvBoxGeometry(
+      0.31,
+      0.024,
+      0.072,
+      'vermilion_hazard_trim'
+    ),
+    gridDroneStabilizerFinGeo: createUvBoxGeometry(
+      0.028,
+      0.095,
+      0.115,
+      'vermilion_hazard_trim'
+    ),
+    gridDroneRotorDuctGeo: createUvCylinderGeometry(
+      0.168,
+      0.162,
+      0.048,
+      12,
+      'carbon_stealth_plate',
+      'carbon_stealth_plate',
+      true,
+      2
+    ),
+    gridDroneWingletGeo: createUvBoxGeometry(0.23, 0.026, 0.125, {
+      py: 'vermilion_hazard_trim',
+      ny: 'vermilion_hazard_trim',
+      all: 'highvolt_carbon',
     }),
 
     // Corruption Creature & Nest semantic UV-mapped geometries ('corruption_chitin', 'corruption_magma', 'aether_conduit')
@@ -663,6 +821,16 @@ function createVfxAssets(): VfxSharedAssets {
       2
     ),
     magmaMoundGeo,
+    magmaSphereGeo: remapGeometryToAtlasCell(
+      new THREE.SphereGeometry(1, 14, 12),
+      'corruption_magma',
+      true
+    ),
+    magmaOctGeo: remapGeometryToAtlasCell(
+      new THREE.OctahedronGeometry(1, 0),
+      'corruption_magma',
+      true
+    ),
     miteBrowGeo: createUvBoxGeometry(0.28, 0.075, 0.12, 'corruption_chitin'),
     wardenLowerMonolithGeo,
     wardenHelmGeo: createUvCylinderGeometry(
@@ -692,7 +860,7 @@ function createVfxAssets(): VfxSharedAssets {
     wardenConduitGeo: createUvCylinderGeometry(
       0.042,
       0.042,
-      0.28,
+      0.12,
       8,
       'aether_conduit',
       'aether_conduit',
@@ -700,54 +868,88 @@ function createVfxAssets(): VfxSharedAssets {
       1
     ),
 
-    // Shared 16-Cell Atlas PBR Materials
+    // Shared 32-Cell Atlas PBR Materials (calibrated for crisp contrast & zero HDR bloom blowout)
     atlasArmorMat: new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: 0xf8f6f2,
       map: tex.facilityAtlasAlbedo,
       bumpMap: tex.facilityAtlasBump,
-      bumpScale: 0.03,
+      bumpScale: 0.028,
       roughnessMap: tex.facilityAtlasRoughness,
-      roughness: 0.95,
-      metalness: 0.35,
+      roughness: 0.94,
+      metalness: 0.32,
       emissiveMap: tex.facilityAtlasEmissive,
       emissive: new THREE.Color(0xffffff),
       emissiveIntensity: 0.9,
     }),
     atlasCeramicMat: new THREE.MeshStandardMaterial({
-      color: 0xd4e0ec,
+      color: 0xf3efe6,
       map: tex.facilityAtlasAlbedo,
       bumpMap: tex.facilityAtlasBump,
-      bumpScale: 0.024,
+      bumpScale: 0.022,
       roughnessMap: tex.facilityAtlasRoughness,
       roughness: 0.96,
-      metalness: 0.3,
+      metalness: 0.18,
       emissiveMap: tex.facilityAtlasEmissive,
       emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: 0.88,
+      emissiveIntensity: 0.85,
+    }),
+    atlasBrassMat: new THREE.MeshStandardMaterial({
+      color: 0xffeec8,
+      map: tex.facilityAtlasAlbedo,
+      bumpMap: tex.facilityAtlasBump,
+      bumpScale: 0.026,
+      roughnessMap: tex.facilityAtlasRoughness,
+      roughness: 0.78,
+      metalness: 0.66,
+      emissiveMap: tex.facilityAtlasEmissive,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.92,
+    }),
+    atlasStealthDoubleMat: new THREE.MeshStandardMaterial({
+      color: 0xf8f6f2,
+      map: tex.facilityAtlasAlbedo,
+      bumpMap: tex.facilityAtlasBump,
+      bumpScale: 0.028,
+      roughnessMap: tex.facilityAtlasRoughness,
+      roughness: 0.95,
+      metalness: 0.34,
+      side: THREE.DoubleSide,
     }),
     atlasDarkMat: new THREE.MeshStandardMaterial({
-      color: 0x5c6b7c,
+      color: 0x626c78,
       map: tex.facilityAtlasAlbedo,
       bumpMap: tex.facilityAtlasBump,
       bumpScale: 0.03,
       roughnessMap: tex.facilityAtlasRoughness,
-      roughness: 0.98,
+      roughness: 0.96,
       metalness: 0.38,
       emissiveMap: tex.facilityAtlasEmissive,
       emissive: new THREE.Color(0xffffff),
       emissiveIntensity: 0.85,
     }),
     chitinAtlasMat: new THREE.MeshStandardMaterial({
-      color: 0xd8d0d4,
+      color: 0x9e949a,
       map: tex.facilityAtlasAlbedo,
       bumpMap: tex.facilityAtlasBump,
-      bumpScale: 0.045,
+      bumpScale: 0.05,
       roughnessMap: tex.facilityAtlasRoughness,
-      roughness: 0.92,
-      metalness: 0.42,
+      roughness: 0.86,
+      metalness: 0.48,
       emissiveMap: tex.facilityAtlasEmissive,
-      emissive: new THREE.Color(0xff2a4b),
-      emissiveIntensity: 0.95,
+      emissive: new THREE.Color(0xe11d48),
+      emissiveIntensity: 0.72,
+    }),
+    magmaAtlasMat: new THREE.MeshStandardMaterial({
+      color: 0xfbe7eb,
+      map: tex.facilityAtlasAlbedo,
+      bumpMap: tex.facilityAtlasBump,
+      bumpScale: 0.046,
+      roughnessMap: tex.facilityAtlasRoughness,
+      roughness: 0.88,
+      metalness: 0.34,
+      emissiveMap: tex.facilityAtlasEmissive,
+      emissive: new THREE.Color(0xd91b42),
+      emissiveIntensity: 0.82,
     }),
 
     steelMat: new THREE.MeshStandardMaterial({
@@ -832,34 +1034,37 @@ function createVfxAssets(): VfxSharedAssets {
       side: THREE.DoubleSide,
     }),
     amberRotorBlurMat: new THREE.MeshBasicMaterial({
-      color: 0xfcd34d,
+      color: 0xfbbf24,
       transparent: true,
-      opacity: 0.25,
+      opacity: 0.28,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
 
-    // Deep Visceral Blood-Crimson Accents (0.72-1.04 emissive, ZERO pink/purple)
+    // Faceted Deep Crimson-Rose Corruption Accents (prevents ACES Filmic orange skew & contrasts against Ferrium)
     crimsonGlowMat: new THREE.MeshStandardMaterial({
       color: 0xbe123c,
       emissive: 0x9f1239,
-      emissiveIntensity: 0.82,
-      roughness: 0.32,
+      emissiveIntensity: 0.72,
+      roughness: 0.42,
       metalness: 0.18,
+      flatShading: true,
     }),
     coralGlowMat: new THREE.MeshStandardMaterial({
       color: 0xe11d48,
       emissive: 0xbe123c,
-      emissiveIntensity: 0.88,
-      roughness: 0.28,
+      emissiveIntensity: 0.68,
+      roughness: 0.42,
       metalness: 0.16,
+      flatShading: true,
     }),
     coralHotMat: new THREE.MeshStandardMaterial({
-      color: 0xf43f5e,
-      emissive: 0xe11d48,
-      emissiveIntensity: 1.0,
-      roughness: 0.24,
+      color: 0xe11d48,
+      emissive: 0xbe123c,
+      emissiveIntensity: 0.78,
+      roughness: 0.42,
       metalness: 0.12,
+      flatShading: true,
     }),
     hitFlashMat: new THREE.MeshStandardMaterial({
       color: 0xfff1f2,
@@ -1404,11 +1609,11 @@ export class ZiplineAndCombatVfx {
       for (const bt of vis.bootThrusters) {
         bt.material = exoUnlocked
           ? this.assets.exoGlowMat
-          : this.assets.atlasDarkMat;
+          : this.assets.atlasArmorMat;
       }
       vis.carbineTip.material = carbineUnlocked
         ? this.assets.carbineGlowMat
-        : this.assets.atlasArmorMat;
+        : this.assets.atlasBrassMat;
       vis.arcUpgradeGroup.visible = carbineUnlocked;
       vis.droneMk2Group.visible = droneMk2Unlocked;
 
@@ -2011,13 +2216,13 @@ export class ZiplineAndCombatVfx {
       roughness: 0.28,
     });
     const trimMat = new THREE.MeshStandardMaterial({
-      color: squadColor.clone().lerp(new THREE.Color(0xffffff), 0.32),
+      color: squadColor.clone().lerp(new THREE.Color(0xf6f3ec), 0.24),
       map: tex.facilityAtlasAlbedo,
       bumpMap: tex.facilityAtlasBump,
-      bumpScale: 0.025,
+      bumpScale: 0.024,
       roughnessMap: tex.facilityAtlasRoughness,
-      roughness: 0.92,
-      metalness: 0.36,
+      roughness: 0.9,
+      metalness: 0.24,
     });
     const ringMat = new THREE.MeshBasicMaterial({
       color: squadColor,
@@ -2053,22 +2258,22 @@ export class ZiplineAndCombatVfx {
       cursorFillMat
     );
 
-    // Motorized Overhead Zipline Pulley Trolley + Forward-Swept Drop Handlebar + Energy Tether
+    // Motorized Overhead Zipline Pulley Trolley ('highvolt_carbon' + 'brass_instrument_trim') + Drop Handlebar + Energy Tether
     const ziplineGroup = new THREE.Group();
     ziplineGroup.visible = false;
     const pulleyGroup = new THREE.Group();
 
     const trolleyBody = new THREE.Mesh(
-      this.assets.atlasSlateBoxGeo,
-      this.assets.atlasDarkMat
+      this.assets.atlasHighvoltBoxGeo,
+      this.assets.atlasArmorMat
     );
     trolleyBody.scale.set(0.14, 0.12, 0.3);
     pulleyGroup.add(trolleyBody);
 
     for (const rz of [-0.09, 0.09]) {
       const wheel = new THREE.Mesh(
-        this.assets.atlasAmberCylGeo,
-        this.assets.atlasArmorMat
+        this.assets.atlasBrassCylGeo,
+        this.assets.atlasBrassMat
       );
       wheel.rotation.z = Math.PI * 0.5;
       wheel.scale.set(0.068, 0.16, 0.068);
@@ -2077,8 +2282,8 @@ export class ZiplineAndCombatVfx {
     }
 
     const pulleyDropStrut = new THREE.Mesh(
-      this.assets.atlasSlateBoxGeo,
-      this.assets.steelMat
+      this.assets.atlasStealthBoxGeo,
+      this.assets.atlasArmorMat
     );
     orientLimbSegment(
       pulleyDropStrut,
@@ -2095,8 +2300,8 @@ export class ZiplineAndCombatVfx {
     pulleyGroup.add(pulleyDropStrut);
 
     const pulleyGripBar = new THREE.Mesh(
-      this.assets.atlasAmberCylGeo,
-      this.assets.atlasArmorMat
+      this.assets.atlasBrassCylGeo,
+      this.assets.atlasBrassMat
     );
     pulleyGripBar.rotation.z = Math.PI * 0.5;
     pulleyGripBar.scale.set(0.026, 0.26, 0.026);
@@ -2111,7 +2316,7 @@ export class ZiplineAndCombatVfx {
     const tetherMesh = new THREE.Mesh(this.assets.unitCyl, weldOuterMat);
     ziplineGroup.add(pulleyGroup, tetherMesh);
 
-    // Personal Quad-Rotor Build Drone (UV-mapped into 'aether_conduit', 'roof_hatch' & 'plinth_pad')
+    // Personal Quad-Rotor Companion Build Drone ('cobalt_robotics' + 'endfield_ivory_roof' + squad trim + 'brass_instrument_trim')
     const droneGroup = new THREE.Group();
     const droneTiltGroup = new THREE.Group();
     droneGroup.add(droneTiltGroup);
@@ -2131,7 +2336,7 @@ export class ZiplineAndCombatVfx {
     droneCap.position.y = 0.06;
     droneTiltGroup.add(droneCap);
 
-    const droneStripe = new THREE.Mesh(this.assets.atlasPlinthBoxGeo, trimMat);
+    const droneStripe = new THREE.Mesh(this.assets.atlasIvoryTrimBoxGeo, trimMat);
     droneStripe.scale.set(0.18, 0.03, 0.14);
     droneStripe.position.set(0, 0.055, -0.02);
     droneTiltGroup.add(droneStripe);
@@ -2150,8 +2355,8 @@ export class ZiplineAndCombatVfx {
     for (const rx of [-0.23, 0.23]) {
       for (const rz of [-0.21, 0.21]) {
         const arm = new THREE.Mesh(
-          this.assets.atlasSlateBoxGeo,
-          this.assets.steelMat
+          this.assets.atlasStealthBoxGeo,
+          this.assets.atlasArmorMat
         );
         arm.scale.set(0.038, 0.028, 0.24);
         arm.position.set(rx * 0.55, 0.015, rz * 0.55);
@@ -2159,23 +2364,23 @@ export class ZiplineAndCombatVfx {
         droneTiltGroup.add(arm);
 
         const pod = new THREE.Mesh(
-          this.assets.atlasSteelCylGeo,
-          this.assets.atlasDarkMat
+          this.assets.atlasStealthCylGeo,
+          this.assets.atlasArmorMat
         );
-        pod.scale.set(0.042, 0.06, 0.042);
+        pod.scale.set(0.044, 0.062, 0.044);
         pod.position.set(rx, 0.025, rz);
         droneTiltGroup.add(pod);
 
         const bladeHub = new THREE.Group();
         bladeHub.position.set(rx, 0.062, rz);
         const bladeA = new THREE.Mesh(
-          this.assets.atlasSlateBoxGeo,
-          this.assets.atlasDarkMat
+          this.assets.atlasStealthBoxGeo,
+          this.assets.atlasArmorMat
         );
         bladeA.scale.set(0.26, 0.01, 0.032);
         const bladeB = new THREE.Mesh(
-          this.assets.atlasSlateBoxGeo,
-          this.assets.steelMat
+          this.assets.atlasBrassBoxGeo,
+          this.assets.atlasBrassMat
         );
         bladeB.scale.set(0.032, 0.01, 0.26);
         bladeHub.add(bladeA, bladeB);
@@ -2191,7 +2396,7 @@ export class ZiplineAndCombatVfx {
       }
     }
 
-    // Build Drone Mk.II Upgrade: Twin Swept Winglets + Dual Weld Emitter Prongs
+    // Build Drone Mk.II Upgrade: Twin Swept Squad Winglets + Brushed Brass Dorsal Fin + Dual Weld Emitter Prongs
     const droneMk2Group = new THREE.Group();
     droneMk2Group.visible = false;
     for (const sx of [-1, 1]) {
@@ -2213,8 +2418,8 @@ export class ZiplineAndCombatVfx {
       droneMk2Group.add(strobe);
 
       const weldProng = new THREE.Mesh(
-        this.assets.atlasSlateBoxGeo,
-        this.assets.atlasDarkMat
+        this.assets.atlasBrassBoxGeo,
+        this.assets.atlasBrassMat
       );
       weldProng.scale.set(0.032, 0.08, 0.032);
       weldProng.position.set(sx * 0.08, -0.08, 0.09);
@@ -2231,8 +2436,8 @@ export class ZiplineAndCombatVfx {
       droneMk2Group.add(prongTip);
     }
     const mk2Fin = new THREE.Mesh(
-      this.assets.atlasAmberBoxGeo,
-      this.assets.atlasArmorMat
+      this.assets.atlasBrassBoxGeo,
+      this.assets.atlasBrassMat
     );
     mk2Fin.scale.set(0.035, 0.075, 0.14);
     mk2Fin.position.set(0, 0.105, -0.06);
@@ -2300,34 +2505,64 @@ export class ZiplineAndCombatVfx {
     const bodyRig = new THREE.Group();
     avatarRoot.add(bodyRig);
 
-    // 1. Pelvis & Tactical Belt (explicit 'slate_armor' / 'steel_ribbing' / 'amber_casing' UVs)
+    // 1. Pelvis Undersuit ('pioneer_expedition_weave'), Brushed Brass Buckle, High-Volt Pouches & Endfield Coat Flaps + Squad Tabard
     const pelvis = new THREE.Mesh(
       this.assets.pioneerPelvisGeo,
-      this.assets.atlasDarkMat
+      this.assets.atlasArmorMat
     );
     pelvis.position.set(0, 0.56, 0);
     pelvis.castShadow = true;
     bodyRig.add(pelvis);
 
     const buckle = new THREE.Mesh(
-      this.assets.atlasAmberBoxGeo,
-      this.assets.atlasArmorMat
+      this.assets.atlasBrassBoxGeo,
+      this.assets.atlasBrassMat
     );
-    buckle.scale.set(0.09, 0.06, 0.04);
+    buckle.scale.set(0.095, 0.062, 0.042);
     buckle.position.set(0, 0.57, 0.11);
     bodyRig.add(buckle);
 
-    for (const sx of [-0.17, 0.17]) {
+    for (const sx of [-1, 1]) {
       const pouch = new THREE.Mesh(
-        this.assets.atlasSlateBoxGeo,
+        this.assets.atlasHighvoltBoxGeo,
         this.assets.atlasArmorMat
       );
-      pouch.scale.set(0.06, 0.1, 0.11);
-      pouch.position.set(sx, 0.55, -0.01);
+      pouch.scale.set(0.058, 0.098, 0.11);
+      pouch.position.set(sx * 0.168, 0.565, 0.02);
       bodyRig.add(pouch);
+
+      // Flared Ceramic-Ivory Endfield Expedition Coat Side-Flaps ('endfield_ivory' + 'brass_instrument_trim' hem)
+      const coatFlap = new THREE.Mesh(
+        this.assets.pioneerCoatFlapGeo,
+        this.assets.atlasCeramicMat
+      );
+      coatFlap.position.set(sx * 0.188, 0.49, -0.015);
+      coatFlap.rotation.z = sx * 0.22;
+      coatFlap.castShadow = true;
+      bodyRig.add(coatFlap);
     }
 
-    // 2. Articulated Hip -> Thigh -> Knee -> Shin -> Armored Exo-Boot Legs
+    // Dedicated Squad-Colored Tactical Expedition Tabards (front belt sash + rear trailing coat tabard)
+    const frontSash = new THREE.Mesh(
+      this.assets.pioneerTabardGeo,
+      shared.trimMat
+    );
+    frontSash.scale.set(0.62, 0.72, 0.85);
+    frontSash.position.set(-0.065, 0.47, 0.112);
+    frontSash.rotation.x = -0.14;
+    frontSash.rotation.z = -0.08;
+    bodyRig.add(frontSash);
+
+    const rearTabard = new THREE.Mesh(
+      this.assets.pioneerTabardGeo,
+      shared.trimMat
+    );
+    rearTabard.position.set(0, 0.495, -0.125);
+    rearTabard.rotation.x = 0.2;
+    rearTabard.castShadow = true;
+    bodyRig.add(rearTabard);
+
+    // 2. Articulated Hip -> Slate-Navy Expedition-Weave Thigh -> Carbon-Stealth Shin Greave & Exo-Boot
     const bootThrusters: THREE.Mesh[] = [];
     const makeArticulatedLeg = (
       xOff: number
@@ -2337,7 +2572,7 @@ export class ZiplineAndCombatVfx {
 
       const hipJoint = new THREE.Mesh(
         this.assets.atlasSlateSphereGeo,
-        this.assets.atlasDarkMat
+        this.assets.atlasArmorMat
       );
       hipJoint.scale.setScalar(0.068);
       hip.add(hipJoint);
@@ -2350,29 +2585,37 @@ export class ZiplineAndCombatVfx {
       thigh.castShadow = true;
       hip.add(thigh);
 
-      const thighPlate = new THREE.Mesh(
-        this.assets.atlasPlinthBoxGeo,
-        shared.trimMat
+      const thighHolster = new THREE.Mesh(
+        this.assets.atlasIvoryTrimBoxGeo,
+        this.assets.atlasCeramicMat
       );
-      thighPlate.scale.set(0.036, 0.17, 0.12);
-      thighPlate.position.set(xOff < 0 ? -0.065 : 0.065, -0.115, 0.01);
-      hip.add(thighPlate);
+      thighHolster.scale.set(0.032, 0.15, 0.11);
+      thighHolster.position.set(xOff < 0 ? -0.066 : 0.066, -0.115, 0.01);
+      hip.add(thighHolster);
 
       const knee = new THREE.Group();
       knee.position.set(0, -0.25, 0);
       hip.add(knee);
 
       const kneePad = new THREE.Mesh(
-        this.assets.atlasSlateBoxGeo,
-        this.assets.steelMat
+        this.assets.atlasStealthBoxGeo,
+        this.assets.atlasArmorMat
       );
-      kneePad.scale.set(0.125, 0.095, 0.07);
+      kneePad.scale.set(0.128, 0.096, 0.072);
       kneePad.position.set(0, 0.005, 0.075);
       knee.add(kneePad);
 
+      const kneeRivet = new THREE.Mesh(
+        this.assets.atlasBrassBoxGeo,
+        this.assets.atlasBrassMat
+      );
+      kneeRivet.scale.set(0.088, 0.024, 0.022);
+      kneeRivet.position.set(0, 0.028, 0.106);
+      knee.add(kneeRivet);
+
       const shin = new THREE.Mesh(
         this.assets.pioneerShinGeo,
-        this.assets.atlasDarkMat
+        this.assets.atlasArmorMat
       );
       shin.position.set(0, -0.115, 0);
       shin.castShadow = true;
@@ -2387,15 +2630,15 @@ export class ZiplineAndCombatVfx {
       knee.add(bootBody);
 
       const bootToe = new THREE.Mesh(
-        this.assets.atlasSlateBoxGeo,
-        this.assets.steelMat
+        this.assets.atlasStealthBoxGeo,
+        this.assets.atlasArmorMat
       );
       bootToe.scale.set(0.138, 0.068, 0.08);
       bootToe.position.set(0, -0.248, 0.125);
       knee.add(bootToe);
 
       const bootSole = new THREE.Mesh(
-        this.assets.atlasSlateBoxGeo,
+        this.assets.atlasStealthBoxGeo,
         this.assets.atlasDarkMat
       );
       bootSole.scale.set(0.16, 0.032, 0.245);
@@ -2403,16 +2646,16 @@ export class ZiplineAndCombatVfx {
       knee.add(bootSole);
 
       const bootVent = new THREE.Mesh(
-        this.assets.atlasSlateBoxGeo,
-        this.assets.atlasDarkMat
+        this.assets.atlasStealthBoxGeo,
+        this.assets.atlasArmorMat
       );
       bootVent.scale.set(0.168, 0.05, 0.1);
       bootVent.position.set(0, -0.215, -0.04);
       knee.add(bootVent);
 
       const heelNozzle = new THREE.Mesh(
-        this.assets.atlasSteelCylGeo,
-        this.assets.atlasDarkMat
+        this.assets.atlasStealthCylGeo,
+        this.assets.atlasArmorMat
       );
       heelNozzle.rotation.x = Math.PI * 0.5;
       heelNozzle.scale.set(0.034, 0.042, 0.034);
@@ -2427,10 +2670,10 @@ export class ZiplineAndCombatVfx {
     const leftLeg = makeArticulatedLeg(-0.115);
     const rightLeg = makeArticulatedLeg(0.115);
 
-    // 3. Sculpted Industrial Torso Jacket, Cuirass, Pauldrons & Backpack
+    // 3. Sculpted Endfield Torso Undersuit, Ceramic-Ivory Cuirass, Squad Scarf/Pauldrons & High-Volt Carbon Backpack
     const abdomen = new THREE.Mesh(
-      this.assets.atlasSteelCylGeo,
-      this.assets.atlasDarkMat
+      this.assets.atlasExpeditionWeaveCylGeo,
+      this.assets.atlasArmorMat
     );
     abdomen.scale.set(0.155, 0.2, 0.13);
     abdomen.position.set(0, 0.68, 0);
@@ -2439,7 +2682,7 @@ export class ZiplineAndCombatVfx {
 
     const cuirass = new THREE.Mesh(
       this.assets.pioneerCuirassGeo,
-      this.assets.atlasArmorMat
+      this.assets.atlasCeramicMat
     );
     cuirass.position.set(0, 0.88, 0.01);
     cuirass.castShadow = true;
@@ -2447,29 +2690,48 @@ export class ZiplineAndCombatVfx {
 
     const chestPlate = new THREE.Mesh(
       this.assets.pioneerChestPlateGeo,
-      shared.trimMat
+      this.assets.atlasCeramicMat
     );
     chestPlate.position.set(0, 0.9, 0.125);
     chestPlate.rotation.x = -0.08;
     bodyRig.add(chestPlate);
 
+    // Industrial Tool Harness Straps ('highvolt_carbon' + 'brass_instrument_trim' chest buckles)
     for (const sx of [-0.09, 0.09]) {
       const strap = new THREE.Mesh(
-        this.assets.atlasSlateBoxGeo,
-        this.assets.atlasDarkMat
+        this.assets.atlasHighvoltBoxGeo,
+        this.assets.atlasArmorMat
       );
-      strap.scale.set(0.042, 0.29, 0.245);
+      strap.scale.set(0.042, 0.295, 0.246);
       strap.position.set(sx, 0.89, 0.015);
       bodyRig.add(strap);
+
+      const strapClip = new THREE.Mesh(
+        this.assets.atlasBrassBoxGeo,
+        this.assets.atlasBrassMat
+      );
+      strapClip.scale.set(0.05, 0.032, 0.025);
+      strapClip.position.set(sx, 0.98, 0.135);
+      bodyRig.add(strapClip);
     }
 
     const collar = new THREE.Mesh(
-      this.assets.atlasSteelCylGeo,
-      this.assets.atlasDarkMat
+      this.assets.atlasExpeditionWeaveCylGeo,
+      this.assets.atlasArmorMat
     );
     collar.scale.set(0.14, 0.09, 0.14);
     collar.position.set(0, 1.06, 0);
     bodyRig.add(collar);
+
+    // Sculpted Squad-Colored Tactical Expedition Scarf Collar
+    const neckScarf = new THREE.Mesh(
+      this.assets.atlasIvoryTrimBoxGeo,
+      shared.trimMat
+    );
+    neckScarf.scale.set(0.245, 0.058, 0.235);
+    neckScarf.position.set(0, 1.055, 0.012);
+    neckScarf.rotation.x = 0.08;
+    bodyRig.add(neckScarf);
 
     for (const sx of [-0.23, 0.23]) {
       const pauldron = new THREE.Mesh(
@@ -2483,14 +2745,14 @@ export class ZiplineAndCombatVfx {
 
       const pTrim = new THREE.Mesh(
         this.assets.pioneerPauldronTrimGeo,
-        this.assets.atlasArmorMat
+        this.assets.atlasBrassMat
       );
       pTrim.position.set(sx * 1.03, 0.935, 0.01);
       pTrim.rotation.z = sx < 0 ? 0.22 : -0.22;
       bodyRig.add(pTrim);
     }
 
-    // Heavy Backpack UV-mapped cleanly onto 'aether_conduit', 'louver_vent' & 'roof_hatch'
+    // Heavy Expedition Backpack ('highvolt_carbon' + 'brass_instrument_trim' + 'telemetry_screen' + 'aether_conduit' cell)
     const pack = new THREE.Mesh(
       this.assets.pioneerBackpackGeo,
       this.assets.atlasArmorMat
@@ -2499,41 +2761,78 @@ export class ZiplineAndCombatVfx {
     pack.castShadow = true;
     bodyRig.add(pack);
 
+    const packSquadTrim = new THREE.Mesh(
+      this.assets.atlasIvoryTrimBoxGeo,
+      shared.trimMat
+    );
+    packSquadTrim.scale.set(0.29, 0.042, 0.165);
+    packSquadTrim.position.set(0, 1.025, -0.175);
+    bodyRig.add(packSquadTrim);
+
     const packRoll = new THREE.Mesh(
       this.assets.pioneerPackRollGeo,
       this.assets.atlasArmorMat
     );
     packRoll.rotation.z = Math.PI * 0.5;
-    packRoll.position.set(0, 1.06, -0.175);
+    packRoll.position.set(0, 1.08, -0.175);
     bodyRig.add(packRoll);
 
-    const coreBezel = new THREE.Mesh(
-      this.assets.atlasSlateBoxGeo,
-      this.assets.steelMat
+    // Upper Recessed 'telemetry_screen' Diagnostic Bay on Pack Rear (-Z)
+    const packScreenBezel = new THREE.Mesh(
+      this.assets.atlasBrassBoxGeo,
+      this.assets.atlasBrassMat
     );
-    coreBezel.scale.set(0.11, 0.25, 0.03);
-    coreBezel.position.set(0, 0.86, -0.255);
+    packScreenBezel.scale.set(0.175, 0.118, 0.022);
+    packScreenBezel.position.set(0, 0.935, -0.252);
+    bodyRig.add(packScreenBezel);
+
+    const packTelemetry = new THREE.Mesh(
+      this.assets.pioneerPackTelemetryGeo,
+      this.assets.atlasArmorMat
+    );
+    packTelemetry.position.set(0, 0.935, -0.265);
+    packTelemetry.rotation.y = Math.PI;
+    bodyRig.add(packTelemetry);
+
+    // Lower 'aether_conduit' Cylindrical Power Cell + Squad Status Pip
+    const coreBezel = new THREE.Mesh(
+      this.assets.atlasBrassBoxGeo,
+      this.assets.atlasBrassMat
+    );
+    coreBezel.scale.set(0.19, 0.088, 0.032);
+    coreBezel.position.set(0, 0.77, -0.252);
     bodyRig.add(coreBezel);
 
+    const packAetherCell = new THREE.Mesh(
+      this.assets.pioneerPackCellGeo,
+      this.assets.atlasArmorMat
+    );
+    packAetherCell.rotation.z = Math.PI * 0.5;
+    packAetherCell.position.set(0, 0.77, -0.265);
+    bodyRig.add(packAetherCell);
+
     const packCore = new THREE.Mesh(this.assets.unitBox, shared.visorMat);
-    packCore.scale.set(0.06, 0.19, 0.036);
-    packCore.position.set(0, 0.86, -0.266);
+    packCore.scale.set(0.036, 0.036, 0.032);
+    packCore.position.set(0.105, 0.935, -0.256);
     bodyRig.add(packCore);
 
-    const antennaMast = new THREE.Mesh(this.assets.unitCyl, this.assets.steelMat);
-    antennaMast.scale.set(0.011, 0.34, 0.011);
-    antennaMast.position.set(-0.11, 1.2, -0.2);
+    const antennaMast = new THREE.Mesh(
+      this.assets.atlasBrassCylGeo,
+      this.assets.atlasBrassMat
+    );
+    antennaMast.scale.set(0.012, 0.34, 0.012);
+    antennaMast.position.set(-0.11, 1.21, -0.2);
     bodyRig.add(antennaMast);
 
     const antennaTip = new THREE.Mesh(this.assets.sphereGeo, shared.visorMat);
     antennaTip.scale.setScalar(0.022);
-    antennaTip.position.set(-0.11, 1.38, -0.2);
+    antennaTip.position.set(-0.11, 1.39, -0.2);
     bodyRig.add(antennaTip);
 
-    // Gear 1: Zipline Harness Mk.I Chest Winch & Carabiner Clevis Rig
+    // Gear 1: Zipline Harness Mk.I Chest Winch ('highvolt_carbon') & Brushed Brass Carabiner Clevis Rig
     const harnessGroup = new THREE.Group();
     const winchDrum = new THREE.Mesh(
-      this.assets.atlasSteelCylGeo,
+      this.assets.atlasStealthCylGeo,
       this.assets.atlasArmorMat
     );
     winchDrum.rotation.x = Math.PI * 0.5;
@@ -2542,8 +2841,8 @@ export class ZiplineAndCombatVfx {
     harnessGroup.add(winchDrum);
 
     const carabiner = new THREE.Mesh(
-      this.assets.atlasAmberBoxGeo,
-      this.assets.atlasArmorMat
+      this.assets.atlasBrassBoxGeo,
+      this.assets.atlasBrassMat
     );
     carabiner.scale.set(0.068, 0.11, 0.08);
     carabiner.position.set(0, 0.96, 0.24);
@@ -2558,14 +2857,14 @@ export class ZiplineAndCombatVfx {
     harnessGroup.add(winchLed);
     bodyRig.add(harnessGroup);
 
-    // 4. Sculpted Explorer Helmet with Recessed Dark Visor Bezel, Angled Visor Slit & Ear Comms
+    // 4. Sculpted Ceramic-Ivory Explorer Helmet ('endfield_ivory') with Carbon-Stealth Visor Bezel & Brass Comms
     const headGroup = new THREE.Group();
     headGroup.position.set(0, 1.11, 0);
     bodyRig.add(headGroup);
 
     const helmetDome = new THREE.Mesh(
-      this.assets.atlasSlateSphereGeo,
-      this.assets.atlasArmorMat
+      this.assets.atlasIvorySphereGeo,
+      this.assets.atlasCeramicMat
     );
     helmetDome.scale.set(0.175, 0.185, 0.195);
     helmetDome.position.set(0, 0.14, 0.005);
@@ -2573,7 +2872,7 @@ export class ZiplineAndCombatVfx {
     headGroup.add(helmetDome);
 
     const browCrest = new THREE.Mesh(
-      this.assets.atlasPlinthBoxGeo,
+      this.assets.atlasIvoryTrimBoxGeo,
       shared.trimMat
     );
     browCrest.scale.set(0.21, 0.055, 0.23);
@@ -2582,15 +2881,15 @@ export class ZiplineAndCombatVfx {
     headGroup.add(browCrest);
 
     const chinGuard = new THREE.Mesh(
-      this.assets.atlasSlateBoxGeo,
-      this.assets.atlasDarkMat
+      this.assets.atlasStealthBoxGeo,
+      this.assets.atlasArmorMat
     );
     chinGuard.scale.set(0.19, 0.085, 0.15);
     chinGuard.position.set(0, 0.075, 0.085);
     headGroup.add(chinGuard);
 
     const visorFrame = new THREE.Mesh(
-      this.assets.atlasSlateBoxGeo,
+      this.assets.atlasStealthBoxGeo,
       this.assets.atlasDarkMat
     );
     visorFrame.scale.set(0.255, 0.095, 0.11);
@@ -2606,8 +2905,8 @@ export class ZiplineAndCombatVfx {
 
     for (const sx of [-0.18, 0.18]) {
       const earPod = new THREE.Mesh(
-        this.assets.atlasSteelCylGeo,
-        this.assets.steelMat
+        this.assets.atlasStealthCylGeo,
+        this.assets.atlasArmorMat
       );
       earPod.rotation.z = Math.PI * 0.5;
       earPod.scale.set(0.055, 0.038, 0.055);
@@ -2615,56 +2914,56 @@ export class ZiplineAndCombatVfx {
       headGroup.add(earPod);
 
       const earAccent = new THREE.Mesh(
-        this.assets.atlasAmberCylGeo,
-        this.assets.atlasArmorMat
+        this.assets.atlasBrassCylGeo,
+        this.assets.atlasBrassMat
       );
       earAccent.rotation.z = Math.PI * 0.5;
-      earAccent.scale.set(0.028, 0.046, 0.028);
+      earAccent.scale.set(0.03, 0.046, 0.03);
       earAccent.position.set(sx, 0.145, 0);
       headGroup.add(earAccent);
     }
 
     const headlampRim = new THREE.Mesh(
-      this.assets.atlasSlateBoxGeo,
-      this.assets.steelMat
+      this.assets.atlasStealthBoxGeo,
+      this.assets.atlasArmorMat
     );
     headlampRim.scale.set(0.1, 0.038, 0.048);
     headlampRim.position.set(0, 0.242, 0.148);
     headGroup.add(headlampRim);
 
     const headlampCap = new THREE.Mesh(
-      this.assets.atlasAmberBoxGeo,
-      this.assets.atlasArmorMat
+      this.assets.atlasBrassBoxGeo,
+      this.assets.atlasBrassMat
     );
     headlampCap.scale.set(0.068, 0.02, 0.018);
     headlampCap.position.set(0, 0.242, 0.168);
     headGroup.add(headlampCap);
 
-    // 5. Articulated Left & Right IK Arms + Cradled Pulse/Arc Carbine
+    // 5. Articulated IK Arms ('pioneer_expedition_weave' upper arms + 'ivory_clean_trim' forearms + squad cuffs + stealth gloves)
     const makeIkArm = (sx: number): IkArmVisual => {
       const shoulder = new THREE.Vector3(sx, 0.95, 0.01);
       const upperMesh = new THREE.Mesh(
-        this.assets.atlasSlateBoxGeo,
-        this.assets.atlasDarkMat
+        this.assets.atlasExpeditionWeaveBoxGeo,
+        this.assets.atlasArmorMat
       );
       upperMesh.castShadow = true;
       const elbowJoint = new THREE.Mesh(
         this.assets.atlasSlateSphereGeo,
-        this.assets.steelMat
+        this.assets.atlasBrassMat
       );
       elbowJoint.scale.setScalar(0.052);
       const forearmMesh = new THREE.Mesh(
-        this.assets.atlasSlateBoxGeo,
-        this.assets.atlasArmorMat
+        this.assets.atlasIvoryTrimBoxGeo,
+        this.assets.atlasCeramicMat
       );
       forearmMesh.castShadow = true;
       const gauntletMesh = new THREE.Mesh(
-        this.assets.atlasPlinthBoxGeo,
+        this.assets.atlasIvoryTrimBoxGeo,
         shared.trimMat
       );
       const handMesh = new THREE.Mesh(
-        this.assets.atlasSlateBoxGeo,
-        this.assets.atlasDarkMat
+        this.assets.atlasStealthBoxGeo,
+        this.assets.atlasArmorMat
       );
       handMesh.scale.set(0.084, 0.088, 0.09);
 
@@ -2682,21 +2981,21 @@ export class ZiplineAndCombatVfx {
     const armL = makeIkArm(-0.215);
     const armR = makeIkArm(0.215);
 
-    // Sculpted Carbine UV-mapped onto 'steel_ribbing', 'aether_conduit', 'copper_coils' & 'amber_casing'
+    // Sculpted Endfield Tactical Carbine ('endfield_ivory' receiver + 'highvolt_carbon' stock/handguard + 'brass_instrument_trim' brake)
     const carbineGroup = new THREE.Group();
     bodyRig.add(carbineGroup);
 
     const stock = new THREE.Mesh(
-      this.assets.atlasSlateBoxGeo,
-      this.assets.atlasDarkMat
+      this.assets.atlasHighvoltBoxGeo,
+      this.assets.atlasArmorMat
     );
     stock.scale.set(0.062, 0.095, 0.17);
     stock.position.set(0, -0.01, -0.1);
     carbineGroup.add(stock);
 
     const grip = new THREE.Mesh(
-      this.assets.atlasSlateBoxGeo,
-      this.assets.atlasDarkMat
+      this.assets.atlasStealthBoxGeo,
+      this.assets.atlasArmorMat
     );
     grip.scale.set(0.052, 0.1, 0.058);
     grip.position.set(0, -0.065, -0.015);
@@ -2705,7 +3004,7 @@ export class ZiplineAndCombatVfx {
 
     const receiver = new THREE.Mesh(
       this.assets.pioneerCarbineReceiverGeo,
-      this.assets.atlasArmorMat
+      this.assets.atlasCeramicMat
     );
     receiver.position.set(0, 0.015, 0.13);
     receiver.castShadow = true;
@@ -2713,34 +3012,34 @@ export class ZiplineAndCombatVfx {
 
     const handguard = new THREE.Mesh(
       this.assets.pioneerCarbineHandguardGeo,
-      this.assets.atlasDarkMat
+      this.assets.atlasArmorMat
     );
     handguard.position.set(0, -0.012, 0.19);
     carbineGroup.add(handguard);
 
     const holoSight = new THREE.Mesh(
-      this.assets.atlasSlateBoxGeo,
-      this.assets.steelMat
+      this.assets.atlasBrassBoxGeo,
+      this.assets.atlasBrassMat
     );
     holoSight.scale.set(0.05, 0.038, 0.068);
     holoSight.position.set(0, 0.082, 0.08);
     carbineGroup.add(holoSight);
 
     const carbineTip = new THREE.Mesh(
-      this.assets.atlasAmberBoxGeo,
-      this.assets.atlasArmorMat
+      this.assets.atlasBrassBoxGeo,
+      this.assets.atlasBrassMat
     );
     carbineTip.scale.set(0.07, 0.072, 0.095);
     carbineTip.position.set(0, 0.018, 0.335);
     carbineGroup.add(carbineTip);
 
-    // Gear 4: Arc Carbine Overclock (Dark Slate Rail-Prongs + Cyan Muzzle Tips + Copper Coils)
+    // Gear 4: Arc Carbine Overclock (Carbon-Stealth Rail-Prongs + Cyan Muzzle Tips + Copper Coils)
     const arcUpgradeGroup = new THREE.Group();
     arcUpgradeGroup.visible = false;
     for (const sy of [-0.046, 0.052]) {
       const railBody = new THREE.Mesh(
-        this.assets.atlasSlateBoxGeo,
-        this.assets.atlasDarkMat
+        this.assets.atlasStealthBoxGeo,
+        this.assets.atlasArmorMat
       );
       railBody.scale.set(0.04, 0.026, 0.22);
       railBody.position.set(0, 0.015 + sy, 0.29);
@@ -2848,8 +3147,8 @@ export class ZiplineAndCombatVfx {
     bodyRig.position.y = 0.72;
     avatarRoot.add(bodyRig);
 
-    // 1. ADA-7 Body Shell ('steel_ribbing'/'plinth_pad'), Dark Cowls ('slate_armor'),
-    //    Waist Band ('hazard_bumper'/'amber_casing') & Front Chest ('telemetry_screen')
+    // 1. ADA-7 Command Division Livery: Ceramic-Ivory Core & Dome ('endfield_ivory' / 'ivory_clean_trim'),
+    //    Brushed Brass Waist Ring ('brass_instrument_trim') & Front Diagnostic Bay ('telemetry_screen')
     const coreHull = new THREE.Mesh(
       this.assets.adaCoreHullGeo,
       this.assets.atlasCeramicMat
@@ -2868,7 +3167,7 @@ export class ZiplineAndCombatVfx {
     for (const sx of [-0.22, 0.22]) {
       const sideCowl = new THREE.Mesh(
         this.assets.adaSideCowlGeo,
-        this.assets.atlasDarkMat
+        this.assets.atlasCeramicMat
       );
       sideCowl.position.set(sx, 0.04, 0.01);
       sideCowl.castShadow = true;
@@ -2877,18 +3176,26 @@ export class ZiplineAndCombatVfx {
 
     const waistBumper = new THREE.Mesh(
       this.assets.adaWaistBumperGeo,
-      this.assets.atlasArmorMat
+      this.assets.atlasBrassMat
     );
     waistBumper.position.y = -0.04;
     bodyRig.add(waistBumper);
 
-    // Front Telemetry Console Bezel + Pixel-Sharp 'telemetry_screen' Waveform Quad
+    // Front Diagnostic Bay Bezel ('carbon_stealth_plate' + 'brass_instrument_trim') + 'telemetry_screen' Quad
     const chestConsole = new THREE.Mesh(
       this.assets.adaChestBezelGeo,
-      this.assets.atlasDarkMat
+      this.assets.atlasArmorMat
     );
     chestConsole.position.set(0, 0.065, 0.23);
     bodyRig.add(chestConsole);
+
+    const chestBrassTrim = new THREE.Mesh(
+      this.assets.atlasBrassBoxGeo,
+      this.assets.atlasBrassMat
+    );
+    chestBrassTrim.scale.set(0.198, 0.022, 0.056);
+    chestBrassTrim.position.set(0, -0.01, 0.23);
+    bodyRig.add(chestBrassTrim);
 
     const telemetryScreen = new THREE.Mesh(
       this.assets.adaTelemetryQuadGeo,
@@ -2897,7 +3204,7 @@ export class ZiplineAndCombatVfx {
     telemetryScreen.position.set(0, 0.065, 0.258);
     bodyRig.add(telemetryScreen);
 
-    // Rear AIC Battery Pack ('aether_conduit' + 'louver_vent')
+    // Rear AIC Battery Pack ('aether_conduit' + 'highvolt_carbon' + Brushed Brass Latches)
     const rearPack = new THREE.Mesh(
       this.assets.adaRearPackGeo,
       this.assets.atlasArmorMat
@@ -2906,12 +3213,28 @@ export class ZiplineAndCombatVfx {
     rearPack.castShadow = true;
     bodyRig.add(rearPack);
 
-    // 2. Non-Blooming Translucent Hover-Thruster Ring & Restrained Jet Cone
+    const rearBrassLatch = new THREE.Mesh(
+      this.assets.atlasBrassBoxGeo,
+      this.assets.atlasBrassMat
+    );
+    rearBrassLatch.scale.set(0.228, 0.032, 0.118);
+    rearBrassLatch.position.set(0, 0.15, -0.24);
+    bodyRig.add(rearBrassLatch);
+
+    // 2. Obsidian Lower Thruster Skirt ('carbon_stealth_plate') + Non-Blooming Translucent Hover Ring
+    const thrusterSkirt = new THREE.Mesh(
+      this.assets.adaThrusterSkirtGeo,
+      this.assets.atlasArmorMat
+    );
+    thrusterSkirt.position.y = -0.155;
+    thrusterSkirt.castShadow = true;
+    bodyRig.add(thrusterSkirt);
+
     const thrusterBell = new THREE.Mesh(
       this.assets.adaThrusterBellGeo,
-      this.assets.atlasDarkMat
+      this.assets.atlasArmorMat
     );
-    thrusterBell.position.y = -0.22;
+    thrusterBell.position.y = -0.24;
     bodyRig.add(thrusterBell);
 
     const botHoverRing = new THREE.Mesh(
@@ -2932,23 +3255,23 @@ export class ZiplineAndCombatVfx {
     bodyRig.add(botJetCone);
 
     const bootThrusters: THREE.Mesh[] = [];
-    for (const sx of [-0.19, 0.19]) {
+    for (const sx of [-0.21, 0.21]) {
       const sideVane = new THREE.Mesh(
-        this.assets.atlasSlateBoxGeo,
-        this.assets.atlasDarkMat
+        this.assets.atlasStealthBoxGeo,
+        this.assets.atlasArmorMat
       );
-      sideVane.scale.set(0.05, 0.12, 0.14);
-      sideVane.position.set(sx, -0.18, -0.06);
-      sideVane.rotation.z = sx < 0 ? 0.3 : -0.3;
+      sideVane.scale.set(0.048, 0.125, 0.145);
+      sideVane.position.set(sx, -0.175, -0.05);
+      sideVane.rotation.z = sx < 0 ? 0.28 : -0.28;
       bodyRig.add(sideVane);
       bootThrusters.push(sideVane);
     }
 
-    // Dorsal Zipline Sky-Clamp & Gantry Strut (Gear 1)
+    // Dorsal Zipline Sky-Clamp ('brass_instrument_trim') & Carbon Gantry Strut (Gear 1)
     const harnessGroup = new THREE.Group();
     const clampGantry = new THREE.Mesh(
-      this.assets.atlasSlateBoxGeo,
-      this.assets.steelMat
+      this.assets.atlasHighvoltBoxGeo,
+      this.assets.atlasArmorMat
     );
     orientLimbSegment(
       clampGantry,
@@ -2965,15 +3288,15 @@ export class ZiplineAndCombatVfx {
     harnessGroup.add(clampGantry);
 
     const skyClamp = new THREE.Mesh(
-      this.assets.atlasAmberBoxGeo,
-      this.assets.atlasArmorMat
+      this.assets.atlasBrassBoxGeo,
+      this.assets.atlasBrassMat
     );
     skyClamp.scale.set(0.09, 0.095, 0.1);
     skyClamp.position.set(0, 0.55, 0.0);
     harnessGroup.add(skyClamp);
     bodyRig.add(harnessGroup);
 
-    // 3. Articulated Mono-Optic Sensor Head with Deep Dark Visor Bezel + Rabbit Ears
+    // 3. Articulated Ceramic-Ivory Head Cowl ('endfield_ivory') + Brushed Brass Crown + 'gold_quantum' Stabilizer Ears
     const botHead = new THREE.Group();
     botHead.position.set(0, 0.27, 0.02);
     bodyRig.add(botHead);
@@ -2988,25 +3311,25 @@ export class ZiplineAndCombatVfx {
 
     const headCrownBand = new THREE.Mesh(
       this.assets.adaCrownBandGeo,
-      this.assets.atlasArmorMat
+      this.assets.atlasBrassMat
     );
-    headCrownBand.position.set(0, 0.182, 0);
+    headCrownBand.position.set(0, 0.184, 0);
     botHead.add(headCrownBand);
 
     const visorHood = new THREE.Mesh(
-      this.assets.atlasSlateBoxGeo,
-      this.assets.atlasDarkMat
+      this.assets.atlasStealthBoxGeo,
+      this.assets.atlasArmorMat
     );
     visorHood.scale.set(0.28, 0.16, 0.075);
     visorHood.position.set(0, 0.08, 0.115);
     botHead.add(visorHood);
 
     const opticIris = new THREE.Mesh(
-      this.assets.atlasAmberCylGeo,
-      this.assets.atlasArmorMat
+      this.assets.atlasBrassCylGeo,
+      this.assets.atlasBrassMat
     );
     opticIris.rotation.x = Math.PI * 0.5;
-    opticIris.scale.set(0.068, 0.032, 0.068);
+    opticIris.scale.set(0.068, 0.034, 0.068);
     opticIris.position.set(0, 0.08, 0.15);
     botHead.add(opticIris);
 
@@ -3025,26 +3348,26 @@ export class ZiplineAndCombatVfx {
       earPivot.rotation.x = -0.18;
 
       const earBase = new THREE.Mesh(
-        this.assets.atlasSlateBoxGeo,
-        this.assets.atlasDarkMat
+        this.assets.atlasStealthBoxGeo,
+        this.assets.atlasArmorMat
       );
-      earBase.scale.set(0.052, 0.05, 0.075);
+      earBase.scale.set(0.054, 0.052, 0.076);
       earBase.position.y = 0.02;
       earPivot.add(earBase);
 
       const blade = new THREE.Mesh(
         this.assets.adaEarBladeGeo,
-        this.assets.atlasCeramicMat
+        this.assets.atlasBrassMat
       );
       blade.position.y = 0.12;
       earPivot.add(blade);
 
       const earTip = new THREE.Mesh(
-        this.assets.atlasAmberBoxGeo,
-        this.assets.atlasArmorMat
+        this.assets.atlasBrassBoxGeo,
+        this.assets.atlasBrassMat
       );
-      earTip.scale.set(0.044, 0.052, 0.07);
-      earTip.position.y = 0.21;
+      earTip.scale.set(0.046, 0.052, 0.074);
+      earTip.position.y = 0.212;
       earPivot.add(earTip);
 
       const earLed = new THREE.Mesh(
@@ -3052,7 +3375,7 @@ export class ZiplineAndCombatVfx {
         this.assets.carbineGlowMat
       );
       earLed.scale.setScalar(0.022);
-      earLed.position.set(0, 0.248, 0);
+      earLed.position.set(0, 0.25, 0);
       earPivot.add(earLed);
 
       botHead.add(earPivot);
@@ -3061,29 +3384,29 @@ export class ZiplineAndCombatVfx {
     const botEarL = makeRabbitEar(-1);
     const botEarR = makeRabbitEar(1);
 
-    // 4. Articulated Left Utility Pincer Arm & Right Rotary Blaster Arm
+    // 4. Articulated Ceramic-Ivory & Brass Utility Pincer Arm + Endfield Ivory Rotary Blaster Arm
     const botArmL = new THREE.Group();
     botArmL.position.set(-0.29, 0.04, 0.02);
     bodyRig.add(botArmL);
 
     const shoulderL = new THREE.Mesh(
       this.assets.atlasSlateSphereGeo,
-      this.assets.atlasDarkMat
+      this.assets.atlasArmorMat
     );
     shoulderL.scale.setScalar(0.065);
     botArmL.add(shoulderL);
 
     const strutL = new THREE.Mesh(
       this.assets.adaArmStrutGeo,
-      this.assets.atlasArmorMat
+      this.assets.atlasCeramicMat
     );
     strutL.position.set(-0.02, -0.03, 0.11);
     botArmL.add(strutL);
 
     for (const py of [-0.035, 0.035]) {
       const claw = new THREE.Mesh(
-        this.assets.atlasSlateBoxGeo,
-        this.assets.steelMat
+        this.assets.atlasBrassBoxGeo,
+        this.assets.atlasBrassMat
       );
       claw.scale.set(0.03, 0.024, 0.11);
       claw.position.set(-0.02, -0.03 + py, 0.25);
@@ -3097,21 +3420,21 @@ export class ZiplineAndCombatVfx {
 
     const shoulderR = new THREE.Mesh(
       this.assets.atlasSlateSphereGeo,
-      this.assets.atlasDarkMat
+      this.assets.atlasArmorMat
     );
     shoulderR.scale.setScalar(0.065);
     botArmR.add(shoulderR);
 
     const shroudR = new THREE.Mesh(
       this.assets.adaBlasterShroudGeo,
-      this.assets.atlasArmorMat
+      this.assets.atlasCeramicMat
     );
     shroudR.position.set(0.02, -0.02, 0.13);
     botArmR.add(shroudR);
 
     const carbineTip = new THREE.Mesh(
-      this.assets.atlasAmberCylGeo,
-      this.assets.atlasArmorMat
+      this.assets.atlasBrassCylGeo,
+      this.assets.atlasBrassMat
     );
     carbineTip.rotation.x = Math.PI * 0.5;
     carbineTip.scale.set(0.04, 0.13, 0.04);
@@ -3122,8 +3445,8 @@ export class ZiplineAndCombatVfx {
     arcUpgradeGroup.visible = false;
     for (const sy of [-0.05, 0.05]) {
       const arcRailBody = new THREE.Mesh(
-        this.assets.atlasSlateBoxGeo,
-        this.assets.atlasDarkMat
+        this.assets.atlasStealthBoxGeo,
+        this.assets.atlasArmorMat
       );
       arcRailBody.scale.set(0.032, 0.022, 0.19);
       arcRailBody.position.set(0.02, -0.02 + sy, 0.27);
@@ -3193,7 +3516,8 @@ export class ZiplineAndCombatVfx {
     const tiltGroup = new THREE.Group();
     group.add(tiltGroup);
 
-    // AIC Grid Construction Drone UV-mapped onto 'amber_casing', 'roof_hatch', 'hazard_bumper' & 'aether_conduit'
+    // High-Visibility Two-Tone AIC Grid Logistics Drone:
+    // Aerospace Ivory Shell ('endfield_ivory_roof' / 'endfield_ivory') + Vermilion-Amber Nose/Tail Stabilizers
     const fuselage = new THREE.Mesh(
       this.assets.gridDroneFuselageGeo,
       this.assets.atlasArmorMat
@@ -3205,22 +3529,72 @@ export class ZiplineAndCombatVfx {
       this.assets.gridDroneCanopyGeo,
       this.assets.atlasCeramicMat
     );
-    dorsalCanopy.position.set(0, 0.075, -0.02);
+    dorsalCanopy.position.set(0, 0.076, -0.015);
+    dorsalCanopy.castShadow = true;
     tiltGroup.add(dorsalCanopy);
+
+    // Forward Nose Flight Stabilizer Canard & Aft Tailplane + Twin Vertical Stabilizer Fins ('vermilion_hazard_trim')
+    const noseCanard = new THREE.Mesh(
+      this.assets.gridDroneCanardGeo,
+      this.assets.atlasArmorMat
+    );
+    noseCanard.position.set(0, -0.012, 0.185);
+    tiltGroup.add(noseCanard);
+
+    const aftTailplane = new THREE.Mesh(
+      this.assets.gridDroneCanardGeo,
+      this.assets.atlasArmorMat
+    );
+    aftTailplane.scale.set(0.88, 1, 0.92);
+    aftTailplane.position.set(0, 0.038, -0.195);
+    tiltGroup.add(aftTailplane);
+
+    for (const sx of [-1, 1]) {
+      const tailFin = new THREE.Mesh(
+        this.assets.gridDroneStabilizerFinGeo,
+        this.assets.atlasArmorMat
+      );
+      tailFin.position.set(sx * 0.108, 0.088, -0.175);
+      tailFin.rotation.z = sx * -0.22;
+      tailFin.rotation.x = -0.14;
+      tiltGroup.add(tailFin);
+    }
 
     const bellyChassis = new THREE.Mesh(
       this.assets.gridDroneBellyGeo,
-      this.assets.atlasDarkMat
+      this.assets.atlasArmorMat
     );
-    bellyChassis.position.y = -0.065;
+    bellyChassis.position.y = -0.066;
     tiltGroup.add(bellyChassis);
 
+    // Under-Slung Articulated Cargo Clamps in 'brass_instrument_trim'
+    for (const cz of [-0.08, 0.09]) {
+      const clampRail = new THREE.Mesh(
+        this.assets.atlasBrassBoxGeo,
+        this.assets.atlasBrassMat
+      );
+      clampRail.scale.set(0.215, 0.022, 0.032);
+      clampRail.position.set(0, -0.096, cz);
+      tiltGroup.add(clampRail);
+
+      for (const sx of [-1, 1]) {
+        const cargoJaw = new THREE.Mesh(
+          this.assets.atlasBrassBoxGeo,
+          this.assets.atlasBrassMat
+        );
+        cargoJaw.scale.set(0.026, 0.062, 0.034);
+        cargoJaw.position.set(sx * 0.095, -0.122, cz);
+        cargoJaw.rotation.z = sx * 0.28;
+        tiltGroup.add(cargoJaw);
+      }
+    }
+
     const visorBezel = new THREE.Mesh(
-      this.assets.atlasSlateBoxGeo,
-      this.assets.atlasDarkMat
+      this.assets.atlasStealthBoxGeo,
+      this.assets.atlasArmorMat
     );
     visorBezel.scale.set(0.19, 0.065, 0.04);
-    visorBezel.position.set(0, 0.015, 0.178);
+    visorBezel.position.set(0, 0.024, 0.182);
     tiltGroup.add(visorBezel);
 
     const sensorVisor = new THREE.Mesh(
@@ -3228,7 +3602,7 @@ export class ZiplineAndCombatVfx {
       this.assets.carbineGlowMat
     );
     sensorVisor.scale.set(0.15, 0.038, 0.025);
-    sensorVisor.position.set(0, 0.015, 0.195);
+    sensorVisor.position.set(0, 0.024, 0.2);
     tiltGroup.add(sensorVisor);
 
     const gimbalEmitter = new THREE.Mesh(
@@ -3236,49 +3610,57 @@ export class ZiplineAndCombatVfx {
       this.assets.carbineGlowMat
     );
     gimbalEmitter.scale.set(0.062, 0.08, 0.062);
-    gimbalEmitter.position.set(0, -0.105, 0.06);
+    gimbalEmitter.position.set(0, -0.11, 0.01);
     tiltGroup.add(gimbalEmitter);
 
+    // Quad Shrouded Rotor Ducts in 'carbon_stealth_plate' + Brushed Brass Hub Collars
     const rotors: THREE.Group[] = [];
     for (const rx of [-0.28, 0.28]) {
       for (const rz of [-0.24, 0.24]) {
         const boom = new THREE.Mesh(
-          this.assets.atlasSlateBoxGeo,
-          this.assets.steelMat
+          this.assets.atlasStealthBoxGeo,
+          this.assets.atlasArmorMat
         );
-        boom.scale.set(0.042, 0.032, 0.28);
+        boom.scale.set(0.044, 0.034, 0.28);
         boom.position.set(rx * 0.56, 0.02, rz * 0.56);
         boom.rotation.y = Math.atan2(rx, rz);
         tiltGroup.add(boom);
 
-        const nacelle = new THREE.Mesh(
-          this.assets.atlasSteelCylGeo,
-          this.assets.atlasDarkMat
+        const rotorDuct = new THREE.Mesh(
+          this.assets.gridDroneRotorDuctGeo,
+          this.assets.atlasStealthDoubleMat
         );
-        nacelle.scale.set(0.052, 0.085, 0.052);
-        nacelle.position.set(rx, 0.03, rz);
+        rotorDuct.position.set(rx, 0.072, rz);
+        tiltGroup.add(rotorDuct);
+
+        const nacelle = new THREE.Mesh(
+          this.assets.atlasStealthCylGeo,
+          this.assets.atlasArmorMat
+        );
+        nacelle.scale.set(0.05, 0.082, 0.05);
+        nacelle.position.set(rx, 0.032, rz);
         tiltGroup.add(nacelle);
 
         const nacelleBand = new THREE.Mesh(
-          this.assets.atlasAmberCylGeo,
-          this.assets.atlasArmorMat
+          this.assets.atlasBrassCylGeo,
+          this.assets.atlasBrassMat
         );
-        nacelleBand.scale.set(0.058, 0.028, 0.058);
-        nacelleBand.position.set(rx, 0.04, rz);
+        nacelleBand.scale.set(0.056, 0.024, 0.056);
+        nacelleBand.position.set(rx, 0.052, rz);
         tiltGroup.add(nacelleBand);
 
         const bladeHub = new THREE.Group();
         bladeHub.position.set(rx, 0.082, rz);
         const b1 = new THREE.Mesh(
-          this.assets.atlasSlateBoxGeo,
-          this.assets.atlasDarkMat
+          this.assets.atlasStealthBoxGeo,
+          this.assets.atlasArmorMat
         );
-        b1.scale.set(0.3, 0.012, 0.036);
+        b1.scale.set(0.295, 0.012, 0.036);
         const b2 = new THREE.Mesh(
-          this.assets.atlasSlateBoxGeo,
-          this.assets.steelMat
+          this.assets.atlasBrassBoxGeo,
+          this.assets.atlasBrassMat
         );
-        b2.scale.set(0.036, 0.012, 0.3);
+        b2.scale.set(0.036, 0.012, 0.295);
         bladeHub.add(b1, b2);
         tiltGroup.add(bladeHub);
         rotors.push(bladeHub);
@@ -3287,7 +3669,7 @@ export class ZiplineAndCombatVfx {
           this.assets.rotorDiscGeo,
           this.assets.amberRotorBlurMat
         );
-        blur.scale.set(1.12, 1, 1.12);
+        blur.scale.set(0.98, 1, 0.98);
         blur.position.set(rx, 0.078, rz);
         tiltGroup.add(blur);
       }
@@ -3300,17 +3682,17 @@ export class ZiplineAndCombatVfx {
         this.assets.gridDroneWingletGeo,
         this.assets.atlasArmorMat
       );
-      wing.position.set(sx * 0.25, 0.035, -0.03);
+      wing.position.set(sx * 0.255, 0.038, -0.02);
       wing.rotation.y = sx * -0.35;
       wing.rotation.z = sx * 0.14;
       mk2Group.add(wing);
 
       const prong = new THREE.Mesh(
-        this.assets.atlasSlateBoxGeo,
-        this.assets.atlasDarkMat
+        this.assets.atlasBrassBoxGeo,
+        this.assets.atlasBrassMat
       );
       prong.scale.set(0.03, 0.08, 0.03);
-      prong.position.set(sx * 0.085, -0.105, 0.1);
+      prong.position.set(sx * 0.085, -0.11, 0.11);
       prong.rotation.x = 0.3;
       mk2Group.add(prong);
 
@@ -3319,7 +3701,7 @@ export class ZiplineAndCombatVfx {
         this.assets.carbineGlowMat
       );
       prongTip.scale.setScalar(0.024);
-      prongTip.position.set(sx * 0.085, -0.145, 0.115);
+      prongTip.position.set(sx * 0.085, -0.15, 0.125);
       mk2Group.add(prongTip);
     }
     tiltGroup.add(mk2Group);
@@ -3671,7 +4053,7 @@ export class ZiplineAndCombatVfx {
         }
         if (vis.nestCoreMat) {
           vis.nestCoreMat.emissiveIntensity =
-            0.88 + Math.sin(elapsedSec * 4.2 + e.id) * 0.16;
+            0.72 + Math.sin(elapsedSec * 4.2 + e.id) * 0.12;
         }
         if (vis.nestSpores) {
           for (let s = 0; s < vis.nestSpores.length; s++) {
@@ -3741,7 +4123,7 @@ export class ZiplineAndCombatVfx {
           vis.bodyGroup.position.y =
             1.02 + Math.sin(elapsedSec * 2.8 + e.id) * 0.07;
           if (vis.wardenHeart) {
-            const pulse = 0.25 + Math.sin(elapsedSec * 6.2 + e.id) * 0.04;
+            const pulse = 0.17 + Math.sin(elapsedSec * 6.2 + e.id) * 0.022;
             vis.wardenHeart.scale.setScalar(pulse);
             vis.wardenHeart.rotation.y = elapsedSec * 1.8;
           }
@@ -3751,14 +4133,20 @@ export class ZiplineAndCombatVfx {
             vis.wardenShieldR.position.y = 0.08 - shieldBob;
           }
           if (vis.wardenRingA) {
-            vis.wardenRingA.rotation.z += dt * 1.8;
-            vis.wardenRingA.rotation.x =
-              Math.PI * 0.36 + Math.sin(elapsedSec * 1.7 + e.id) * 0.18;
+            vis.wardenRingA.rotation.set(
+              Math.PI * 0.5 + Math.sin(elapsedSec * 1.7 + e.id) * 0.12,
+              Math.cos(elapsedSec * 1.3 + e.id) * 0.1,
+              vis.wardenRingA.rotation.z + dt * 1.8,
+              'XYZ'
+            );
           }
           if (vis.wardenRingB) {
-            vis.wardenRingB.rotation.z -= dt * 2.3;
-            vis.wardenRingB.rotation.y =
-              Math.PI * 0.24 + Math.cos(elapsedSec * 1.9 + e.id) * 0.22;
+            vis.wardenRingB.rotation.set(
+              Math.PI * 0.5 - Math.sin(elapsedSec * 1.9 + e.id) * 0.14,
+              -Math.cos(elapsedSec * 1.5 + e.id) * 0.12,
+              vis.wardenRingB.rotation.z - dt * 2.3,
+              'XYZ'
+            );
           }
         }
       }
@@ -3811,18 +4199,19 @@ export class ZiplineAndCombatVfx {
       hpBarWidth = 1.55;
 
       nestCoreMat = new THREE.MeshStandardMaterial({
-        color: 0xbe123c,
-        emissive: 0x9f1239,
-        emissiveIntensity: 0.88,
-        roughness: 0.26,
+        color: 0xe11d48,
+        emissive: 0xbe123c,
+        emissiveIntensity: 0.78,
+        roughness: 0.42,
         metalness: 0.14,
+        flatShading: true,
       });
       disposables.push(nestCoreMat);
 
-      // 1. Scalloped Multi-Lobed Ground Blight Mound UV-mapped onto 'corruption_magma'
+      // 1. Scalloped Multi-Lobed Ground Blight Mound UV-mapped onto glowing 'corruption_magma'
       const mainCrustMound = regFlash(
-        new THREE.Mesh(this.assets.magmaMoundGeo, this.assets.chitinAtlasMat),
-        this.assets.chitinAtlasMat
+        new THREE.Mesh(this.assets.magmaMoundGeo, this.assets.magmaAtlasMat),
+        this.assets.magmaAtlasMat
       );
       mainCrustMound.scale.set(1.48, 0.1, 1.48);
       mainCrustMound.position.y = 0.05;
@@ -3834,8 +4223,8 @@ export class ZiplineAndCombatVfx {
         const lobeDist = 1.12 + (i % 2) * 0.1;
         const lobeR = 0.62 + (i % 3) * 0.06;
         const lobe = regFlash(
-          new THREE.Mesh(this.assets.magmaMoundGeo, this.assets.chitinAtlasMat),
-          this.assets.chitinAtlasMat
+          new THREE.Mesh(this.assets.magmaMoundGeo, this.assets.magmaAtlasMat),
+          this.assets.magmaAtlasMat
         );
         lobe.scale.set(lobeR, 0.055 + (i % 2) * 0.015, lobeR * 0.88);
         lobe.position.set(
@@ -3849,8 +4238,8 @@ export class ZiplineAndCombatVfx {
       }
 
       const craterTerrace = regFlash(
-        new THREE.Mesh(this.assets.magmaMoundGeo, this.assets.chitinAtlasMat),
-        this.assets.chitinAtlasMat
+        new THREE.Mesh(this.assets.magmaMoundGeo, this.assets.magmaAtlasMat),
+        this.assets.magmaAtlasMat
       );
       craterTerrace.scale.set(1.06, 0.16, 1.06);
       craterTerrace.position.y = 0.11;
@@ -3858,9 +4247,9 @@ export class ZiplineAndCombatVfx {
       craterTerrace.receiveShadow = true;
       bodyGroup.add(craterTerrace);
 
-      // 2. Faceted Icosahedral Blood-Crimson Heart Caged Inside 6 'corruption_chitin' Claw-Ribs
+      // 2. Faceted Crimson-Amber Magma Heart Caged Inside 6 Dark Obsidian 'corruption_chitin' Claw-Ribs
       nestCoreMesh = regFlash(
-        new THREE.Mesh(this.assets.chitinIcosaGeo, nestCoreMat),
+        new THREE.Mesh(this.assets.magmaOctGeo, nestCoreMat),
         nestCoreMat
       );
       nestCoreMesh.scale.set(0.38, 0.46, 0.38);
@@ -3899,7 +4288,7 @@ export class ZiplineAndCombatVfx {
         bodyGroup.add(clawGroup);
       }
 
-      // 3. Jagged 'corruption_chitin' Main Spire Veined with Crimson at Base + Asymmetric Shards
+      // 3. Jagged Dark Obsidian 'corruption_chitin' Main Spire + Glowing Magma Veins & Shards
       const mainSpire = regFlash(
         new THREE.Mesh(this.assets.chitinSpikeGeo, this.assets.chitinAtlasMat),
         this.assets.chitinAtlasMat
@@ -3915,9 +4304,9 @@ export class ZiplineAndCombatVfx {
         const baseVein = regFlash(
           new THREE.Mesh(
             this.assets.chitinSpikeGeo,
-            this.assets.crimsonGlowMat
+            this.assets.coralHotMat
           ),
-          this.assets.crimsonGlowMat
+          this.assets.coralHotMat
         );
         baseVein.scale.set(0.55, 0.68, 0.55);
         baseVein.position.set(
@@ -3944,7 +4333,7 @@ export class ZiplineAndCombatVfx {
       ];
       for (const cs of crystalSpecs) {
         const mat = cs.glow
-          ? this.assets.crimsonGlowMat
+          ? this.assets.coralGlowMat
           : this.assets.chitinAtlasMat;
         const spike = regFlash(
           new THREE.Mesh(this.assets.chitinSpikeGeo, mat),
@@ -3966,7 +4355,7 @@ export class ZiplineAndCombatVfx {
       for (let s = 0; s < 4; s++) {
         const spore = new THREE.Mesh(
           this.assets.octGeo,
-          this.assets.coralGlowMat
+          this.assets.coralHotMat
         );
         spore.scale.setScalar(0.072);
         bodyGroup.add(spore);
@@ -3977,7 +4366,7 @@ export class ZiplineAndCombatVfx {
       hpBarWidth = 0.74;
       bodyGroup.position.y = 0.26;
 
-      // Mite Thorax, Head & Overlapping Tergite Carapace UV-mapped onto 'corruption_chitin'
+      // Mite Dark Obsidian Dorsal 'corruption_chitin' Carapace + Glowing 'corruption_magma' Underbelly Sac
       const thorax = regFlash(
         new THREE.Mesh(this.assets.chitinOctGeo, this.assets.chitinAtlasMat),
         this.assets.chitinAtlasMat
@@ -3987,6 +4376,14 @@ export class ZiplineAndCombatVfx {
       thorax.castShadow = true;
       bodyGroup.add(thorax);
 
+      const ventralSternum = regFlash(
+        new THREE.Mesh(this.assets.magmaOctGeo, this.assets.magmaAtlasMat),
+        this.assets.magmaAtlasMat
+      );
+      ventralSternum.scale.set(0.2, 0.1, 0.2);
+      ventralSternum.position.set(0, -0.05, 0.08);
+      bodyGroup.add(ventralSternum);
+
       const browPlate = regFlash(
         new THREE.Mesh(this.assets.miteBrowGeo, this.assets.chitinAtlasMat),
         this.assets.chitinAtlasMat
@@ -3995,11 +4392,11 @@ export class ZiplineAndCombatVfx {
       bodyGroup.add(browPlate);
 
       const abdomenCore = regFlash(
-        new THREE.Mesh(this.assets.chitinSphereGeo, this.assets.chitinAtlasMat),
-        this.assets.chitinAtlasMat
+        new THREE.Mesh(this.assets.magmaSphereGeo, this.assets.magmaAtlasMat),
+        this.assets.magmaAtlasMat
       );
       abdomenCore.scale.set(0.24, 0.17, 0.3);
-      abdomenCore.position.set(0, 0.05, -0.2);
+      abdomenCore.position.set(0, 0.045, -0.2);
       abdomenCore.castShadow = true;
       bodyGroup.add(abdomenCore);
 
@@ -4025,8 +4422,8 @@ export class ZiplineAndCombatVfx {
 
         if (pIdx < 2) {
           const crimsonSlit = regFlash(
-            new THREE.Mesh(this.assets.unitBox, this.assets.crimsonGlowMat),
-            this.assets.crimsonGlowMat
+            new THREE.Mesh(this.assets.unitBox, this.assets.coralHotMat),
+            this.assets.coralHotMat
           );
           crimsonSlit.scale.set(pc.w * 0.72, 0.022, 0.026);
           crimsonSlit.position.set(0, pc.y - 0.008, pc.z - 0.065);
@@ -4035,12 +4432,12 @@ export class ZiplineAndCombatVfx {
         }
       }
 
-      // Distinct 5-Eye Arachnid Ocelli Cluster
+      // Distinct 5-Eye Glowing Crimson-Amber Arachnid Ocelli Cluster
       const centerEye = regFlash(
-        new THREE.Mesh(this.assets.octGeo, this.assets.coralGlowMat),
-        this.assets.coralGlowMat
+        new THREE.Mesh(this.assets.octGeo, this.assets.coralHotMat),
+        this.assets.coralHotMat
       );
-      centerEye.scale.set(0.036, 0.032, 0.028);
+      centerEye.scale.set(0.038, 0.034, 0.03);
       centerEye.position.set(0, 0.065, 0.315);
       bodyGroup.add(centerEye);
 
@@ -4049,15 +4446,15 @@ export class ZiplineAndCombatVfx {
           new THREE.Mesh(this.assets.octGeo, this.assets.coralHotMat),
           this.assets.coralHotMat
         );
-        midEye.scale.set(0.032, 0.028, 0.026);
+        midEye.scale.set(0.034, 0.03, 0.028);
         midEye.position.set(sx * 0.072, 0.068, 0.305);
         bodyGroup.add(midEye);
 
         const outerEye = regFlash(
-          new THREE.Mesh(this.assets.octGeo, this.assets.crimsonGlowMat),
-          this.assets.crimsonGlowMat
+          new THREE.Mesh(this.assets.octGeo, this.assets.coralGlowMat),
+          this.assets.coralGlowMat
         );
-        outerEye.scale.set(0.026, 0.024, 0.024);
+        outerEye.scale.set(0.028, 0.025, 0.025);
         outerEye.position.set(sx * 0.132, 0.058, 0.278);
         bodyGroup.add(outerEye);
       }
@@ -4066,10 +4463,10 @@ export class ZiplineAndCombatVfx {
       const makeMandible = (sx: number): THREE.Group => {
         const socket = regFlash(
           new THREE.Mesh(
-            this.assets.chitinSphereGeo,
-            this.assets.chitinAtlasMat
+            this.assets.magmaSphereGeo,
+            this.assets.magmaAtlasMat
           ),
-          this.assets.chitinAtlasMat
+          this.assets.magmaAtlasMat
         );
         socket.scale.set(0.058, 0.048, 0.062);
         socket.position.set(sx * 0.105, -0.015, 0.23);
@@ -4091,9 +4488,9 @@ export class ZiplineAndCombatVfx {
         const curvedFang = regFlash(
           new THREE.Mesh(
             this.assets.chitinSpikeGeo,
-            this.assets.crimsonGlowMat
+            this.assets.coralHotMat
           ),
-          this.assets.crimsonGlowMat
+          this.assets.coralHotMat
         );
         curvedFang.scale.set(0.14, 0.13, 0.1);
         curvedFang.position.set(sx * -0.015, 0, 0.17);
@@ -4130,10 +4527,10 @@ export class ZiplineAndCombatVfx {
           hip.add(femur);
 
           const kneePip = regFlash(
-            new THREE.Mesh(this.assets.octGeo, this.assets.crimsonGlowMat),
-            this.assets.crimsonGlowMat
+            new THREE.Mesh(this.assets.octGeo, this.assets.coralHotMat),
+            this.assets.coralHotMat
           );
-          kneePip.scale.setScalar(0.032);
+          kneePip.scale.setScalar(0.036);
           kneePip.position.set(side * 0.2, 0.11, 0);
           hip.add(kneePip);
 
@@ -4159,22 +4556,23 @@ export class ZiplineAndCombatVfx {
       hpBarWidth = 0.98;
       bodyGroup.position.y = 0.58;
 
-      // Stalker Torso, Skull, Scythe-Blade Wings & Hierarchical Tail UV-mapped onto 'corruption_chitin'
+      // Stalker Dark Obsidian Dorsal 'corruption_chitin' Carapace + Molten 'corruption_magma' Underbelly & Tail Joints
       const thorax = regFlash(
         new THREE.Mesh(this.assets.chitinOctGeo, this.assets.chitinAtlasMat),
         this.assets.chitinAtlasMat
       );
-      thorax.scale.set(0.3, 0.22, 0.58);
+      thorax.scale.set(0.3, 0.2, 0.58);
+      thorax.position.set(0, 0.04, 0);
       thorax.rotation.x = 0.1;
       thorax.castShadow = true;
       bodyGroup.add(thorax);
 
       const furnace = regFlash(
-        new THREE.Mesh(this.assets.chitinOctGeo, this.assets.coralGlowMat),
-        this.assets.coralGlowMat
+        new THREE.Mesh(this.assets.magmaOctGeo, this.assets.magmaAtlasMat),
+        this.assets.magmaAtlasMat
       );
-      furnace.scale.set(0.18, 0.16, 0.32);
-      furnace.position.set(0, 0.02, 0.12);
+      furnace.scale.set(0.24, 0.15, 0.44);
+      furnace.position.set(0, -0.055, 0.06);
       bodyGroup.add(furnace);
 
       const skull = regFlash(
@@ -4191,7 +4589,7 @@ export class ZiplineAndCombatVfx {
           new THREE.Mesh(this.assets.unitBox, this.assets.coralHotMat),
           this.assets.coralHotMat
         );
-        optic.scale.set(0.038, 0.028, 0.12);
+        optic.scale.set(0.04, 0.03, 0.125);
         optic.position.set(sx * 0.105, 0.15, 0.46);
         optic.rotation.y = sx * -0.24;
         bodyGroup.add(optic);
@@ -4210,8 +4608,8 @@ export class ZiplineAndCombatVfx {
         bodyGroup.add(crest);
 
         const scythe = regFlash(
-          new THREE.Mesh(this.assets.chitinSpikeGeo, this.assets.coralGlowMat),
-          this.assets.coralGlowMat
+          new THREE.Mesh(this.assets.chitinSpikeGeo, this.assets.coralHotMat),
+          this.assets.coralHotMat
         );
         scythe.scale.set(0.22, 0.36, 0.12);
         scythe.position.set(sx * 0.21, -0.14, 0.3);
@@ -4223,10 +4621,10 @@ export class ZiplineAndCombatVfx {
       const makeBladeWing = (sx: number): THREE.Group => {
         const socket = regFlash(
           new THREE.Mesh(
-            this.assets.chitinSphereGeo,
-            this.assets.chitinAtlasMat
+            this.assets.magmaSphereGeo,
+            this.assets.magmaAtlasMat
           ),
-          this.assets.chitinAtlasMat
+          this.assets.magmaAtlasMat
         );
         socket.scale.set(0.095, 0.075, 0.11);
         socket.position.set(sx * 0.18, 0.11, 0.08);
@@ -4290,12 +4688,12 @@ export class ZiplineAndCombatVfx {
 
         const jointBall = regFlash(
           new THREE.Mesh(
-            this.assets.chitinSphereGeo,
-            this.assets.chitinAtlasMat
+            this.assets.magmaSphereGeo,
+            this.assets.magmaAtlasMat
           ),
-          this.assets.chitinAtlasMat
+          this.assets.magmaAtlasMat
         );
-        jointBall.scale.set(0.085 * sScale, 0.078 * sScale, 0.09 * sScale);
+        jointBall.scale.set(0.088 * sScale, 0.08 * sScale, 0.092 * sScale);
         segGroup.add(jointBall);
 
         const vertebra = regFlash(
@@ -4314,9 +4712,9 @@ export class ZiplineAndCombatVfx {
         const dorsalBarb = regFlash(
           new THREE.Mesh(
             this.assets.chitinSpikeGeo,
-            this.assets.crimsonGlowMat
+            this.assets.coralGlowMat
           ),
-          this.assets.crimsonGlowMat
+          this.assets.coralGlowMat
         );
         dorsalBarb.scale.set(0.14 * sScale, 0.11 * sScale, 0.16 * sScale);
         dorsalBarb.position.set(0, 0.08 * sScale, -segLen * 0.45);
@@ -4347,7 +4745,7 @@ export class ZiplineAndCombatVfx {
         stalkerTail.push(segGroup);
       }
     } else {
-      // Warden: Monolith Core & Tiered Shield Bastions UV-mapped onto 'corruption_chitin', 'corruption_magma' & 'aether_conduit'
+      // Warden: Dark Obsidian 'corruption_chitin' Monolith & Shield Bastions + Glowing 'corruption_magma' Core & Seams
       hpY = 2.68;
       hpBarWidth = 1.44;
       bodyGroup.position.y = 1.02;
@@ -4355,9 +4753,9 @@ export class ZiplineAndCombatVfx {
       const lowerMonolith = regFlash(
         new THREE.Mesh(
           this.assets.wardenLowerMonolithGeo,
-          this.assets.chitinAtlasMat
+          this.assets.magmaAtlasMat
         ),
-        this.assets.chitinAtlasMat
+        this.assets.magmaAtlasMat
       );
       lowerMonolith.position.y = -0.34;
       lowerMonolith.castShadow = true;
@@ -4367,27 +4765,35 @@ export class ZiplineAndCombatVfx {
         new THREE.Mesh(this.assets.chitinOctGeo, this.assets.chitinAtlasMat),
         this.assets.chitinAtlasMat
       );
-      upperTorso.scale.set(0.48, 0.66, 0.44);
-      upperTorso.position.y = 0.2;
+      upperTorso.scale.set(0.33, 0.62, 0.3);
+      upperTorso.position.y = 0.22;
       upperTorso.castShadow = true;
       bodyGroup.add(upperTorso);
+
+      const ventralMagmaCore = regFlash(
+        new THREE.Mesh(this.assets.magmaOctGeo, this.assets.magmaAtlasMat),
+        this.assets.magmaAtlasMat
+      );
+      ventralMagmaCore.scale.set(0.21, 0.36, 0.17);
+      ventralMagmaCore.position.set(0, 0.16, 0.1);
+      bodyGroup.add(ventralMagmaCore);
 
       wardenHeart = regFlash(
         new THREE.Mesh(this.assets.chitinIcosaGeo, this.assets.coralHotMat),
         this.assets.coralHotMat
       );
-      wardenHeart.scale.setScalar(0.25);
-      wardenHeart.position.set(0, 0.16, 0.2);
+      wardenHeart.scale.setScalar(0.17);
+      wardenHeart.position.set(0, 0.16, 0.15);
       bodyGroup.add(wardenHeart);
 
-      for (const ry of [0.02, 0.16, 0.3]) {
+      for (const ry of [0.03, 0.16, 0.29]) {
         for (const sx of [-1, 1]) {
           const rib = regFlash(
             new THREE.Mesh(this.assets.chitinBoxGeo, this.assets.chitinAtlasMat),
             this.assets.chitinAtlasMat
           );
-          rib.scale.set(0.2, 0.046, 0.11);
-          rib.position.set(sx * 0.18, ry, 0.26);
+          rib.scale.set(0.13, 0.042, 0.075);
+          rib.position.set(sx * 0.13, ry, 0.17);
           rib.rotation.y = sx * 0.38;
           bodyGroup.add(rib);
         }
@@ -4404,7 +4810,7 @@ export class ZiplineAndCombatVfx {
         new THREE.Mesh(this.assets.unitBox, this.assets.coralHotMat),
         this.assets.coralHotMat
       );
-      helmSlit.scale.set(0.055, 0.18, 0.055);
+      helmSlit.scale.set(0.06, 0.19, 0.058);
       helmSlit.position.set(0, 0.74, 0.25);
       bodyGroup.add(helmSlit);
 
@@ -4429,9 +4835,9 @@ export class ZiplineAndCombatVfx {
         const hornTip = regFlash(
           new THREE.Mesh(
             this.assets.chitinSpikeGeo,
-            this.assets.crimsonGlowMat
+            this.assets.coralHotMat
           ),
-          this.assets.crimsonGlowMat
+          this.assets.coralHotMat
         );
         hornTip.scale.set(0.26, 0.34, 0.26);
         hornTip.position.y = 0.46;
@@ -4442,8 +4848,8 @@ export class ZiplineAndCombatVfx {
 
       const makeShieldBastion = (sx: number): THREE.Group => {
         const sg = new THREE.Group();
-        sg.position.set(sx * 0.72, 0.08, 0.08);
-        sg.rotation.y = sx * -0.18;
+        sg.position.set(sx * 0.84, 0.08, 0.08);
+        sg.rotation.y = sx * -0.16;
 
         const mainPlate = regFlash(
           new THREE.Mesh(
@@ -4488,8 +4894,8 @@ export class ZiplineAndCombatVfx {
         sg.add(outerBoss);
 
         const frontTrim = regFlash(
-          new THREE.Mesh(this.assets.unitBox, this.assets.crimsonGlowMat),
-          this.assets.crimsonGlowMat
+          new THREE.Mesh(this.assets.unitBox, this.assets.coralHotMat),
+          this.assets.coralHotMat
         );
         frontTrim.scale.set(0.055, 0.84, 0.075);
         frontTrim.position.set(sx * 0.06, 0, 0.28);
@@ -4503,37 +4909,36 @@ export class ZiplineAndCombatVfx {
         outerSeam.position.set(sx * 0.105, 0, 0.14);
         sg.add(outerSeam);
 
-        // Inward 'aether_conduit' magnetic pylon strut & crimson core conduit anchoring shield to torso
+        // Compact inward 'aether_conduit' magnetic emitter node cleanly outside containment rings
         const innerCollar = regFlash(
           new THREE.Mesh(
-            this.assets.chitinOctCylGeo,
-            this.assets.chitinAtlasMat
+            this.assets.magmaSphereGeo,
+            this.assets.magmaAtlasMat
           ),
-          this.assets.chitinAtlasMat
+          this.assets.magmaAtlasMat
         );
-        innerCollar.rotation.z = Math.PI * 0.5;
-        innerCollar.scale.set(0.075, 0.18, 0.075);
-        innerCollar.position.set(sx * -0.16, 0.06, -0.04);
+        innerCollar.scale.set(0.075, 0.08, 0.08);
+        innerCollar.position.set(sx * -0.11, 0.04, -0.02);
         sg.add(innerCollar);
 
         const conduitBridge = regFlash(
           new THREE.Mesh(
             this.assets.wardenConduitGeo,
-            this.assets.chitinAtlasMat
+            this.assets.atlasArmorMat
           ),
-          this.assets.chitinAtlasMat
+          this.assets.atlasArmorMat
         );
         conduitBridge.rotation.z = Math.PI * 0.5;
-        conduitBridge.position.set(sx * -0.24, 0.06, -0.04);
+        conduitBridge.position.set(sx * -0.15, 0.04, -0.02);
         sg.add(conduitBridge);
 
         const crimsonCoreBar = regFlash(
-          new THREE.Mesh(this.assets.unitCyl, this.assets.crimsonGlowMat),
-          this.assets.crimsonGlowMat
+          new THREE.Mesh(this.assets.unitCyl, this.assets.coralHotMat),
+          this.assets.coralHotMat
         );
         crimsonCoreBar.rotation.z = Math.PI * 0.5;
-        crimsonCoreBar.scale.set(0.022, 0.3, 0.022);
-        crimsonCoreBar.position.set(sx * -0.24, 0.06, 0.0);
+        crimsonCoreBar.scale.set(0.022, 0.14, 0.022);
+        crimsonCoreBar.position.set(sx * -0.16, 0.04, -0.02);
         sg.add(crimsonCoreBar);
 
         bodyGroup.add(sg);
@@ -4547,14 +4952,16 @@ export class ZiplineAndCombatVfx {
         this.assets.crimsonGlowMat
       );
       wardenRingA.position.y = 0.16;
+      wardenRingA.rotation.x = Math.PI * 0.5;
       bodyGroup.add(wardenRingA);
 
       wardenRingB = regFlash(
         new THREE.Mesh(this.assets.wardenTorusGeo, this.assets.coralGlowMat),
         this.assets.coralGlowMat
       );
-      wardenRingB.scale.setScalar(1.09);
+      wardenRingB.scale.setScalar(1.13);
       wardenRingB.position.y = 0.16;
+      wardenRingB.rotation.x = Math.PI * 0.5;
       bodyGroup.add(wardenRingB);
     }
 

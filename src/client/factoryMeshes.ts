@@ -94,13 +94,13 @@ function pipHeightForType(type: BuildingType): number {
     case 'assembler':
       return 2.18;
     case 'planter':
-      return 1.56;
+      return 1.58;
     case 'thermal_bank':
       return 1.98;
     case 'pulse_turret':
       return 1.48;
     case 'stash_port':
-      return 1.02;
+      return 1.08;
     default:
       return 0.9;
   }
@@ -123,7 +123,7 @@ function ghostHeightForType(type: BuildingType): number {
     case 'pulse_turret':
       return 1.15;
     case 'stash_port':
-      return 0.78;
+      return 0.85;
     case 'belt_bridge':
       return 0.68;
     case 'splitter':
@@ -161,7 +161,7 @@ function createChevronGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-/** Concave parabolic dish profile UV-mapped onto `steel_ribbing` in `facility_atlas`. */
+/** Concave parabolic dish profile UV-mapped onto `ivory_clean_trim` in `facility_atlas`. */
 function createParabolicDishGeometry(): THREE.BufferGeometry {
   const pts: THREE.Vector2[] = [];
   const steps = 8;
@@ -173,7 +173,7 @@ function createParabolicDishGeometry(): THREE.BufferGeometry {
   }
   const geo = new THREE.LatheGeometry(pts, 18);
   geo.computeVertexNormals();
-  return remapGeometryToAtlasCell(geo, 'steel_ribbing');
+  return remapGeometryToAtlasCell(geo, 'ivory_clean_trim');
 }
 
 /** Vertical cylinder with baked vertex-color falloff so AdditiveBlending feathers smoothly. */
@@ -281,7 +281,7 @@ interface SharedAssets {
   itemTrayGeo: THREE.BufferGeometry;
   bespokeItems: Record<ItemId, BespokeItemAsset>;
 
-  // Unified 16-Cell 2048x2048 PBR + Emissive Facility Atlas Materials
+  // Unified 32-Cell 4096x2048 PBR + Emissive Opinionated Livery Facility Atlas Materials
   facilityAtlasMat: THREE.MeshStandardMaterial;
   facilityAtlasDoubleMat: THREE.MeshStandardMaterial;
 
@@ -306,6 +306,7 @@ interface SharedAssets {
   glassDome: THREE.MeshPhysicalMaterial;
   planterGrowMat: THREE.MeshStandardMaterial;
   floraLeaf: THREE.MeshStandardMaterial;
+  floraTurquoiseLeaf: THREE.MeshStandardMaterial;
   floraPodMat: THREE.MeshStandardMaterial;
   floraStemMat: THREE.MeshStandardMaterial;
   selectMat: THREE.MeshBasicMaterial;
@@ -326,17 +327,18 @@ function createSharedAssets(): SharedAssets {
   const heatRingGeo = new THREE.TorusGeometry(1, 0.06, 6, 20);
   heatRingGeo.rotateX(Math.PI * 0.5);
 
+  // Pure un-mudded albedo (0xffffff) + crisp masked emissive response (1.12)
   const facilityAtlasParams: THREE.MeshStandardMaterialParameters = {
     color: 0xffffff,
     map: tex.facilityAtlasAlbedo,
     bumpMap: tex.facilityAtlasBump,
-    bumpScale: 0.035,
+    bumpScale: 0.032,
     roughnessMap: tex.facilityAtlasRoughness,
-    roughness: 0.95,
-    metalness: 0.36,
+    roughness: 0.88,
+    metalness: 0.24,
     emissiveMap: tex.facilityAtlasEmissive,
     emissive: new THREE.Color(0xffffff),
-    emissiveIntensity: 0.95,
+    emissiveIntensity: 1.12,
   };
 
   return {
@@ -349,34 +351,34 @@ function createSharedAssets(): SharedAssets {
     sphereUnit: new THREE.SphereGeometry(1, 14, 12),
     domeHemi,
     meridianArch: remapGeometryToAtlasCell(
-      new THREE.TorusGeometry(0.855, 0.028, 8, 24, Math.PI),
-      'steel_ribbing'
+      new THREE.TorusGeometry(0.855, 0.026, 8, 24, Math.PI),
+      'brass_instrument_trim'
     ),
     meridianArchAmber: remapGeometryToAtlasCell(
-      new THREE.TorusGeometry(0.855, 0.028, 8, 24, Math.PI),
-      'amber_casing'
+      new THREE.TorusGeometry(0.855, 0.026, 8, 24, Math.PI),
+      'brass_instrument_trim'
     ),
     domeGlazeRing: remapGeometryToAtlasCell(
-      new THREE.TorusGeometry(0.682, 0.022, 8, 24),
-      'steel_ribbing'
+      new THREE.TorusGeometry(0.695, 0.024, 8, 24),
+      'ivory_clean_trim'
     ),
     anchorHaloOuter: new THREE.TorusGeometry(0.7, 0.04, 10, 32),
     anchorHaloInner: new THREE.TorusGeometry(0.49, 0.03, 8, 28),
     spireCollarRing: remapGeometryToAtlasCell(
       new THREE.TorusGeometry(0.72, 0.04, 8, 28),
-      'amber_casing'
+      'brass_instrument_trim'
     ),
     haloInnerTorus: remapGeometryToAtlasCell(
       new THREE.TorusGeometry(0.56, 0.032, 8, 28),
-      'amber_casing'
+      'brass_instrument_trim'
     ),
     pylonRing: remapGeometryToAtlasCell(
       new THREE.TorusGeometry(0.3, 0.042, 10, 24),
-      'amber_casing'
+      'brass_instrument_trim'
     ),
     augerFlightAmber: remapGeometryToAtlasCell(
       new THREE.TorusGeometry(0.28, 0.038, 7, 18),
-      'amber_casing'
+      'brass_instrument_trim'
     ),
     augerFlightSteel: remapGeometryToAtlasCell(
       new THREE.TorusGeometry(0.28, 0.038, 7, 18),
@@ -387,13 +389,14 @@ function createSharedAssets(): SharedAssets {
     radarDish: createParabolicDishGeometry(),
     radarRim: remapGeometryToAtlasCell(
       new THREE.TorusGeometry(0.52, 0.024, 8, 20),
-      'amber_casing'
+      'vermilion_hazard_trim'
     ),
     pipGeo: new THREE.OctahedronGeometry(0.11, 0),
     chevronGeo: createChevronGeometry(),
-    skyBeamInner: createFeatheredBeamGeometry(0.09, 0.13, 30),
-    skyBeamMid: createFeatheredBeamGeometry(0.2, 0.28, 30),
-    skyBeamOuter: createFeatheredBeamGeometry(0.36, 0.46, 30),
+    // Confined tapered skybeam spanning y = 1.8..8.8 (height = 7.0)
+    skyBeamInner: createFeatheredBeamGeometry(0.055, 0.135, 7.0),
+    skyBeamMid: createFeatheredBeamGeometry(0.12, 0.25, 7.0),
+    skyBeamOuter: createFeatheredBeamGeometry(0.21, 0.38, 7.0),
     skyCoronaRing: new THREE.TorusGeometry(0.42, 0.026, 8, 24),
     smokePuffGeo: new THREE.IcosahedronGeometry(1, 1),
     heatRingGeo,
@@ -401,7 +404,7 @@ function createSharedAssets(): SharedAssets {
     itemTrayGeo: createBeltTrayGeometry(),
     bespokeItems: createBespokeItemAssets(),
 
-    // 16-Cell Facility PBR + Masked Emissive Atlas Materials
+    // 32-Cell Opinionated Livery Facility PBR + Masked Emissive Atlas Materials
     facilityAtlasMat: new THREE.MeshStandardMaterial(facilityAtlasParams),
     facilityAtlasDoubleMat: new THREE.MeshStandardMaterial({
       ...facilityAtlasParams,
@@ -442,108 +445,115 @@ function createSharedAssets(): SharedAssets {
     cyanGlow: new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0ea5e9,
-      emissiveIntensity: 1.05,
+      emissiveIntensity: 1.08,
       roughness: 0.26,
       metalness: 0.2,
     }),
     cyanDimGlow: new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0284c7,
-      emissiveIntensity: 0.48,
+      emissiveIntensity: 0.52,
       roughness: 0.3,
       metalness: 0.2,
     }),
     amberGlow: new THREE.MeshStandardMaterial({
       color: 0xfbbf24,
       emissive: 0xf59e0b,
-      emissiveIntensity: 1.0,
+      emissiveIntensity: 1.05,
       roughness: 0.28,
       metalness: 0.2,
     }),
     goldGlow: new THREE.MeshStandardMaterial({
       color: 0xfde047,
       emissive: 0xfbbf24,
-      emissiveIntensity: 0.98,
+      emissiveIntensity: 1.02,
       roughness: 0.24,
       metalness: 0.24,
     }),
     stashGoldRingMat: new THREE.MeshStandardMaterial({
       color: 0xfde047,
       emissive: 0xf59e0b,
-      emissiveIntensity: 0.82,
+      emissiveIntensity: 0.86,
       roughness: 0.26,
       metalness: 0.28,
     }),
     stashCyanRingMat: new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0ea5e9,
-      emissiveIntensity: 0.8,
+      emissiveIntensity: 0.84,
       roughness: 0.26,
       metalness: 0.22,
     }),
     emeraldGlow: new THREE.MeshStandardMaterial({
       color: 0x34d399,
       emissive: 0x10b981,
-      emissiveIntensity: 0.95,
+      emissiveIntensity: 0.98,
       roughness: 0.28,
       metalness: 0.18,
     }),
     coralGlow: new THREE.MeshStandardMaterial({
       color: 0xfb7185,
       emissive: 0xf43f5e,
-      emissiveIntensity: 0.95,
+      emissiveIntensity: 0.98,
       roughness: 0.28,
       metalness: 0.2,
     }),
     chevronCyan: new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0284c7,
-      emissiveIntensity: 0.38,
+      emissiveIntensity: 0.46,
       roughness: 0.32,
       metalness: 0.22,
     }),
     chevronAmber: new THREE.MeshStandardMaterial({
       color: 0xfbbf24,
       emissive: 0xd97706,
-      emissiveIntensity: 0.48,
+      emissiveIntensity: 0.54,
       roughness: 0.32,
       metalness: 0.22,
     }),
     glassDome: new THREE.MeshPhysicalMaterial({
-      color: 0x0d283a,
+      color: 0x12384a,
       transparent: true,
-      opacity: 0.11,
-      roughness: 0.16,
+      opacity: 0.085,
+      roughness: 0.24,
       metalness: 0.0,
-      reflectivity: 0.35,
-      envMapIntensity: 0.3,
+      reflectivity: 0.28,
+      envMapIntensity: 0.28,
       flatShading: false,
       depthWrite: false,
     }),
     planterGrowMat: new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.42,
+      color: 0x2dd4bf,
+      emissive: 0x0d9488,
+      emissiveIntensity: 0.46,
       roughness: 0.34,
       metalness: 0.18,
     }),
     floraLeaf: new THREE.MeshStandardMaterial({
-      color: 0x059669,
-      emissive: 0x064e3b,
-      emissiveIntensity: 0.22,
-      roughness: 0.48,
+      color: 0x10b981,
+      emissive: 0x047857,
+      emissiveIntensity: 0.28,
+      roughness: 0.44,
+      metalness: 0.06,
+    }),
+    floraTurquoiseLeaf: new THREE.MeshStandardMaterial({
+      color: 0x2dd4bf,
+      emissive: 0x0f766e,
+      emissiveIntensity: 0.32,
+      roughness: 0.42,
       metalness: 0.06,
     }),
     floraPodMat: new THREE.MeshStandardMaterial({
-      color: 0x34d399,
-      emissive: 0x059669,
-      emissiveIntensity: 0.62,
-      roughness: 0.28,
+      color: 0xbef264,
+      emissive: 0x84cc16,
+      emissiveIntensity: 0.78,
+      roughness: 0.26,
       metalness: 0.08,
     }),
     floraStemMat: new THREE.MeshStandardMaterial({
-      color: 0x064e3b,
-      roughness: 0.68,
+      color: 0x065f46,
+      roughness: 0.64,
       metalness: 0.08,
     }),
     selectMat: new THREE.MeshBasicMaterial({
@@ -563,11 +573,11 @@ function createSharedAssets(): SharedAssets {
     }),
 
     smokePuffMat: new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.92,
+      color: 0xfffaf2,
+      roughness: 0.9,
       metalness: 0.0,
       transparent: true,
-      opacity: 0.32,
+      opacity: 0.36,
       depthWrite: false,
     }),
     heatRingMat: new THREE.MeshBasicMaterial({
@@ -618,7 +628,13 @@ interface BuildingVisual {
   kellyDriveGroup?: THREE.Group;
   kellyGear?: THREE.Group;
   crucibleMat?: THREE.MeshStandardMaterial;
+  recipeMat?: THREE.MeshStandardMaterial;
   skimmerPivot?: THREE.Group;
+  refinerFerriumGroup?: THREE.Group;
+  refinerQuartzGroup?: THREE.Group;
+  refinerBioGroup?: THREE.Group;
+  refinerQuartzShutter?: THREE.Group;
+  refinerBioShutter?: THREE.Group;
   floraGroup?: THREE.Group;
   floraPods?: THREE.Group[];
   gantryBridge?: THREE.Group;
@@ -909,6 +925,7 @@ export class FactoryMeshes {
     a.glassDome.dispose();
     a.planterGrowMat.dispose();
     a.floraLeaf.dispose();
+    a.floraTurquoiseLeaf.dispose();
     a.floraPodMat.dispose();
     a.floraStemMat.dispose();
     a.selectMat.dispose();
@@ -1323,9 +1340,9 @@ export class FactoryMeshes {
           vis.skyBeamGroup.visible = beamActive;
           if (beamActive) {
             const pulse = 0.88 + Math.sin(elapsedSec * 6.5) * 0.12;
-            vis.skyBeamInnerMat.opacity = 0.55 * pulse;
-            vis.skyBeamMidMat.opacity = 0.22 * pulse;
-            vis.skyBeamOuterMat.opacity = 0.08 * pulse;
+            vis.skyBeamInnerMat.opacity = 0.15 * pulse;
+            vis.skyBeamMidMat.opacity = 0.095 * pulse;
+            vis.skyBeamOuterMat.opacity = 0.045 * pulse;
             vis.skyBeamGroup.rotation.y = elapsedSec * 0.85;
           }
         }
@@ -1424,43 +1441,72 @@ export class FactoryMeshes {
 
       case 'refiner': {
         const rId = b.recipeId;
-        let activeColor = 0xfbbf24;
-        let activeEmissive = 0xf97316;
-        let idleColor = 0x78350f;
-        let idleEmissive = 0x9a3412;
-        let emberHex = 0xf97316;
-        let smokeHex = 0x94a3b8;
+        const isBio = rId === 'bio_weaving' || rId === 'seed_extraction';
+        const isQuartz = rId === 'quartz_crushing';
 
-        if (rId === 'bio_weaving' || rId === 'seed_extraction') {
-          activeColor = 0xa3e635;
-          activeEmissive = 0x10b981;
-          idleColor = 0x14532d;
-          idleEmissive = 0x065f46;
-          emberHex = 0x34d399;
-          smokeHex = 0xa7f3d0;
-        } else if (rId === 'quartz_crushing') {
-          activeColor = 0x7dd3fc;
-          activeEmissive = 0x0ea5e9;
-          idleColor = 0x1e3a5f;
-          idleEmissive = 0x0369a1;
-          emberHex = 0x38bdf8;
-          smokeHex = 0xbae6fd;
+        if (vis.refinerFerriumGroup) {
+          vis.refinerFerriumGroup.visible = !isBio && !isQuartz;
+        }
+        if (vis.refinerQuartzGroup) {
+          vis.refinerQuartzGroup.visible = isQuartz;
+          if (isQuartz && b.status === 'working') {
+            vis.refinerQuartzGroup.rotation.y = elapsedSec * 1.35 + phase;
+          }
+        }
+        if (vis.refinerBioGroup) {
+          vis.refinerBioGroup.visible = isBio;
+          if (isBio && b.status === 'working') {
+            const bioPulse = 1 + Math.sin(elapsedSec * 4.5 + phase) * 0.05;
+            vis.refinerBioGroup.scale.set(bioPulse, 1 / bioPulse, bioPulse);
+          } else if (isBio) {
+            vis.refinerBioGroup.scale.setScalar(1);
+          }
+        }
+        if (vis.refinerQuartzShutter) {
+          vis.refinerQuartzShutter.visible = isQuartz;
+        }
+        if (vis.refinerBioShutter) {
+          vis.refinerBioShutter.visible = isBio;
         }
 
-        if (vis.crucibleMat) {
+        let activeColor = 0xfbbf24;
+        let activeEmissive = 0xf59e0b;
+        let idleColor = 0xf59e0b;
+        let idleEmissive = 0xd97706;
+        let emberHex = 0xf59e0b;
+        let smokeHex = 0xe7dcd1; // warm foundry ash/steam
+
+        if (isBio) {
+          activeColor = 0x34d399;
+          activeEmissive = 0x10b981;
+          idleColor = 0x10b981;
+          idleEmissive = 0x059669;
+          emberHex = 0x34d399;
+          smokeHex = 0xd1fae5;
+        } else if (isQuartz) {
+          activeColor = 0x7dd3fc;
+          activeEmissive = 0x38bdf8;
+          idleColor = 0x38bdf8;
+          idleEmissive = 0x0284c7;
+          emberHex = 0x38bdf8;
+          smokeHex = 0xe0f2fe;
+        }
+
+        const rMat = vis.recipeMat ?? vis.crucibleMat;
+        if (rMat) {
           if (b.status === 'working') {
-            const glow = 0.88 + Math.sin(elapsedSec * 6.0 + phase) * 0.12;
-            vis.crucibleMat.color.setHex(activeColor);
-            vis.crucibleMat.emissive.setHex(activeEmissive);
-            vis.crucibleMat.emissiveIntensity = glow;
+            const glow = 1.04 + Math.sin(elapsedSec * 6.0 + phase) * 0.16;
+            rMat.color.setHex(activeColor);
+            rMat.emissive.setHex(activeEmissive);
+            rMat.emissiveIntensity = glow;
           } else {
-            vis.crucibleMat.color.setHex(idleColor);
-            vis.crucibleMat.emissive.setHex(idleEmissive);
-            vis.crucibleMat.emissiveIntensity = b.powered ? 0.3 : 0.08;
+            rMat.color.setHex(idleColor);
+            rMat.emissive.setHex(idleEmissive);
+            rMat.emissiveIntensity = b.powered ? 0.68 : 0.38;
           }
         }
         if (vis.skimmerPivot) {
-          if (b.status === 'working') {
+          if (b.status === 'working' && !isBio && !isQuartz) {
             vis.skimmerPivot.rotation.y = Math.sin(elapsedSec * 2.8 + phase) * 0.48;
           } else {
             vis.skimmerPivot.rotation.y = 0;
@@ -1469,14 +1515,14 @@ export class FactoryMeshes {
 
         if (b.status === 'working') {
           vis.plumeTimer += dt;
-          if (vis.plumeTimer >= 0.22) {
+          if (vis.plumeTimer >= 0.2) {
             vis.plumeTimer = 0;
             const cosR = Math.cos(rotY);
             const sinR = Math.sin(rotY);
             const useTall = Math.random() > 0.48;
-            const lx = 0.5;
+            const lx = 0.52;
             const ly = useTall ? 2.3 : 2.06;
-            const lz = useTall ? 0.28 : -0.22;
+            const lz = useTall ? 0.36 : 0.02;
             const wx = rootX + lx * cosR + lz * sinR;
             const wz = rootZ - lx * sinR + lz * cosR;
 
@@ -1485,11 +1531,11 @@ export class FactoryMeshes {
               rootY + ly,
               wz + (Math.random() - 0.5) * 0.05,
               0.12 + (Math.random() - 0.5) * 0.14,
-              0.68 + Math.random() * 0.26,
+              0.72 + Math.random() * 0.26,
               -0.08 + (Math.random() - 0.5) * 0.14,
-              0.11,
-              0.34,
-              1.35 + Math.random() * 0.35,
+              0.12,
+              0.36,
+              1.4 + Math.random() * 0.35,
               smokeHex
             );
 
@@ -1541,7 +1587,7 @@ export class FactoryMeshes {
             const rad = 0.12 + Math.random() * 0.34;
             this.spawnSpark(
               rootX + Math.cos(ang) * rad,
-              rootY + 0.32,
+              rootY + 0.42,
               rootZ + Math.sin(ang) * rad,
               (Math.random() - 0.5) * 0.08,
               0.32 + Math.random() * 0.14,
@@ -1549,7 +1595,7 @@ export class FactoryMeshes {
               0,
               0.024,
               1.45,
-              Math.random() > 0.4 ? 0xa3e635 : 0x34d399
+              Math.random() > 0.4 ? 0xbef264 : 0x34d399
             );
           }
         }
@@ -1693,7 +1739,7 @@ export class FactoryMeshes {
         }
         if (vis.stashCrystal) {
           vis.stashCrystal.rotation.y += dt * 1.8 * dirSign;
-          vis.stashCrystal.position.y = 0.49 + Math.sin(elapsedSec * 3.0 + phase) * 0.025;
+          vis.stashCrystal.position.y = 0.62 + Math.sin(elapsedSec * 3.0 + phase) * 0.025;
         }
         if (vis.stashChevron) {
           vis.stashChevron.rotation.y = isSource ? 0 : Math.PI;
@@ -2108,7 +2154,7 @@ export class FactoryMeshes {
 
   /**
    * Builds a direction-aware hooded conveyor port bay UV-mapped onto `facility_atlas`
-   * (`roof_hatch` top cowl, `hazard_bumper` / `slate_armor` cheeks, live scrolling `beltTrackMat`).
+   * with customizable division-matched cheek, brow, and roof trim cells.
    */
   private addPortHood(
     parent: THREE.Object3D,
@@ -2119,7 +2165,11 @@ export class FactoryMeshes {
     depth: number,
     outwardRotY = 0,
     flowInward = false,
-    chevronMat?: THREE.Material
+    chevronMat?: THREE.Material,
+    cheekCell: FacilityAtlasCellId = 'cobalt_clean_plate',
+    browCell: FacilityAtlasCellId = 'ivory_clean_trim',
+    topCell: FacilityAtlasCellId = 'roof_hatch',
+    trimMat: THREE.Material = this.assets.steelTrim
   ): THREE.Mesh | undefined {
     const hood = new THREE.Group();
     hood.position.set(px, 0, pz);
@@ -2144,11 +2194,12 @@ export class FactoryMeshes {
     }
 
     const cheekFaces: BoxFaceCells = {
-      px: 'slate_armor',
-      nx: 'slate_armor',
-      nz: 'hazard_bumper',
-      pz: 'slate_armor',
-      py: 'slate_armor',
+      px: cheekCell,
+      nx: cheekCell,
+      nz: browCell,
+      pz: cheekCell,
+      py: cheekCell,
+      ny: 'carbon_stealth_plate',
     };
     this.addAtlasBox(
       hood,
@@ -2171,9 +2222,10 @@ export class FactoryMeshes {
       cheekFaces
     );
     this.addAtlasBox(hood, width + 0.02, 0.07, depth, 0, height + 0.035, 0, {
-      py: 'roof_hatch',
-      nz: 'amber_casing',
-      all: 'slate_armor',
+      py: topCell,
+      nz: browCell,
+      ny: 'carbon_stealth_plate',
+      all: cheekCell,
     });
     this.addBox(
       hood,
@@ -2183,7 +2235,7 @@ export class FactoryMeshes {
       0,
       height + 0.042,
       -depth * 0.5 + 0.025,
-      this.assets.steelTrim
+      trimMat
     );
 
     if (chevronMat) {
@@ -2201,57 +2253,81 @@ export class FactoryMeshes {
   }
 
   // ---------------------------------------------------------------------------
-  // 1. ANCHOR CORE (4x4 Home Hub, PAC Reactor, Cable Crown y=3.20, Gimbals y=4.16)
+  // DIVISION 1 — ENDFIELD COMMAND & PROTOCOL
+  // 1. ANCHOR CORE (4x4 Flagship Hub: Ceramic-Ivory, Obsidian, Gold & Cyan)
   // ---------------------------------------------------------------------------
 
   private buildAnchorCore(vis: BuildingVisual): void {
     const g = vis.root;
 
-    // Stepped octagonal armored plinth: `plinth_pad` decks + `hazard_bumper` / `slate_armor` sills
-    this.addAtlasOct(g, 1.62, 0.28, 0, 0.14, 0, 'hazard_bumper', 'plinth_pad', true, 8);
-    this.addAtlasOct(g, 1.44, 0.4, 0, 0.48, 0, 'slate_armor', 'plinth_pad', true, 4);
-    this.addAtlasOct(g, 1.34, 0.07, 0, 0.715, 0, 'steel_ribbing', 'plinth_pad', false, 4);
+    // Architectural foundation pad (`endfield_apron`) + `carbon_stealth_plate` stepped sills
+    this.addAtlasOct(g, 1.64, 0.28, 0, 0.14, 0, 'carbon_stealth_plate', 'endfield_apron', true, 8);
+    this.addAtlasOct(g, 1.46, 0.4, 0, 0.48, 0, 'carbon_stealth_plate', 'endfield_apron', true, 4);
+    this.addAtlasOct(g, 1.36, 0.07, 0, 0.715, 0, 'brass_instrument_trim', 'endfield_apron', false, 4);
 
-    // 4 Corner Shock-Pylons & Hazard Bumpers (`hazard_bumper` caution stripes!)
+    // Main Endfield Citadel Hull (`endfield_ivory` hero walls + `telemetry_screen` front + `endfield_ivory_roof`)
+    const citadelFaces: BoxFaceCells = {
+      px: 'endfield_ivory',
+      nx: 'endfield_ivory',
+      pz: 'endfield_ivory',
+      nz: 'telemetry_screen',
+      py: 'endfield_ivory_roof',
+      ny: 'carbon_stealth_plate',
+    };
+    this.addAtlasBox(g, 1.96, 0.82, 1.96, 0, 1.12, 0, citadelFaces, true, 0);
+
+    // 4 Corner Bastions in Endfield Ivory + asymmetric rotated `endfield_ivory_roof` decks + `ivory_clean_trim` buttresses
+    let cornerIdx = 0;
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        const cx = sx * 1.54;
-        const cz = sz * 1.54;
-        this.addAtlasBox(g, 0.5, 0.16, 0.5, cx, 0.08, cz, {
-          py: 'plinth_pad',
-          all: 'slate_armor',
+        const cx = sx * 1.52;
+        const cz = sz * 1.52;
+        this.addAtlasBox(g, 0.56, 0.18, 0.56, cx, 0.09, cz, {
+          py: 'endfield_apron',
+          all: 'carbon_stealth_plate',
         });
-        this.addAtlasBox(g, 0.42, 0.34, 0.42, cx, 0.33, cz, {
-          py: 'roof_hatch',
-          all: 'hazard_bumper',
-        });
-        this.addAtlasBox(g, 0.32, 0.08, 0.32, cx, 0.54, cz, 'steel_ribbing');
+        this.addAtlasBox(
+          g,
+          0.48,
+          0.56,
+          0.48,
+          cx,
+          0.46,
+          cz,
+          citadelFaces,
+          true,
+          cornerIdx % 4
+        );
+        this.addAtlasBox(g, 0.36, 0.07, 0.36, cx, 0.775, cz, 'brass_instrument_trim');
         this.addAtlasPipeBetween(
           g,
-          sx * 1.44,
-          0.54,
-          sz * 1.44,
-          sx * 0.96,
-          0.98,
-          sz * 0.96,
+          sx * 1.42,
+          0.76,
+          sz * 1.42,
+          sx * 0.94,
+          1.34,
+          sz * 0.94,
           0.085,
-          'slate_armor'
+          'ivory_clean_trim',
+          'brass_instrument_trim'
         );
         this.addAtlasPipeBetween(
           g,
-          sx * 1.28,
-          0.68,
-          sz * 1.28,
-          sx * 0.88,
-          1.06,
-          sz * 0.88,
-          0.055,
-          'steel_ribbing'
+          sx * 1.26,
+          0.88,
+          sz * 1.26,
+          sx * 0.86,
+          1.46,
+          sz * 0.86,
+          0.052,
+          'brass_instrument_trim',
+          'brass_instrument_trim'
         );
+        cornerIdx++;
       }
     }
 
-    // 4 Dual-Lane N/E/S/W Manifold Bays (`cx = +/-0.50`) with `telemetry_screen` cheek consoles & `roof_hatch` cowls
+    // 4 Dual-Lane N/E/S/W Manifold Bays (`lx = +/-0.50` strictly preserved!)
     const spoutMats: THREE.MeshStandardMaterial[] = [];
     for (let d = 0 as Dir; d < 4; d = (d + 1) as Dir) {
       const bay = new THREE.Group();
@@ -2259,37 +2335,50 @@ export class FactoryMeshes {
       bay.rotation.y = dirToRotY(d);
 
       for (const cx of [-1.05, 1.05]) {
-        this.addAtlasBox(bay, 0.22, 0.56, 0.46, cx, 0.28, 0, {
+        this.addAtlasBox(bay, 0.22, 0.58, 0.46, cx, 0.29, 0, {
           nz: 'telemetry_screen',
-          px: cx > 0 ? 'telemetry_screen' : 'slate_armor',
-          nx: cx < 0 ? 'telemetry_screen' : 'slate_armor',
-          py: 'roof_hatch',
-          all: 'slate_armor',
+          px: cx > 0 ? 'endfield_ivory' : 'ivory_clean_trim',
+          nx: cx < 0 ? 'endfield_ivory' : 'ivory_clean_trim',
+          pz: 'ivory_clean_trim',
+          py: 'endfield_ivory_roof',
+          ny: 'carbon_stealth_plate',
         });
         this.addAtlasBox(
           bay,
-          0.08,
+          0.075,
           0.46,
           0.48,
           cx + (cx < 0 ? -0.12 : 0.12),
           0.23,
           0,
-          'hazard_bumper'
+          'brass_instrument_trim'
         );
       }
-      this.addAtlasBox(bay, 0.07, 0.52, 0.44, 0, 0.26, 0.01, 'steel_ribbing');
+      this.addAtlasBox(bay, 0.07, 0.54, 0.44, 0, 0.27, 0.01, 'ivory_clean_trim');
 
       for (const lx of [-0.5, 0.5]) {
         this.addBox(bay, 0.88, 0.1, 0.46, lx, 0.05, 0, this.assets.beltTrackMat, false);
-        this.addChevron(bay, lx, 0.695, -0.04, 0, 0.76, this.assets.chevronCyan);
+        this.addChevron(bay, lx, 0.705, -0.04, 0, 0.76, this.assets.chevronCyan);
       }
 
-      this.addAtlasBox(bay, 2.28, 0.11, 0.48, 0, 0.615, 0.01, {
-        py: 'roof_hatch',
-        nz: 'slate_armor',
-        all: 'slate_armor',
-      });
-      this.addBox(bay, 2.3, 0.04, 0.07, 0, 0.63, -0.21, this.assets.steelTrim);
+      this.addAtlasBox(
+        bay,
+        2.28,
+        0.11,
+        0.48,
+        0,
+        0.625,
+        0.01,
+        {
+          py: 'endfield_ivory_roof',
+          nz: 'ivory_clean_trim',
+          ny: 'carbon_stealth_plate',
+          all: 'ivory_clean_trim',
+        },
+        true,
+        d % 4
+      );
+      this.addBox(bay, 2.3, 0.042, 0.07, 0, 0.64, -0.21, this.assets.goldTrim);
 
       const sMat = new THREE.MeshStandardMaterial({
         color: 0x38bdf8,
@@ -2300,39 +2389,80 @@ export class FactoryMeshes {
       });
       vis.disposables.push(sMat);
       spoutMats.push(sMat);
-      this.addBox(bay, 1.82, 0.08, 0.08, 0, 0.53, -0.21, sMat, false);
+      this.addBox(bay, 1.82, 0.08, 0.08, 0, 0.54, -0.21, sMat, false);
 
       g.add(bay);
     }
     vis.spoutMats = spoutMats as BuildingVisual['spoutMats'];
 
-    // Central PAC Reactor Tower (`aether_conduit` glowing cyan channels + `copper_coils` + `roof_hatch`)
-    this.addAtlasOct(g, 1.06, 0.45, 0, 0.96, 0, 'louver_vent', 'roof_hatch', true, 4);
-    this.addAtlasCyl(g, 0.9, 0.9, 0.18, 16, 0, 1.26, 0, 'copper_coils', 'roof_hatch', false, 4);
-    this.addAtlasOct(g, 0.68, 2.38, 0, 1.94, 0, 'aether_conduit', 'roof_hatch', false, 4);
+    // Central PAC Quantum Spire (`aether_conduit` channels + `gold_quantum` core accents + `brass_instrument_trim` collars)
+    this.addAtlasOct(g, 0.94, 0.26, 0, 1.64, 0, 'ivory_clean_trim', 'endfield_ivory_roof', true, 4);
+    this.addAtlasCyl(g, 0.82, 0.82, 0.16, 16, 0, 1.83, 0, 'brass_instrument_trim', 'gold_quantum', false, 4);
+    this.addAtlasOct(g, 0.66, 1.46, 0, 2.46, 0, 'aether_conduit', 'gold_quantum', false, 4);
 
-    for (const ry of [1.55, 2.05, 2.55, 2.95]) {
-      this.addAtlasOct(g, 0.74, 0.09, 0, ry, 0, 'steel_ribbing', 'roof_hatch', false, 4);
+    for (const ry of [2.04, 2.48, 2.92]) {
+      this.addAtlasOct(g, 0.74, 0.09, 0, ry, 0, 'gold_quantum', 'brass_instrument_trim', false, 4);
     }
 
-    // 4 Armored Buttress Fins
+    // 4 Cardinal Quantum Reticle Escutcheons on Central Spire
+    for (let d = 0; d < 4; d++) {
+      const qa = (d * Math.PI) / 2;
+      const qPlate = this.addAtlasBox(
+        g,
+        0.34,
+        0.38,
+        0.08,
+        Math.sin(qa) * 0.67,
+        2.26,
+        Math.cos(qa) * 0.67,
+        'gold_quantum'
+      );
+      qPlate.rotation.y = qa;
+    }
+
+    // 4 Buttress Arms in `ivory_clean_trim` + `brass_instrument_trim` collars
     for (let i = 0; i < 4; i++) {
       const diagAngle = (i * Math.PI) / 2 + Math.PI / 4;
       const fin = new THREE.Group();
       fin.rotation.y = diagAngle;
-      this.addAtlasStrutBetween(fin, 0, 0.72, 1.18, 0, 2.75, 0.64, 0.18, 0.26, 'slate_armor');
-      this.addAtlasStrutBetween(fin, 0, 0.74, 1.25, 0, 2.72, 0.71, 0.08, 0.08, 'amber_casing');
+      this.addAtlasStrutBetween(fin, 0, 1.46, 1.24, 0, 2.86, 0.64, 0.18, 0.26, 'ivory_clean_trim');
+      this.addAtlasStrutBetween(
+        fin,
+        0,
+        1.48,
+        1.32,
+        0,
+        2.84,
+        0.72,
+        0.08,
+        0.08,
+        'brass_instrument_trim'
+      );
+      this.addAtlasBox(fin, 0.24, 0.1, 0.32, 0, 2.16, 0.94, 'brass_instrument_trim');
       g.add(fin);
     }
 
-    // Cable Crown Collar at y = 3.20 + `copper_coils` magnetic emitter cup
-    this.addAtlasOct(g, 0.6, 0.2, 0, 3.2, 0, 'amber_casing', 'roof_hatch', false, 4);
+    // Cable Crown Collar at y = 3.20 + `gold_quantum` quantum emitter cup
+    this.addAtlasOct(g, 0.6, 0.2, 0, 3.2, 0, 'gold_quantum', 'endfield_ivory_roof', false, 4);
     const crownRing = new THREE.Mesh(this.assets.pylonRing, this.assets.facilityAtlasMat);
     crownRing.rotation.x = Math.PI * 0.5;
     crownRing.scale.setScalar(2.1);
     crownRing.position.y = 3.2;
     g.add(crownRing);
-    this.addAtlasCyl(g, 0.36, 0.36, 0.08, 12, 0, 3.31, 0, 'copper_coils', 'gold_quantum', false, 2);
+    this.addAtlasCyl(
+      g,
+      0.38,
+      0.38,
+      0.09,
+      12,
+      0,
+      3.32,
+      0,
+      'brass_instrument_trim',
+      'gold_quantum',
+      false,
+      2
+    );
 
     // Levitating Aether Core Sphere + Dual Gimbal Rings at y = 4.16
     const coreSphere = new THREE.Group();
@@ -2348,9 +2478,9 @@ export class FactoryMeshes {
 
     const haloOuter = new THREE.Group();
     haloOuter.position.y = 4.16;
-    haloOuter.add(new THREE.Mesh(this.assets.anchorHaloOuter, this.assets.amberGlow));
+    haloOuter.add(new THREE.Mesh(this.assets.anchorHaloOuter, this.assets.goldGlow));
     for (const sx of [-0.7, 0.7]) {
-      this.addAtlasBox(haloOuter, 0.11, 0.11, 0.13, sx, 0, 0, 'steel_ribbing', false);
+      this.addAtlasBox(haloOuter, 0.12, 0.12, 0.14, sx, 0, 0, 'brass_instrument_trim', false);
     }
     g.add(haloOuter);
     vis.haloOuter = haloOuter;
@@ -2359,7 +2489,7 @@ export class FactoryMeshes {
     haloInner.position.y = 4.16;
     haloInner.add(new THREE.Mesh(this.assets.anchorHaloInner, this.assets.cyanGlow));
     for (const sy of [-0.49, 0.49]) {
-      this.addAtlasBox(haloInner, 0.09, 0.09, 0.11, 0, sy, 0, 'gold_quantum', false);
+      this.addAtlasBox(haloInner, 0.1, 0.1, 0.12, 0, sy, 0, 'gold_quantum', false);
     }
     g.add(haloInner);
     vis.haloInner = haloInner;
@@ -2371,43 +2501,135 @@ export class FactoryMeshes {
   }
 
   // ---------------------------------------------------------------------------
-  // 2. OUTPOST ALPHA (3x3 Frontier Sub-Depot, Cable Anchor y=3.20, Radar Dish)
+  // 2. OUTPOST ALPHA (3x3 Ruggedized Expedition Command, Cable Anchor y=3.20)
   // ---------------------------------------------------------------------------
 
   private buildOutpostAlpha(vis: BuildingVisual): void {
     const g = vis.root;
 
-    // Frontier bunker base (`plinth_pad` + `hazard_bumper` / `slate_armor`)
-    this.addAtlasOct(g, 1.16, 0.28, 0, 0.14, 0, 'hazard_bumper', 'plinth_pad', true, 4);
-    this.addAtlasOct(g, 1.04, 0.36, 0, 0.46, 0, 'slate_armor', 'plinth_pad', true, 4);
-    this.addAtlasOct(g, 0.96, 0.06, 0, 0.67, 0, 'steel_ribbing', 'plinth_pad', false, 4);
+    // Frontier Expedition Base (`endfield_apron` + `carbon_stealth_plate` / `pioneer_expedition_weave`)
+    this.addAtlasOct(g, 1.18, 0.28, 0, 0.14, 0, 'carbon_stealth_plate', 'endfield_apron', true, 4);
+    this.addAtlasOct(g, 1.06, 0.34, 0, 0.45, 0, 'pioneer_expedition_weave', 'endfield_apron', true, 4);
+    this.addAtlasOct(g, 0.98, 0.06, 0, 0.65, 0, 'brass_instrument_trim', 'endfield_apron', false, 4);
 
+    // 4 Corner Frontier Outriggers with `vermilion_hazard_trim` bumper accents & rotated `endfield_ivory_roof` caps
+    let outIdx = 0;
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         this.addAtlasBox(g, 0.46, 0.14, 0.46, sx * 1.14, 0.07, sz * 1.14, {
-          py: 'plinth_pad',
-          all: 'slate_armor',
+          py: 'endfield_apron',
+          all: 'carbon_stealth_plate',
         });
-        this.addAtlasBox(g, 0.36, 0.18, 0.36, sx * 1.08, 0.22, sz * 1.08, {
-          py: 'roof_hatch',
-          all: 'hazard_bumper',
-        });
+        this.addAtlasBox(
+          g,
+          0.36,
+          0.22,
+          0.36,
+          sx * 1.06,
+          0.24,
+          sz * 1.06,
+          {
+            py: 'endfield_ivory_roof',
+            all: 'vermilion_hazard_trim',
+          },
+          true,
+          outIdx % 4
+        );
         this.addAtlasStrutBetween(
           g,
-          sx * 1.04,
-          0.28,
-          sz * 1.04,
+          sx * 1.02,
+          0.32,
+          sz * 1.02,
           sx * 0.72,
-          0.66,
+          0.74,
           sz * 0.72,
           0.11,
           0.11,
-          'steel_ribbing'
+          'ivory_clean_trim'
         );
+        outIdx++;
       }
     }
 
-    // 4 Directional Sub-Depot Spouts with `telemetry_screen` consoles & `roof_hatch` cowls
+    // Asymmetric Multi-Volume Expedition Command Module (`endfield_ivory` + rotated `endfield_ivory_roof`)
+    this.addAtlasBox(
+      g,
+      1.54,
+      0.74,
+      1.54,
+      0,
+      1.04,
+      0,
+      {
+        px: 'endfield_ivory',
+        nx: 'endfield_ivory',
+        pz: 'endfield_ivory',
+        nz: 'telemetry_screen',
+        py: 'endfield_ivory_roof',
+        ny: 'carbon_stealth_plate',
+      },
+      true,
+      0
+    );
+    // Asymmetric NW Comms Annex (quarter-turn 1)
+    this.addAtlasBox(
+      g,
+      0.66,
+      0.56,
+      0.66,
+      -0.62,
+      1.18,
+      0.62,
+      {
+        px: 'ivory_clean_trim',
+        nx: 'endfield_ivory',
+        pz: 'endfield_ivory',
+        nz: 'pioneer_expedition_weave',
+        py: 'endfield_ivory_roof',
+        ny: 'carbon_stealth_plate',
+      },
+      true,
+      1
+    );
+    // Asymmetric NE Telemetry Bay (quarter-turn 2)
+    this.addAtlasBox(
+      g,
+      0.62,
+      0.48,
+      0.62,
+      0.62,
+      1.12,
+      -0.62,
+      {
+        px: 'endfield_ivory',
+        nx: 'ivory_clean_trim',
+        pz: 'ivory_clean_trim',
+        nz: 'telemetry_screen',
+        py: 'endfield_ivory_roof',
+        ny: 'carbon_stealth_plate',
+      },
+      true,
+      2
+    );
+    // SE Frontier Beacon Shoulder Pylon (`vermilion_hazard_trim` accent + quarter-turn 3 roof)
+    this.addAtlasBox(
+      g,
+      0.52,
+      0.64,
+      0.52,
+      0.62,
+      1.18,
+      0.62,
+      {
+        py: 'endfield_ivory_roof',
+        ny: 'carbon_stealth_plate',
+        all: 'vermilion_hazard_trim',
+      },
+      true,
+      3
+    );
+
+    // 4 Directional Sub-Depot Spouts with `telemetry_screen` consoles & `endfield_ivory_roof` cowls
     const spoutMats: THREE.MeshStandardMaterial[] = [];
     for (let d = 0 as Dir; d < 4; d = (d + 1) as Dir) {
       const bay = new THREE.Group();
@@ -2417,17 +2639,30 @@ export class FactoryMeshes {
       for (const cx of [-0.42, 0.42]) {
         this.addAtlasBox(bay, 0.16, 0.44, 0.38, cx, 0.22, 0, {
           nz: 'telemetry_screen',
-          px: cx > 0 ? 'telemetry_screen' : 'slate_armor',
-          nx: cx < 0 ? 'telemetry_screen' : 'slate_armor',
-          all: 'slate_armor',
+          px: cx > 0 ? 'endfield_ivory' : 'ivory_clean_trim',
+          nx: cx < 0 ? 'endfield_ivory' : 'ivory_clean_trim',
+          py: 'ivory_clean_trim',
+          all: 'carbon_stealth_plate',
         });
       }
       this.addBox(bay, 0.68, 0.1, 0.38, 0, 0.05, 0, this.assets.beltTrackMat, false);
       this.addChevron(bay, 0, 0.515, -0.04, 0, 0.72, this.assets.chevronCyan);
-      this.addAtlasBox(bay, 0.98, 0.09, 0.4, 0, 0.47, 0.01, {
-        py: 'roof_hatch',
-        all: 'slate_armor',
-      });
+      this.addAtlasBox(
+        bay,
+        0.98,
+        0.09,
+        0.4,
+        0,
+        0.47,
+        0.01,
+        {
+          py: 'endfield_ivory_roof',
+          nz: 'ivory_clean_trim',
+          all: 'ivory_clean_trim',
+        },
+        true,
+        d % 4
+      );
 
       const sMat = new THREE.MeshStandardMaterial({
         color: 0x384b62,
@@ -2442,7 +2677,7 @@ export class FactoryMeshes {
     }
     vis.spoutMats = spoutMats as BuildingVisual['spoutMats'];
 
-    // Armored cylindrical reactor core + `louver_vent` / `copper_coils` collars + 4 rib cages
+    // Upper cylindrical reactor core + `ivory_clean_trim` / `brass_instrument_trim` rib cage
     const coreMat = new THREE.MeshStandardMaterial({
       color: 0x475569,
       emissive: 0xd97706,
@@ -2453,54 +2688,88 @@ export class FactoryMeshes {
     vis.disposables.push(coreMat);
     vis.dynamicCoreMat = coreMat;
 
-    this.addAtlasCyl(g, 0.58, 0.58, 0.16, 16, 0, 0.78, 0, 'louver_vent', 'roof_hatch', false, 4);
-    this.addCyl(g, 0.44, 1.48, 0.44, 0, 1.56, 0, coreMat, false);
-    this.addAtlasCyl(g, 0.58, 0.58, 0.18, 16, 0, 2.34, 0, 'louver_vent', 'roof_hatch', false, 4);
-    this.addAtlasCyl(g, 0.52, 0.52, 0.1, 16, 0, 2.46, 0, 'copper_coils', 'roof_hatch', false, 4);
+    this.addAtlasCyl(
+      g,
+      0.58,
+      0.58,
+      0.14,
+      16,
+      0,
+      1.46,
+      0,
+      'brass_instrument_trim',
+      'endfield_ivory_roof',
+      false,
+      4
+    );
+    this.addCyl(g, 0.42, 0.92, 0.42, 0, 1.94, 0, coreMat, false);
+    this.addAtlasCyl(
+      g,
+      0.56,
+      0.56,
+      0.16,
+      16,
+      0,
+      2.42,
+      0,
+      'ivory_clean_trim',
+      'gold_quantum',
+      false,
+      4
+    );
 
     for (let i = 0; i < 4; i++) {
       const a = (i * Math.PI) / 2 + Math.PI / 4;
-      const rx = Math.cos(a) * 0.52;
-      const rz = Math.sin(a) * 0.52;
-      const rib = this.addAtlasBox(g, 0.11, 1.52, 0.14, rx, 1.56, rz, 'slate_armor');
+      const rx = Math.cos(a) * 0.5;
+      const rz = Math.sin(a) * 0.5;
+      const rib = this.addAtlasBox(g, 0.11, 0.96, 0.14, rx, 1.94, rz, 'ivory_clean_trim');
       rib.rotation.y = -a;
       const trim = this.addAtlasBox(
         g,
         0.05,
-        1.44,
+        0.92,
         0.05,
-        Math.cos(a) * 0.59,
-        1.56,
-        Math.sin(a) * 0.59,
-        'steel_ribbing'
+        Math.cos(a) * 0.57,
+        1.94,
+        Math.sin(a) * 0.57,
+        'brass_instrument_trim'
       );
       trim.rotation.y = -a;
     }
-    for (const hy of [1.22, 1.9]) {
-      const hoop = new THREE.Mesh(this.assets.haloInnerTorus, this.assets.facilityAtlasMat);
-      hoop.rotation.x = Math.PI * 0.5;
-      hoop.scale.setScalar(0.98);
-      hoop.position.y = hy;
-      g.add(hoop);
-    }
+    const hoop = new THREE.Mesh(this.assets.haloInnerTorus, this.assets.facilityAtlasMat);
+    hoop.rotation.x = Math.PI * 0.5;
+    hoop.scale.setScalar(0.96);
+    hoop.position.y = 1.94;
+    g.add(hoop);
 
-    // Comms Lattice Mast (`steel_ribbing`) rising to y = 3.20 cable anchor
-    for (const sx of [-0.14, 0.14]) {
-      for (const sz of [-0.14, 0.14]) {
-        this.addAtlasBox(g, 0.055, 0.82, 0.055, sx, 2.86, sz, 'steel_ribbing');
+    // Comms Radar Lattice Mast in `ivory_clean_trim` rising to y = 3.20 cable anchor
+    for (const sx of [-0.15, 0.15]) {
+      for (const sz of [-0.15, 0.15]) {
+        this.addAtlasBox(g, 0.06, 0.78, 0.06, sx, 2.86, sz, 'ivory_clean_trim');
       }
     }
-    this.addAtlasBox(g, 0.34, 0.06, 0.34, 0, 2.78, 0, 'roof_hatch');
-    this.addAtlasOct(g, 0.34, 0.16, 0, 3.2, 0, 'amber_casing', 'roof_hatch', false, 4);
+    this.addAtlasBox(g, 0.36, 0.06, 0.36, 0, 2.82, 0, 'brass_instrument_trim');
+    this.addAtlasOct(g, 0.34, 0.16, 0, 3.2, 0, 'gold_quantum', 'endfield_ivory_roof', false, 4);
     const cableCollar = new THREE.Mesh(this.assets.pylonRing, this.assets.facilityAtlasMat);
     cableCollar.rotation.x = Math.PI * 0.5;
     cableCollar.scale.setScalar(1.22);
     cableCollar.position.y = 3.2;
     g.add(cableCollar);
 
-    // Compact inward bunker-shoulder beacon at (0.56, 1.52, 0.56)
-    this.addAtlasCyl(g, 0.05, 0.05, 0.76, 10, 0.56, 1.05, 0.56, 'steel_ribbing');
-    this.addAtlasCyl(g, 0.11, 0.11, 0.07, 10, 0.56, 1.42, 0.56, 'slate_armor', 'roof_hatch');
+    // Frontier Beacon Mast (`vermilion_hazard_trim` collar + glowing dome) on SE shoulder
+    this.addAtlasCyl(g, 0.06, 0.06, 0.36, 10, 0.62, 1.64, 0.62, 'ivory_clean_trim');
+    this.addAtlasCyl(
+      g,
+      0.13,
+      0.13,
+      0.09,
+      10,
+      0.62,
+      1.82,
+      0.62,
+      'vermilion_hazard_trim',
+      'brass_instrument_trim'
+    );
     const beaconMat = new THREE.MeshStandardMaterial({
       color: 0xf59e0b,
       emissive: 0xf59e0b,
@@ -2510,18 +2779,29 @@ export class FactoryMeshes {
     vis.disposables.push(beaconMat);
     vis.beaconMat = beaconMat;
     const beacon = new THREE.Mesh(this.assets.sphereUnit, beaconMat);
-    beacon.scale.set(0.1, 0.13, 0.1);
-    beacon.position.set(0.56, 1.52, 0.56);
+    beacon.scale.set(0.11, 0.14, 0.11);
+    beacon.position.set(0.62, 1.94, 0.62);
     g.add(beacon);
 
-    // Rotating Parabolic Radar Dish assembly (`steel_ribbing` dish + `telemetry_screen` counterweight)
+    // Rotating Parabolic Radar Dish (`ivory_clean_trim` dish + `vermilion_hazard_trim` rim + `endfield_ivory` pod)
     const radarPivot = new THREE.Group();
     radarPivot.position.set(0, 3.34, 0);
-    this.addAtlasCyl(radarPivot, 0.18, 0.18, 0.12, 12, 0, 0.04, 0, 'slate_armor', 'roof_hatch');
-    this.addAtlasBox(radarPivot, 0.18, 0.16, 0.22, 0, 0.18, 0.18, {
+    this.addAtlasCyl(
+      radarPivot,
+      0.18,
+      0.18,
+      0.12,
+      12,
+      0,
+      0.04,
+      0,
+      'ivory_clean_trim',
+      'brass_instrument_trim'
+    );
+    this.addAtlasBox(radarPivot, 0.2, 0.17, 0.24, 0, 0.18, 0.18, {
       pz: 'telemetry_screen',
-      py: 'roof_hatch',
-      all: 'slate_armor',
+      py: 'endfield_ivory_roof',
+      all: 'endfield_ivory',
     });
 
     const dishTilt = new THREE.Group();
@@ -2551,11 +2831,25 @@ export class FactoryMeshes {
         0.48,
         0,
         0.018,
-        this.assets.steelTrim,
+        this.assets.goldTrim,
         false
       );
     }
-    this.addAtlasCyl(dishTilt, 0.055, 0.055, 0.09, 10, 0, 0.48, 0, 'copper_coils', 'roof_hatch', false, 2, false);
+    this.addAtlasCyl(
+      dishTilt,
+      0.055,
+      0.055,
+      0.09,
+      10,
+      0,
+      0.48,
+      0,
+      'brass_instrument_trim',
+      'gold_quantum',
+      false,
+      2,
+      false
+    );
     this.addCyl(dishTilt, 0.038, 0.04, 0.038, 0, 0.43, 0, this.assets.cyanGlow, false);
 
     radarPivot.add(dishTilt);
@@ -2569,29 +2863,64 @@ export class FactoryMeshes {
   }
 
   // ---------------------------------------------------------------------------
-  // 3. ORBITAL SPIRE (4x4 Climax Megastructure, Confined Skybeam, Gimbals y=4.10)
+  // 3. ORBITAL SPIRE (4x4 Monumental Ivory & Gold Aerospace Launch Complex)
   // ---------------------------------------------------------------------------
 
   private buildOrbitalSpire(vis: BuildingVisual): void {
     const g = vis.root;
 
-    // Terraced 4x4 launch foundation (`plinth_pad` + `hazard_bumper`) + dark recessed resonance aperture
-    this.addAtlasOct(g, 1.6, 0.34, 0, 0.17, 0, 'hazard_bumper', 'plinth_pad', true, 8);
-    this.addAtlasOct(g, 1.42, 0.44, 0, 0.56, 0, 'slate_armor', 'plinth_pad', true, 4);
-    this.addAtlasOct(g, 1.3, 0.08, 0, 0.82, 0, 'slate_armor', 'roof_hatch', false, 4);
-    this.addCyl(g, 0.68, 0.03, 0.68, 0, 0.865, 0, this.assets.rollerBed, false);
+    // Terraced 4x4 aerospace launch foundation (`endfield_apron`) + `endfield_ivory_roof` upper launch deck
+    this.addAtlasOct(g, 1.62, 0.34, 0, 0.17, 0, 'carbon_stealth_plate', 'endfield_apron', true, 8);
+    this.addAtlasOct(g, 1.44, 0.44, 0, 0.56, 0, 'endfield_ivory', 'endfield_ivory_roof', true, 4);
+    this.addAtlasOct(
+      g,
+      1.32,
+      0.08,
+      0,
+      0.82,
+      0,
+      'brass_instrument_trim',
+      'endfield_ivory_roof',
+      false,
+      4
+    );
+
+    // 4 Asymmetric Rotated Launch Deck Plates framing the central resonance well
+    let deckTurn = 0;
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        this.addAtlasBox(
+          g,
+          0.62,
+          0.05,
+          0.62,
+          sx * 0.72,
+          0.865,
+          sz * 0.72,
+          {
+            py: 'endfield_ivory_roof',
+            all: 'ivory_clean_trim',
+          },
+          false,
+          deckTurn % 4
+        );
+        deckTurn++;
+      }
+    }
+
+    this.addCyl(g, 0.68, 0.03, 0.68, 0, 0.875, 0, this.assets.rollerBed, false);
     const wellGlow = new THREE.Mesh(this.assets.haloInnerTorus, this.assets.cyanDimGlow);
     wellGlow.rotation.x = Math.PI * 0.5;
     wellGlow.scale.setScalar(1.06);
-    wellGlow.position.y = 0.88;
+    wellGlow.position.y = 0.89;
     g.add(wellGlow);
     const goldRim = new THREE.Mesh(this.assets.spireCollarRing, this.assets.goldTrim);
     goldRim.rotation.x = Math.PI * 0.5;
     goldRim.scale.set(1.62, 1.62, 0.75);
-    goldRim.position.y = 0.855;
+    goldRim.position.y = 0.865;
     g.add(goldRim);
 
-    // 4 Dual-Lane Stabilizer Core Intake Ports on N/E/S/W (`cx = +/-0.50`, inward gold chevrons!)
+    // 4 Dual-Lane Stabilizer Core Intake Ports on N/E/S/W (`lx = +/-0.50` strictly preserved!)
     for (let d = 0 as Dir; d < 4; d = (d + 1) as Dir) {
       const port = new THREE.Group();
       port.position.set(DIR_DX[d] * 1.75, 0, DIR_DZ[d] * 1.75);
@@ -2599,11 +2928,13 @@ export class FactoryMeshes {
 
       for (const cx of [-1.05, 1.05]) {
         this.addAtlasBox(port, 0.2, 0.46, 0.44, cx, 0.23, 0, {
-          nz: 'hazard_bumper',
-          all: 'slate_armor',
+          nz: 'gold_quantum',
+          py: 'endfield_ivory_roof',
+          ny: 'carbon_stealth_plate',
+          all: 'ivory_clean_trim',
         });
       }
-      this.addAtlasBox(port, 0.07, 0.44, 0.42, 0, 0.22, 0.01, 'steel_ribbing');
+      this.addAtlasBox(port, 0.07, 0.44, 0.42, 0, 0.22, 0.01, 'brass_instrument_trim');
 
       for (const lx of [-0.5, 0.5]) {
         const tread = this.addBox(
@@ -2620,86 +2951,126 @@ export class FactoryMeshes {
         tread.rotation.y = Math.PI;
         this.addChevron(port, lx, 0.545, -0.02, Math.PI, 0.76, this.assets.chevronAmber);
       }
-      this.addAtlasBox(port, 2.26, 0.08, 0.46, 0, 0.5, 0.01, {
-        py: 'roof_hatch',
-        nz: 'gold_quantum',
-        all: 'slate_armor',
-      });
+      this.addAtlasBox(
+        port,
+        2.26,
+        0.08,
+        0.46,
+        0,
+        0.5,
+        0.01,
+        {
+          py: 'endfield_ivory_roof',
+          nz: 'gold_quantum',
+          ny: 'carbon_stealth_plate',
+          all: 'ivory_clean_trim',
+        },
+        true,
+        d % 4
+      );
       this.addBox(port, 1.8, 0.05, 0.07, 0, 0.44, -0.2, this.assets.goldGlow, false);
       g.add(port);
     }
 
-    // 4 Diagonal Hydraulic Anchor Struts (`hazard_bumper` blocks + `steel_ribbing` rams)
+    // 4 Diagonal Aerospace Buttresses in `ivory_clean_trim` + `brass_instrument_trim`
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        this.addAtlasBox(g, 0.5, 0.24, 0.5, sx * 1.54, 0.12, sz * 1.54, {
-          py: 'plinth_pad',
-          all: 'slate_armor',
+        this.addAtlasBox(g, 0.52, 0.24, 0.52, sx * 1.54, 0.12, sz * 1.54, {
+          py: 'endfield_apron',
+          all: 'carbon_stealth_plate',
         });
-        this.addAtlasBox(g, 0.4, 0.2, 0.4, sx * 1.46, 0.32, sz * 1.46, {
-          py: 'roof_hatch',
-          all: 'hazard_bumper',
+        this.addAtlasBox(g, 0.42, 0.24, 0.42, sx * 1.46, 0.34, sz * 1.46, {
+          py: 'gold_quantum',
+          all: 'endfield_ivory',
         });
-        this.addAtlasPipeBetween(
+        this.addAtlasStrutBetween(
           g,
           sx * 1.42,
-          0.38,
+          0.42,
           sz * 1.42,
-          sx * 0.98,
-          1.05,
-          sz * 0.98,
-          0.11,
-          'slate_armor'
+          sx * 0.96,
+          1.45,
+          sz * 0.54,
+          0.18,
+          0.18,
+          'ivory_clean_trim'
         );
         this.addAtlasPipeBetween(
           g,
-          sx * 1.2,
-          0.72,
-          sz * 1.2,
-          sx * 0.84,
-          1.28,
-          sz * 0.84,
-          0.07,
-          'steel_ribbing'
+          sx * 1.24,
+          0.74,
+          sz * 1.24,
+          sx * 0.88,
+          1.72,
+          sz * 0.42,
+          0.068,
+          'brass_instrument_trim',
+          'gold_quantum'
         );
       }
     }
 
-    // Twin Tuning-Fork Monoliths (`px/nx: 'aether_conduit'`, `pz/nz: 'slate_armor'`, `py: 'roof_hatch'`)
+    // Twin Primary Launch Pylons (`endfield_ivory` + `gold_quantum`, inner `aether_conduit` accelerator channels)
     for (const side of [-1, 1]) {
       const prong = new THREE.Group();
       prong.position.set(side * 0.82, 0.78, 0);
       prong.rotation.z = side * 0.042;
 
-      this.addAtlasBox(prong, 0.46, 4.25, 0.72, 0, 2.12, 0, {
-        px: 'aether_conduit',
-        nx: 'aether_conduit',
-        pz: 'slate_armor',
-        nz: 'slate_armor',
-        py: 'roof_hatch',
-      });
-      this.addAtlasBox(prong, 0.28, 3.95, 0.84, side * 0.1, 1.98, 0, {
-        px: 'louver_vent',
-        nx: 'louver_vent',
-        all: 'slate_armor',
+      this.addAtlasBox(
+        prong,
+        0.48,
+        4.25,
+        0.74,
+        0,
+        2.12,
+        0,
+        {
+          px: side < 0 ? 'aether_conduit' : 'endfield_ivory',
+          nx: side > 0 ? 'aether_conduit' : 'endfield_ivory',
+          pz: 'endfield_ivory',
+          nz: 'endfield_ivory',
+          py: 'endfield_ivory_roof',
+          ny: 'carbon_stealth_plate',
+        },
+        true,
+        side > 0 ? 2 : 0
+      );
+      // Outer Gold-Quantum Aerospace Spine
+      this.addAtlasBox(prong, 0.24, 3.88, 0.56, side * 0.16, 1.96, 0, {
+        px: side > 0 ? 'gold_quantum' : 'ivory_clean_trim',
+        nx: side < 0 ? 'gold_quantum' : 'ivory_clean_trim',
+        py: 'endfield_ivory_roof',
+        all: 'ivory_clean_trim',
       });
       const crownTip = this.addAtlasBox(
         prong,
-        0.34,
-        0.48,
-        0.54,
+        0.36,
+        0.5,
+        0.56,
         -side * 0.06,
-        4.32,
+        4.34,
         0,
-        'steel_ribbing'
+        {
+          py: 'endfield_ivory_roof',
+          all: 'gold_quantum',
+        }
       );
       crownTip.rotation.z = side * 0.28;
 
       for (const ry of [0.65, 1.45, 2.25, 3.05, 3.9]) {
-        this.addAtlasBox(prong, 0.52, 0.09, 0.78, 0, ry, 0, 'steel_ribbing');
+        this.addAtlasBox(
+          prong,
+          0.54,
+          0.09,
+          0.8,
+          0,
+          ry,
+          0,
+          ry > 2.5 ? 'brass_instrument_trim' : 'ivory_clean_trim'
+        );
       }
 
-      // `copper_coils` induction coil collars along lower-mid flank
+      // Induction coil collars along lower-mid flank
       for (const cy of [0.95, 1.2, 1.7, 1.95]) {
         this.addAtlasCyl(
           prong,
@@ -2711,13 +3082,13 @@ export class FactoryMeshes {
           cy,
           0,
           'copper_coils',
-          'roof_hatch',
+          'brass_instrument_trim',
           false,
           2
         );
       }
 
-      this.addAtlasBox(prong, 0.08, 0.34, 0.24, -side * 0.23, 3.3, 0, 'gold_quantum', false);
+      this.addAtlasBox(prong, 0.09, 0.42, 0.28, -side * 0.24, 3.3, 0, 'gold_quantum', false);
       g.add(prong);
     }
 
@@ -2726,8 +3097,8 @@ export class FactoryMeshes {
     collar.rotation.x = Math.PI * 0.5;
     collar.position.y = 3.2;
     g.add(collar);
-    this.addAtlasBox(g, 1.6, 0.09, 0.14, 0, 3.2, 0, 'steel_ribbing');
-    this.addAtlasOct(g, 0.23, 0.18, 0, 3.2, 0, 'aether_conduit', 'roof_hatch', false, 4);
+    this.addAtlasBox(g, 1.6, 0.09, 0.14, 0, 3.2, 0, 'ivory_clean_trim');
+    this.addAtlasOct(g, 0.24, 0.18, 0, 3.2, 0, 'aether_conduit', 'gold_quantum', false, 4);
     const hubInsulator = new THREE.Mesh(this.assets.pylonRing, this.assets.cyanGlow);
     hubInsulator.rotation.x = Math.PI * 0.5;
     hubInsulator.scale.setScalar(0.88);
@@ -2767,16 +3138,16 @@ export class FactoryMeshes {
     g.add(spireRingGroup);
     vis.spireRingGroup = spireRingGroup;
 
-    // Confined, Feathered Triple-Sheath Skybeam strictly inside 1.0m monolith gap
+    // Confined, Feathered Tapered Skybeam strictly within y = 1.8..8.8 (height = 7.0, opacity <= 0.16)
     const skyBeamGroup = new THREE.Group();
-    skyBeamGroup.position.y = 4.1;
+    skyBeamGroup.position.y = 1.8;
     skyBeamGroup.visible = false;
 
     const innerMat = new THREE.MeshBasicMaterial({
       color: 0xe0f2fe,
       vertexColors: true,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.15,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.FrontSide,
@@ -2785,7 +3156,7 @@ export class FactoryMeshes {
       color: 0x38bdf8,
       vertexColors: true,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.095,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.FrontSide,
@@ -2794,7 +3165,7 @@ export class FactoryMeshes {
       color: 0xfde047,
       vertexColors: true,
       transparent: true,
-      opacity: 0.08,
+      opacity: 0.045,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.FrontSide,
@@ -2802,7 +3173,7 @@ export class FactoryMeshes {
     const coronaMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.14,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -2812,13 +3183,14 @@ export class FactoryMeshes {
     vis.skyBeamOuterMat = outerMat;
 
     const bInner = new THREE.Mesh(this.assets.skyBeamInner, innerMat);
-    bInner.position.y = 15;
+    bInner.position.y = 3.5; // local 1.8 + 3.5 +/- 3.5 => y = 1.8..8.8
     const bMid = new THREE.Mesh(this.assets.skyBeamMid, midMat);
-    bMid.position.y = 15;
+    bMid.position.y = 3.5;
     const bOuter = new THREE.Mesh(this.assets.skyBeamOuter, outerMat);
-    bOuter.position.y = 15;
+    bOuter.position.y = 3.5;
     const corona = new THREE.Mesh(this.assets.skyCoronaRing, coronaMat);
     corona.rotation.x = Math.PI * 0.5;
+    corona.position.y = 2.3; // y = 4.1 at gimbal core
 
     skyBeamGroup.add(bInner, bMid, bOuter, corona);
     g.add(skyBeamGroup);
@@ -2831,6 +3203,7 @@ export class FactoryMeshes {
   }
 
   // ---------------------------------------------------------------------------
+  // DIVISION 3 — COBALT PRECISION ROBOTICS & LOGISTICS
   // 4. LOGISTICS SUITE: BELT, SPLITTER, MERGER, BELT_BRIDGE (1x1)
   // ---------------------------------------------------------------------------
 
@@ -2838,15 +3211,45 @@ export class FactoryMeshes {
     // Live scrolling rubberized belt tread (`tex.beltTread`)
     this.addBox(parent, 0.78, 0.1, 0.996, 0, 0.05, 0, this.assets.beltTrackMat, false);
 
-    // UV-mapped `steel_ribbing` side rails + `hazard_bumper` outer bolt stanchions
+    // Two-tone Cobalt-Steel (`cobalt_clean_plate`) channels + Ivory/Titanium (`ivory_clean_trim`) guide rails
     for (const sx of [-1, 1]) {
-      this.addAtlasBox(parent, 0.075, 0.16, 0.996, sx * 0.425, 0.08, 0, {
-        py: 'steel_ribbing',
-        all: 'slate_armor',
-      }, false);
-      this.addBox(parent, 0.05, 0.02, 0.996, sx * 0.425, 0.17, 0, this.assets.steelTrim, false);
+      this.addAtlasBox(
+        parent,
+        0.075,
+        0.145,
+        0.996,
+        sx * 0.425,
+        0.0725,
+        0,
+        'cobalt_clean_plate',
+        false
+      );
+      this.addAtlasBox(
+        parent,
+        0.062,
+        0.04,
+        0.996,
+        sx * 0.425,
+        0.165,
+        0,
+        'ivory_clean_trim',
+        false
+      );
       for (const sz of [-0.3, 0.3]) {
-        this.addAtlasBox(parent, 0.04, 0.13, 0.08, sx * 0.472, 0.065, sz, 'hazard_bumper', false);
+        this.addAtlasBox(
+          parent,
+          0.04,
+          0.13,
+          0.08,
+          sx * 0.472,
+          0.065,
+          sz,
+          {
+            py: 'ivory_clean_trim',
+            all: 'cobalt_clean_plate',
+          },
+          false
+        );
       }
     }
   }
@@ -2883,34 +3286,47 @@ export class FactoryMeshes {
     );
     rightTread.rotation.y = -Math.PI * 0.5;
 
-    // Grounded corner piers (`hazard_bumper`) & throat cowls
+    // Grounded Cobalt corner piers
     for (const sx of [-0.41, 0.41]) {
       for (const sz of [-0.41, 0.41]) {
         this.addAtlasBox(g, 0.18, 0.34, 0.18, sx, 0.17, sz, {
-          py: 'roof_hatch',
-          all: 'hazard_bumper',
+          py: 'cobalt_clean_plate',
+          nz: sz < 0 ? 'vermilion_hazard_trim' : 'cobalt_clean_plate',
+          all: 'cobalt_clean_plate',
         });
       }
     }
-    this.addAtlasBox(g, 0.84, 0.08, 0.14, 0, 0.31, 0.42, 'slate_armor');
-    this.addAtlasBox(g, 0.84, 0.08, 0.14, 0, 0.31, -0.42, 'amber_casing');
-    this.addAtlasBox(g, 0.14, 0.08, 0.84, -0.42, 0.31, 0, 'amber_casing');
-    this.addAtlasBox(g, 0.14, 0.08, 0.84, 0.42, 0.31, 0, 'amber_casing');
 
-    // Upper distribution manifold (`py: 'roof_hatch'`, walls `'amber_casing'`)
-    this.addAtlasBox(g, 0.78, 0.2, 0.78, 0, 0.29, 0, {
-      py: 'roof_hatch',
-      pz: 'slate_armor',
+    // Rear single intake collar (`cobalt_clean_plate`) + 3 Signal-Vermilion/Amber output diverter hoods
+    this.addAtlasBox(g, 0.84, 0.08, 0.14, 0, 0.31, 0.42, 'cobalt_clean_plate');
+    this.addAtlasBox(g, 0.88, 0.095, 0.16, 0, 0.32, -0.42, 'vermilion_hazard_trim');
+    this.addAtlasBox(g, 0.16, 0.095, 0.86, -0.42, 0.32, 0, 'vermilion_hazard_trim');
+    this.addAtlasBox(g, 0.16, 0.095, 0.86, 0.42, 0.32, 0, 'vermilion_hazard_trim');
+
+    // Deep `cobalt_robotics` side walls + `industrial_turbine_roof` diverter housing
+    this.addAtlasBox(g, 0.78, 0.21, 0.78, 0, 0.285, 0, {
+      px: 'cobalt_robotics',
+      nx: 'cobalt_robotics',
+      pz: 'cobalt_clean_plate',
+      nz: 'vermilion_hazard_trim',
+      py: 'industrial_turbine_roof',
+      ny: 'cobalt_clean_plate',
+    });
+
+    // Flared Signal-Amber / Vermilion Y-Diverter Hood across front & sides (`1 -> 2/3` split silhouette!)
+    this.addAtlasBox(g, 0.72, 0.055, 0.34, 0, 0.415, -0.18, {
+      py: 'vermilion_hazard_trim',
+      nz: 'amber_casing',
       all: 'amber_casing',
     });
-    this.addAtlasBox(g, 0.62, 0.045, 0.62, 0, 0.415, 0, {
-      py: 'roof_hatch',
-      all: 'amber_casing',
-    });
+    this.addAtlasBox(g, 0.26, 0.05, 0.48, -0.24, 0.41, 0.04, 'amber_casing');
+    this.addAtlasBox(g, 0.26, 0.05, 0.48, 0.24, 0.41, 0.04, 'amber_casing');
 
-    this.addChevron(g, 0, 0.442, -0.15, 0, 0.72, this.assets.chevronAmber);
-    this.addChevron(g, -0.16, 0.442, 0.05, Math.PI * 0.5, 0.64, this.assets.chevronAmber);
-    this.addChevron(g, 0.16, 0.442, 0.05, -Math.PI * 0.5, 0.64, this.assets.chevronAmber);
+    // Twin forward chevrons + side diverter chevrons
+    this.addChevron(g, -0.14, 0.448, -0.19, 0, 0.62, this.assets.chevronAmber);
+    this.addChevron(g, 0.14, 0.448, -0.19, 0, 0.62, this.assets.chevronAmber);
+    this.addChevron(g, -0.25, 0.44, 0.06, Math.PI * 0.5, 0.62, this.assets.chevronAmber);
+    this.addChevron(g, 0.25, 0.44, 0.06, -Math.PI * 0.5, 0.62, this.assets.chevronAmber);
   }
 
   private buildMerger(vis: BuildingVisual): void {
@@ -2941,52 +3357,83 @@ export class FactoryMeshes {
     );
     rightTread.rotation.y = Math.PI * 0.5;
 
+    // Crisp Ivory corner piers
     for (const sx of [-0.41, 0.41]) {
       for (const sz of [-0.41, 0.41]) {
         this.addAtlasBox(g, 0.18, 0.32, 0.18, sx, 0.16, sz, {
-          py: 'roof_hatch',
-          all: 'hazard_bumper',
+          py: 'ivory_clean_trim',
+          all: 'ivory_clean_trim',
         });
       }
     }
-    this.addAtlasBox(g, 0.84, 0.08, 0.14, 0, 0.3, 0.42, 'slate_armor');
-    this.addAtlasBox(g, 0.14, 0.08, 0.84, -0.42, 0.3, 0, 'slate_armor');
-    this.addAtlasBox(g, 0.14, 0.08, 0.84, 0.42, 0.3, 0, 'slate_armor');
-    this.addAtlasBox(g, 0.84, 0.085, 0.14, 0, 0.305, -0.42, 'aether_conduit');
 
-    // Converging collector housing (`py: 'roof_hatch'`, sides `'slate_armor'` + `'aether_conduit'`)
-    this.addAtlasBox(g, 0.78, 0.19, 0.78, 0, 0.285, 0, {
-      py: 'roof_hatch',
-      px: 'aether_conduit',
-      nx: 'aether_conduit',
+    // 3 Cobalt intake throats (+Z, -X, +X) converging into 1 glowing `aether_conduit` front nozzle (-Z)
+    this.addAtlasBox(g, 0.84, 0.08, 0.14, 0, 0.3, 0.42, 'cobalt_clean_plate');
+    this.addAtlasBox(g, 0.14, 0.08, 0.84, -0.42, 0.3, 0, 'cobalt_clean_plate');
+    this.addAtlasBox(g, 0.14, 0.08, 0.84, 0.42, 0.3, 0, 'cobalt_clean_plate');
+    this.addAtlasBox(g, 0.72, 0.095, 0.16, 0, 0.31, -0.42, 'aether_conduit');
+
+    // Crisp `endfield_ivory` / `cobalt_clean_plate` collector housing
+    this.addAtlasBox(g, 0.78, 0.195, 0.78, 0, 0.28, 0, {
+      py: 'cobalt_clean_plate',
+      px: 'endfield_ivory',
+      nx: 'endfield_ivory',
+      pz: 'endfield_ivory',
       nz: 'aether_conduit',
-      pz: 'slate_armor',
-    });
-    this.addAtlasBox(g, 0.62, 0.05, 0.62, 0, 0.405, -0.02, {
-      py: 'roof_hatch',
-      all: 'slate_armor',
+      ny: 'cobalt_clean_plate',
     });
 
-    this.addChevron(g, 0, 0.432, -0.06, 0, 0.98, this.assets.chevronCyan);
+    // Clean Cobalt (`cobalt_clean_plate` + `aether_conduit`) converging funnel crest (`3 -> 1` merge!)
+    this.addAtlasBox(g, 0.54, 0.065, 0.56, 0, 0.405, -0.02, {
+      py: 'cobalt_clean_plate',
+      nz: 'aether_conduit',
+      all: 'ivory_clean_trim',
+    });
+    this.addAtlasStrutBetween(
+      g,
+      -0.28,
+      0.415,
+      0.24,
+      -0.11,
+      0.42,
+      -0.34,
+      0.065,
+      0.065,
+      'aether_conduit'
+    );
+    this.addAtlasStrutBetween(
+      g,
+      0.28,
+      0.415,
+      0.24,
+      0.11,
+      0.42,
+      -0.34,
+      0.065,
+      0.065,
+      'aether_conduit'
+    );
+
+    this.addChevron(g, 0, 0.445, -0.14, 0, 0.96, this.assets.chevronCyan);
   }
 
   private buildBeltBridge(vis: BuildingVisual): void {
     const g = vis.root;
     this.buildBeltBase(g);
 
-    // 4 `steel_ribbing` overpass truss piers on `hazard_bumper` footpads (clear soffit y = 0.53)
+    // 4 `cobalt_robotics` overpass truss piers on `vermilion_hazard_trim` footpads (clear soffit y = 0.53)
     for (const sx of [-0.43, 0.43]) {
       for (const sz of [-0.39, 0.39]) {
-        this.addAtlasBox(g, 0.1, 0.55, 0.1, sx, 0.275, sz, 'steel_ribbing');
-        this.addAtlasBox(g, 0.13, 0.1, 0.13, sx, 0.05, sz, 'hazard_bumper');
+        this.addAtlasBox(g, 0.105, 0.56, 0.105, sx, 0.28, sz, 'cobalt_robotics');
+        this.addAtlasBox(g, 0.14, 0.1, 0.14, sx, 0.05, sz, 'vermilion_hazard_trim');
       }
     }
     for (const sz of [-0.39, 0.39]) {
-      this.addAtlasBox(g, 0.42, 0.06, 0.08, 0, 0.54, sz, 'slate_armor');
+      this.addAtlasBox(g, 0.88, 0.06, 0.08, 0, 0.56, sz, 'cobalt_robotics');
     }
 
     // Flat center EW overpass span: x in [-0.16, +0.16], soffit y = 0.53, tread top y = 0.575
-    this.addAtlasBox(g, 0.32, 0.03, 0.68, 0, 0.545, 0, 'slate_armor');
+    this.addAtlasBox(g, 0.32, 0.03, 0.68, 0, 0.545, 0, 'cobalt_clean_plate');
     const topTread = this.addBox(
       g,
       0.62,
@@ -3000,33 +3447,37 @@ export class FactoryMeshes {
     );
     topTread.rotation.y = -Math.PI * 0.5;
 
-    // YXZ-pitched EW ramps connecting (+/-0.16, 0.575) down to (+/-0.49, 0.10)
+    // YXZ-pitched EW ramps connecting (+/-0.16, 0.575) down to (+/-0.49, 0.10) — two-axle ramp pitching preserved!
     for (const side of [-1, 1]) {
       const ramp = new THREE.Group();
       ramp.position.set(side * 0.325, 0.332, 0);
       ramp.rotation.set(-side * 0.95, -Math.PI * 0.5, 0, 'YXZ');
 
-      this.addAtlasBox(ramp, 0.68, 0.03, 0.55, 0, -0.012, 0, 'slate_armor');
+      this.addAtlasBox(ramp, 0.68, 0.03, 0.55, 0, -0.012, 0, 'cobalt_clean_plate');
       this.addBox(ramp, 0.62, 0.016, 0.55, 0, 0.01, 0, this.assets.beltTrackMat, false);
-      this.addAtlasBox(ramp, 0.045, 0.05, 0.52, -0.33, 0.02, 0, 'amber_casing');
-      this.addAtlasBox(ramp, 0.045, 0.05, 0.52, 0.33, 0.02, 0, 'amber_casing');
+      this.addAtlasBox(ramp, 0.05, 0.055, 0.52, -0.33, 0.022, 0, 'vermilion_hazard_trim');
+      this.addAtlasBox(ramp, 0.05, 0.055, 0.52, 0.33, 0.022, 0, 'vermilion_hazard_trim');
       g.add(ramp);
     }
 
+    // Bold `vermilion_hazard_trim` + `cobalt_robotics` overhead truss arches so bridges pop over ground belts!
     for (const sz of [-0.35, 0.35]) {
-      this.addAtlasBox(g, 0.36, 0.08, 0.05, 0, 0.605, sz, 'amber_casing');
-      this.addBox(g, 0.32, 0.026, 0.06, 0, 0.605, sz, this.assets.cyanDimGlow, false);
+      this.addAtlasBox(g, 0.44, 0.095, 0.06, 0, 0.615, sz, 'vermilion_hazard_trim');
+      this.addAtlasBox(g, 0.12, 0.075, 0.07, -0.26, 0.595, sz, 'cobalt_robotics');
+      this.addAtlasBox(g, 0.12, 0.075, 0.07, 0.26, 0.595, sz, 'cobalt_robotics');
+      this.addBox(g, 0.34, 0.026, 0.068, 0, 0.615, sz, this.assets.cyanDimGlow, false);
     }
   }
 
   // ---------------------------------------------------------------------------
-  // 5. MINING RIG (2x2 Open X-Truss Derrick, Kelly-Drive Gear, Grounded Collar)
+  // DIVISION 2 — VULCAN EXTRACTION & FOUNDRY
+  // 5. MINING RIG (2x2 Heavy Gritty Corten Excavator + Turbine Roof + Brass Chuck)
   // ---------------------------------------------------------------------------
 
   private buildMiningRig(vis: BuildingVisual): void {
     const g = vis.root;
 
-    // 4 grounded corner footpads (`hazard_bumper` caution sides + `plinth_pad` top)
+    // 4 heavy outrigger legs & derrick A-frame in `corten_warm_plate` & `carbon_stealth_plate`
     const footCoords: Array<[number, number]> = [
       [-0.78, -0.52],
       [0.78, -0.52],
@@ -3034,29 +3485,41 @@ export class FactoryMeshes {
       [0.78, 0.76],
     ];
     for (const [fx, fz] of footCoords) {
-      this.addAtlasBox(g, 0.38, 0.16, 0.34, fx, 0.08, fz, {
-        py: 'plinth_pad',
-        all: 'hazard_bumper',
+      this.addAtlasBox(g, 0.4, 0.16, 0.36, fx, 0.08, fz, {
+        py: 'endfield_apron',
+        nz: fz < 0 ? 'hazard_bumper' : 'carbon_stealth_plate',
+        all: 'carbon_stealth_plate',
       });
-      this.addAtlasBox(g, 0.32, 0.1, 0.28, fx, 0.2, fz, {
-        py: 'roof_hatch',
-        all: 'amber_casing',
+      this.addAtlasBox(g, 0.33, 0.12, 0.29, fx, 0.22, fz, {
+        py: 'corten_warm_plate',
+        all: 'corten_warm_plate',
       });
 
       const topX = fx > 0 ? 0.56 : -0.56;
       const topZ = fz > 0 ? 0.54 : -0.44;
-      this.addAtlasStrutBetween(g, fx, 0.2, fz, topX, 1.62, topZ, 0.16, 0.16, 'slate_armor');
+      this.addAtlasStrutBetween(
+        g,
+        fx,
+        0.22,
+        fz,
+        topX,
+        1.62,
+        topZ,
+        0.17,
+        0.17,
+        'corten_warm_plate'
+      );
       this.addAtlasStrutBetween(
         g,
         fx * 1.04,
-        0.22,
+        0.24,
         fz,
         topX * 1.08,
         1.6,
         topZ,
-        0.06,
-        0.06,
-        'amber_casing'
+        0.065,
+        0.065,
+        'carbon_stealth_plate'
       );
       this.addAtlasStrutBetween(
         g,
@@ -3066,13 +3529,16 @@ export class FactoryMeshes {
         fx,
         0.11,
         fz,
-        0.09,
-        0.09,
-        'steel_ribbing'
+        0.095,
+        0.095,
+        'carbon_stealth_plate'
       );
     }
 
-    // Grounded Borehole Casing Collar bolted at y = 0.16
+    // Heavy front bumper beam in `hazard_bumper`
+    this.addAtlasBox(g, 1.32, 0.15, 0.14, 0, 0.12, -0.58, 'hazard_bumper');
+
+    // Grounded Borehole Casing & Drill Chuck in `brass_instrument_trim` + `carbon_stealth_plate`
     const boreholeZ = 0.08;
     this.addAtlasCyl(
       g,
@@ -3083,8 +3549,8 @@ export class FactoryMeshes {
       0,
       0.12,
       boreholeZ,
-      'steel_ribbing',
-      'roof_hatch',
+      'carbon_stealth_plate',
+      'brass_instrument_trim',
       true,
       4
     );
@@ -3095,14 +3561,33 @@ export class FactoryMeshes {
     g.add(casingFlange);
 
     for (const sx of [-0.67, 0.67]) {
-      this.addAtlasStrutBetween(g, sx, 0.9, -0.48, sx, 0.9, 0.65, 0.1, 0.1, 'steel_ribbing');
+      this.addAtlasStrutBetween(
+        g,
+        sx,
+        0.9,
+        -0.48,
+        sx,
+        0.9,
+        0.65,
+        0.11,
+        0.11,
+        'carbon_stealth_plate'
+      );
+      // Flanking Corten Excavator Cowling Pods along derrick shoulders
+      this.addAtlasBox(g, 0.22, 0.44, 0.72, sx * 0.92, 1.4, 0.05, {
+        px: 'foundry_corten',
+        nx: 'foundry_corten',
+        py: 'corten_warm_plate',
+        ny: 'carbon_stealth_plate',
+        all: 'corten_warm_plate',
+      });
     }
 
-    // Open Overhead Derrick Perimeter Ring + Open X-Truss Girders
-    this.addAtlasBox(g, 1.26, 0.12, 0.12, 0, 1.64, -0.44, 'slate_armor');
-    this.addAtlasBox(g, 1.26, 0.12, 0.12, 0, 1.64, 0.54, 'slate_armor');
-    this.addAtlasBox(g, 0.12, 0.12, 1.1, -0.56, 1.64, 0.05, 'slate_armor');
-    this.addAtlasBox(g, 0.12, 0.12, 1.1, 0.56, 1.64, 0.05, 'slate_armor');
+    // Overhead Derrick Perimeter Frame (`corten_warm_plate` & `carbon_stealth_plate`)
+    this.addAtlasBox(g, 1.28, 0.13, 0.13, 0, 1.64, -0.44, 'corten_warm_plate');
+    this.addAtlasBox(g, 1.28, 0.13, 0.13, 0, 1.64, 0.54, 'corten_warm_plate');
+    this.addAtlasBox(g, 0.13, 0.13, 1.1, -0.56, 1.64, 0.05, 'carbon_stealth_plate');
+    this.addAtlasBox(g, 0.13, 0.13, 1.1, 0.56, 1.64, 0.05, 'carbon_stealth_plate');
     this.addAtlasStrutBetween(
       g,
       -0.56,
@@ -3111,9 +3596,9 @@ export class FactoryMeshes {
       0,
       1.72,
       boreholeZ,
-      0.09,
-      0.09,
-      'amber_casing'
+      0.095,
+      0.095,
+      'corten_warm_plate'
     );
     this.addAtlasStrutBetween(
       g,
@@ -3123,63 +3608,89 @@ export class FactoryMeshes {
       0,
       1.72,
       boreholeZ,
-      0.09,
-      0.09,
-      'amber_casing'
-    );
-    this.addAtlasStrutBetween(
-      g,
-      -0.56,
-      1.64,
-      0.54,
-      0,
-      1.72,
-      boreholeZ,
-      0.09,
-      0.09,
-      'amber_casing'
-    );
-    this.addAtlasStrutBetween(
-      g,
-      0.56,
-      1.64,
-      0.54,
-      0,
-      1.72,
-      boreholeZ,
-      0.09,
-      0.09,
-      'amber_casing'
+      0.095,
+      0.095,
+      'corten_warm_plate'
     );
 
-    // Rotary Drive Head (`louver_vent` warm radiator slats + `roof_hatch` top) + Spinning Kelly-Drive Gear
+    // Main Excavator Motor Housing in `foundry_corten` with `industrial_turbine_roof` top cooling fan!
+    this.addAtlasBox(g, 1.12, 0.5, 0.68, 0, 1.48, 0.56, {
+      px: 'foundry_corten',
+      nx: 'foundry_corten',
+      pz: 'foundry_corten',
+      nz: 'louver_vent',
+      py: 'industrial_turbine_roof',
+      ny: 'carbon_stealth_plate',
+    });
+    this.addAtlasBox(g, 0.72, 0.26, 0.14, 0, 1.12, 0.82, {
+      pz: 'telemetry_screen',
+      all: 'carbon_stealth_plate',
+    });
+    for (const cx of [-0.34, 0.34]) {
+      this.addAtlasCyl(
+        g,
+        0.12,
+        0.12,
+        0.38,
+        12,
+        cx,
+        1.32,
+        0.86,
+        'copper_coils',
+        'brass_instrument_trim'
+      );
+    }
+
+    // Rotary Kelly-Drive Chuck (`brass_instrument_trim` + `copper_coils` motor coils)
     const kellyDriveGroup = new THREE.Group();
     kellyDriveGroup.position.set(0, 1.74, boreholeZ);
-    this.addAtlasOct(kellyDriveGroup, 0.42, 0.22, 0, 0.08, 0, 'louver_vent', 'roof_hatch', true, 4);
+    this.addAtlasOct(
+      kellyDriveGroup,
+      0.4,
+      0.22,
+      0,
+      0.08,
+      0,
+      'foundry_corten',
+      'brass_instrument_trim',
+      true,
+      4
+    );
     this.addAtlasCyl(
       kellyDriveGroup,
-      0.18,
-      0.18,
+      0.19,
+      0.19,
       0.26,
       12,
       0,
       0.18,
-      0.28,
+      0,
       'copper_coils',
-      'roof_hatch',
+      'brass_instrument_trim',
       false,
       2
     );
 
     const kellyGear = new THREE.Group();
-    kellyGear.position.set(0, 0.24, 0);
+    kellyGear.position.set(0, 0.26, 0);
     const gearRim = new THREE.Mesh(this.assets.pylonRing, this.assets.facilityAtlasMat);
     gearRim.rotation.x = Math.PI * 0.5;
     gearRim.scale.setScalar(1.25);
     kellyGear.add(gearRim);
-    this.addAtlasCyl(kellyGear, 0.16, 0.16, 0.1, 10, 0, 0.02, 0, 'slate_armor', 'roof_hatch');
-    this.addAtlasBox(kellyGear, 0.72, 0.045, 0.07, 0, 0, 0, 'amber_casing');
-    this.addAtlasBox(kellyGear, 0.07, 0.045, 0.72, 0, 0, 0, 'amber_casing');
+    this.addAtlasCyl(
+      kellyGear,
+      0.16,
+      0.16,
+      0.1,
+      10,
+      0,
+      0.02,
+      0,
+      'brass_instrument_trim',
+      'brass_instrument_trim'
+    );
+    this.addAtlasBox(kellyGear, 0.72, 0.045, 0.07, 0, 0, 0, 'brass_instrument_trim');
+    this.addAtlasBox(kellyGear, 0.07, 0.045, 0.72, 0, 0, 0, 'brass_instrument_trim');
     for (let t = 0; t < 8; t++) {
       const ta = (t * Math.PI) / 4;
       const tooth = this.addAtlasBox(
@@ -3190,7 +3701,7 @@ export class FactoryMeshes {
         Math.cos(ta) * 0.41,
         0,
         Math.sin(ta) * 0.41,
-        'steel_ribbing'
+        'carbon_stealth_plate'
       );
       tooth.rotation.y = -ta;
     }
@@ -3200,42 +3711,91 @@ export class FactoryMeshes {
     vis.kellyGear = kellyGear;
 
     for (const hx of [-0.36, 0.36]) {
-      this.addAtlasCyl(g, 0.085, 0.085, 0.62, 12, hx, 1.32, boreholeZ, 'amber_casing', 'roof_hatch');
-      this.addAtlasCyl(g, 0.048, 0.048, 0.85, 10, hx, 0.64, boreholeZ, 'steel_ribbing', 'roof_hatch');
+      this.addAtlasCyl(
+        g,
+        0.085,
+        0.085,
+        0.62,
+        12,
+        hx,
+        1.32,
+        boreholeZ,
+        'corten_warm_plate',
+        'brass_instrument_trim'
+      );
+      this.addAtlasCyl(
+        g,
+        0.048,
+        0.048,
+        0.85,
+        10,
+        hx,
+        0.64,
+        boreholeZ,
+        'brass_instrument_trim',
+        'brass_instrument_trim'
+      );
     }
 
-    // Rear Capacitor Pack (`pz: 'telemetry_screen'` glowing waveform display on rear face!)
-    this.addAtlasBox(g, 0.96, 0.38, 0.3, 0, 1.22, 0.68, {
-      pz: 'telemetry_screen',
-      nz: 'louver_vent',
-      py: 'roof_hatch',
-      all: 'slate_armor',
-    });
-    this.addAtlasCyl(g, 0.11, 0.11, 0.32, 12, -0.28, 1.22, 0.82, 'copper_coils', 'roof_hatch');
-    this.addAtlasCyl(g, 0.11, 0.11, 0.32, 12, 0.28, 1.22, 0.82, 'copper_coils', 'roof_hatch');
-
-    // Twin Front (-Z) Output Hoods aligned dead-on at px = -0.50 & +0.50
+    // Twin Front (-Z) Output Hoods aligned dead-on at px = -0.50 & +0.50 (pure X-pitch chutes, dx = 0!)
     for (const px of [-0.5, 0.5]) {
       this.addAtlasStrutBetween(
         g,
-        px * 0.45,
-        0.26,
+        px,
+        0.28,
         -0.2,
         px,
-        0.18,
+        0.19,
         -0.72,
         0.42,
         0.08,
-        'slate_armor'
+        'corten_warm_plate'
       );
-      this.addPortHood(g, px, -0.855, 0.88, 0.34, 0.28, 0, false, this.assets.chevronAmber);
+      this.addPortHood(
+        g,
+        px,
+        -0.855,
+        0.88,
+        0.34,
+        0.28,
+        0,
+        false,
+        this.assets.chevronAmber,
+        'corten_warm_plate',
+        'hazard_bumper',
+        'carbon_stealth_plate',
+        this.assets.copperMat
+      );
     }
 
-    // Rotating helical fluted auger drill assembly
+    // Rotating helical fluted auger drill assembly (`brass_instrument_trim` chuck & flights)
     const drillGroup = new THREE.Group();
     drillGroup.position.set(0, 0.6, boreholeZ);
 
-    this.addAtlasCyl(drillGroup, 0.11, 0.11, 1.24, 12, 0, 0.5, 0, 'steel_ribbing', 'roof_hatch');
+    this.addAtlasCyl(
+      drillGroup,
+      0.16,
+      0.16,
+      0.24,
+      12,
+      0,
+      0.98,
+      0,
+      'brass_instrument_trim',
+      'brass_instrument_trim'
+    );
+    this.addAtlasCyl(
+      drillGroup,
+      0.11,
+      0.11,
+      1.16,
+      12,
+      0,
+      0.44,
+      0,
+      'steel_ribbing',
+      'brass_instrument_trim'
+    );
     const cone = new THREE.Mesh(this.assets.coneDrill, this.assets.facilityAtlasMat);
     cone.rotation.x = Math.PI;
     cone.position.y = -0.06;
@@ -3267,101 +3827,343 @@ export class FactoryMeshes {
   }
 
   // ---------------------------------------------------------------------------
-  // 6. REFINER (2x2 Blast Furnace: `furnace_refractory` + `louver_vent` + `roof_hatch`)
+  // 6. REFINER (2x2 Blazing Corten & Cast-Iron Blast Smelter + Recipe Accent!)
   // ---------------------------------------------------------------------------
 
   private buildRefiner(vis: BuildingVisual): void {
     const g = vis.root;
 
-    // Foundry plinth (`py: 'plinth_pad'`, side sills `'hazard_bumper'`)
+    // Foundry plinth (`endfield_apron` + `corten_warm_plate` + `carbon_stealth_plate`)
     this.addAtlasBox(g, 1.9, 0.2, 1.4, 0, 0.1, 0, {
-      py: 'plinth_pad',
-      px: 'hazard_bumper',
-      nx: 'hazard_bumper',
-      all: 'slate_armor',
+      py: 'endfield_apron',
+      px: 'corten_warm_plate',
+      nx: 'corten_warm_plate',
+      nz: 'hazard_bumper',
+      pz: 'carbon_stealth_plate',
+      ny: 'carbon_stealth_plate',
     });
     this.addAtlasBox(g, 1.78, 0.08, 1.32, 0, 0.24, 0, {
-      py: 'plinth_pad',
-      all: 'slate_armor',
+      py: 'endfield_apron',
+      all: 'carbon_stealth_plate',
     });
 
-    // Blast-furnace chamber: `pz/nz: 'furnace_refractory'` (glowing molten channels!), `px/nx: 'louver_vent'`
-    this.addAtlasBox(g, 1.14, 0.92, 1.24, -0.25, 0.74, 0, {
-      pz: 'furnace_refractory',
+    // Primary Blast-Furnace Housing (`foundry_corten` walls, `furnace_refractory` front, `industrial_turbine_roof` top!)
+    this.addAtlasBox(g, 1.16, 1.04, 1.24, -0.26, 0.8, 0, {
+      px: 'foundry_corten',
+      nx: 'foundry_corten',
+      pz: 'louver_vent',
       nz: 'furnace_refractory',
-      px: 'louver_vent',
-      nx: 'louver_vent',
-      py: 'roof_hatch',
+      py: 'industrial_turbine_roof',
+      ny: 'carbon_stealth_plate',
     });
-    for (const rz of [-0.4, 0, 0.4]) {
-      this.addAtlasBox(g, 1.2, 0.96, 0.1, -0.25, 0.74, rz, 'steel_ribbing');
+    // Cast-iron corner buckstays + brass tie-rod collars (leaves hero `foundry_corten` & `industrial_turbine_roof` clean!)
+    for (const cx of [-0.83, 0.31]) {
+      for (const cz of [-0.61, 0.61]) {
+        this.addAtlasBox(g, 0.09, 1.08, 0.09, cx, 0.8, cz, 'carbon_stealth_plate');
+        this.addAtlasBox(g, 0.12, 0.08, 0.12, cx, 1.28, cz, 'brass_instrument_trim');
+      }
     }
-    // Beveled `roof_hatch` top + thin 0.075m `amber_casing` edge trim
-    this.addAtlasBox(g, 1.18, 0.1, 1.26, -0.25, 1.23, 0, {
-      py: 'roof_hatch',
-      all: 'slate_armor',
-    });
-    this.addAtlasBox(g, 1.22, 0.06, 0.075, -0.25, 1.24, -0.61, 'amber_casing');
-    this.addAtlasBox(g, 1.22, 0.06, 0.075, -0.25, 1.24, 0.61, 'amber_casing');
-    this.addAtlasBox(g, 0.075, 0.06, 1.16, -0.82, 1.24, 0, 'amber_casing');
 
-    // Recessed recipe-tinted molten crucible bath + animated slag skimmer arm
+    // Dynamic Recipe-Aware Material (`ferrium_smelting` #f59e0b / `quartz_crushing` #38bdf8 / `bio_weaving` #10b981)
     const crucibleMat = new THREE.MeshStandardMaterial({
       color: 0xfbbf24,
-      emissive: 0xf97316,
-      emissiveIntensity: 0.9,
-      roughness: 0.24,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 1.04,
+      roughness: 0.22,
       metalness: 0.15,
     });
     vis.disposables.push(crucibleMat);
     vis.crucibleMat = crucibleMat;
+    vis.recipeMat = crucibleMat;
 
-    this.addAtlasOct(g, 0.46, 0.22, -0.25, 1.38, -0.04, 'slate_armor', 'roof_hatch', false, 4);
-    this.addCyl(g, 0.36, 0.06, 0.36, -0.25, 1.475, -0.04, crucibleMat, false);
+    // Front-Right Recipe Process Hearth / Vat Pedestal (x = 0.50, z = -0.34) + Front Brow & Side Sight-Gauge
+    this.addAtlasOct(
+      g,
+      0.38,
+      0.56,
+      0.5,
+      0.56,
+      -0.34,
+      'corten_warm_plate',
+      'carbon_stealth_plate',
+      true,
+      4
+    );
+    this.addAtlasCyl(
+      g,
+      0.36,
+      0.36,
+      0.08,
+      14,
+      0.5,
+      0.86,
+      -0.34,
+      'brass_instrument_trim',
+      'carbon_stealth_plate'
+    );
+    this.addCyl(g, 0.29, 0.06, 0.29, 0.5, 0.91, -0.34, crucibleMat, false);
+    // Glowing -Z & +Z recipe brow bars + outer flank indicator column
+    this.addBox(g, 0.88, 0.075, 0.08, -0.26, 1.28, -0.61, crucibleMat, false);
+    this.addBox(g, 0.86, 0.075, 0.08, -0.26, 1.28, 0.625, crucibleMat, false);
+    this.addCyl(g, 0.055, 0.72, 0.055, -0.86, 0.8, -0.22, crucibleMat, false);
+    this.addAtlasBox(g, 0.14, 0.08, 0.14, -0.86, 1.18, -0.22, 'brass_instrument_trim');
+    this.addAtlasBox(g, 0.14, 0.08, 0.14, -0.86, 0.42, -0.22, 'brass_instrument_trim');
 
+    // Bold +Z Rear Vertical Sight-Glass Manifold Column (x = 0, y = 0.95, z = 0.64) for default +Z camera!
+    this.addAtlasBox(g, 0.22, 0.76, 0.06, 0, 0.94, 0.625, 'carbon_stealth_plate');
+    this.addCyl(g, 0.082, 0.66, 0.082, 0, 0.95, 0.655, crucibleMat, false);
+    this.addAtlasBox(g, 0.18, 0.065, 0.13, 0, 1.29, 0.645, 'brass_instrument_trim');
+    this.addAtlasBox(g, 0.18, 0.065, 0.13, 0, 0.6, 0.645, 'brass_instrument_trim');
+    this.addAtlasCyl(
+      g,
+      0.096,
+      0.096,
+      0.042,
+      12,
+      0,
+      0.95,
+      0.655,
+      'brass_instrument_trim',
+      'brass_instrument_trim'
+    );
+
+    // Top-Deck Recipe Status Beacon Ring & Hub Cap around the `industrial_turbine_roof` fan (84° visibility!)
+    const roofBeaconRing = new THREE.Mesh(this.assets.skyCoronaRing, crucibleMat);
+    roofBeaconRing.rotation.x = Math.PI * 0.5;
+    roofBeaconRing.scale.set(1.06, 1.06, 1.4);
+    roofBeaconRing.position.set(-0.26, 1.345, 0);
+    g.add(roofBeaconRing);
+    this.addAtlasCyl(
+      g,
+      0.135,
+      0.135,
+      0.026,
+      12,
+      -0.26,
+      1.333,
+      0,
+      'brass_instrument_trim',
+      'brass_instrument_trim'
+    );
+    this.addCyl(g, 0.095, 0.042, 0.095, -0.26, 1.352, 0, crucibleMat, false);
+    for (let k = 0; k < 4; k++) {
+      const ka = (k * Math.PI) / 2;
+      const lug = this.addBox(
+        g,
+        0.075,
+        0.042,
+        0.105,
+        -0.26 + Math.sin(ka) * 0.445,
+        1.345,
+        Math.cos(ka) * 0.445,
+        crucibleMat,
+        false
+      );
+      lug.rotation.y = ka;
+    }
+
+    // Recipe-Toggled Non-Thermal Shutters covering the -Z `furnace_refractory` molten iron grate + +Z badge
+    const quartzShutterGrp = new THREE.Group();
+    quartzShutterGrp.visible = false;
+    this.addAtlasBox(quartzShutterGrp, 1.04, 0.94, 0.03, -0.26, 0.76, -0.632, {
+      nz: 'aether_conduit',
+      py: 'cobalt_clean_plate',
+      all: 'cobalt_clean_plate',
+    });
+    this.addAtlasBox(quartzShutterGrp, 0.5, 0.54, 0.03, -0.48, 0.84, 0.632, {
+      pz: 'aether_conduit',
+      py: 'cobalt_clean_plate',
+      all: 'cobalt_clean_plate',
+    });
+    g.add(quartzShutterGrp);
+    vis.refinerQuartzShutter = quartzShutterGrp;
+
+    const bioShutterGrp = new THREE.Group();
+    bioShutterGrp.visible = false;
+    this.addAtlasBox(bioShutterGrp, 1.04, 0.94, 0.03, -0.26, 0.76, -0.632, {
+      nz: 'botanical_teal',
+      py: 'teal_enamel_plate',
+      all: 'teal_enamel_plate',
+    });
+    this.addAtlasBox(bioShutterGrp, 0.5, 0.54, 0.03, -0.48, 0.84, 0.632, {
+      pz: 'botanical_teal',
+      py: 'teal_enamel_plate',
+      all: 'teal_enamel_plate',
+    });
+    g.add(bioShutterGrp);
+    vis.refinerBioShutter = bioShutterGrp;
+
+    // 1) Ferrium Smelting Accent Group: Molten Slag Crucible Rim + Animated Skimmer Arm
+    const ferriumGrp = new THREE.Group();
+    ferriumGrp.position.set(0.5, 0.94, -0.34);
+    this.addCyl(ferriumGrp, 0.24, 0.08, 0.24, 0, 0.03, 0, this.assets.amberGlow, false);
     const skimmerPivot = new THREE.Group();
-    skimmerPivot.position.set(-0.67, 1.5, -0.04);
-    this.addAtlasCyl(skimmerPivot, 0.06, 0.06, 0.16, 10, 0, 0.02, 0, 'steel_ribbing');
-    this.addAtlasBox(skimmerPivot, 0.5, 0.04, 0.045, 0.25, 0.06, 0, 'amber_casing');
-    this.addAtlasBox(skimmerPivot, 0.06, 0.09, 0.18, 0.45, 0.01, 0, 'steel_ribbing');
-    g.add(skimmerPivot);
+    skimmerPivot.position.set(-0.32, 0.06, 0);
+    this.addAtlasCyl(
+      skimmerPivot,
+      0.055,
+      0.055,
+      0.16,
+      10,
+      0,
+      0.02,
+      0,
+      'brass_instrument_trim'
+    );
+    this.addAtlasBox(skimmerPivot, 0.4, 0.04, 0.045, 0.2, 0.06, 0, 'corten_warm_plate');
+    this.addAtlasBox(skimmerPivot, 0.055, 0.085, 0.16, 0.35, 0.01, 0, 'carbon_stealth_plate');
+    ferriumGrp.add(skimmerPivot);
     vis.skimmerPivot = skimmerPivot;
+    g.add(ferriumGrp);
+    vis.refinerFerriumGroup = ferriumGrp;
 
-    // Exhaust manifold + twin `steel_ribbing` smokestacks with `copper_coils` collars
-    this.addAtlasBox(g, 0.48, 0.68, 1.16, 0.54, 0.62, 0.02, {
-      px: 'louver_vent',
-      py: 'roof_hatch',
-      all: 'slate_armor',
+    // 2) Quartz Crushing Accent Group: Icy Sky-Cyan Crystal Crusher Hopper & Faceted Shards
+    const quartzGrp = new THREE.Group();
+    quartzGrp.position.set(0.5, 0.96, -0.34);
+    quartzGrp.visible = false;
+    this.addAtlasCyl(
+      quartzGrp,
+      0.34,
+      0.24,
+      0.18,
+      8,
+      0,
+      0.06,
+      0,
+      'cobalt_clean_plate',
+      'brass_instrument_trim',
+      true,
+      4
+    );
+    const shardSpecs: Array<[number, number, number, number, number, number]> = [
+      [0, 0.22, 0, 1.35, 2.35, 0],
+      [-0.12, 0.15, 0.08, 0.95, 1.65, 0.32],
+      [0.13, 0.16, -0.06, 1.0, 1.75, -0.28],
+      [0.04, 0.13, 0.13, 0.85, 1.45, -0.22],
+    ];
+    for (const [sx, sy, sz, radS, hS, tilt] of shardSpecs) {
+      const shard = new THREE.Mesh(this.assets.pipGeo, this.assets.cyanGlow);
+      shard.position.set(sx, sy, sz);
+      shard.scale.set(radS, hS, radS);
+      shard.rotation.z = tilt;
+      quartzGrp.add(shard);
+    }
+    g.add(quartzGrp);
+    vis.refinerQuartzGroup = quartzGrp;
+
+    // 3) Bio-Weaving / Seed Extraction Accent Group: Seafoam-Emerald Pressurized Bio-Vat
+    const bioGrp = new THREE.Group();
+    bioGrp.position.set(0.5, 0.94, -0.34);
+    bioGrp.visible = false;
+    this.addCyl(bioGrp, 0.25, 0.34, 0.25, 0, 0.18, 0, this.assets.emeraldGlow, false);
+    const bioCap = new THREE.Mesh(this.assets.domeHemi, this.assets.glassDome);
+    bioCap.scale.setScalar(0.35);
+    bioCap.position.y = 0.28;
+    bioGrp.add(bioCap);
+    this.addAtlasCyl(
+      bioGrp,
+      0.29,
+      0.29,
+      0.06,
+      12,
+      0,
+      0.34,
+      0,
+      'brass_instrument_trim',
+      'botanical_teal'
+    );
+    g.add(bioGrp);
+    vis.refinerBioGroup = bioGrp;
+
+    // Exhaust manifold + twin smokestacks in `corten_warm_plate` with glowing recipe collar bands & brass crowns
+    this.addAtlasBox(g, 0.5, 0.68, 0.78, 0.52, 0.62, 0.2, {
+      px: 'foundry_corten',
+      pz: 'louver_vent',
+      py: 'corten_warm_plate',
+      all: 'carbon_stealth_plate',
     });
     const stacks: Array<[number, number]> = [
-      [-0.22, 2.02],
-      [0.28, 2.26],
+      [0.02, 2.04],
+      [0.36, 2.28],
     ];
     for (const [sz, topY] of stacks) {
-      const h = topY - 0.88;
-      const cy = 0.88 + h * 0.5;
-      this.addAtlasCyl(g, 0.17, 0.17, h, 14, 0.5, cy, sz, 'steel_ribbing', 'roof_hatch', false, 2);
-      this.addAtlasCyl(g, 0.22, 0.22, 0.24, 14, 0.5, 1.32, sz, 'copper_coils', 'roof_hatch', false, 2);
+      const h = topY - 0.9;
+      const cy = 0.9 + h * 0.5;
       this.addAtlasCyl(
         g,
-        0.21,
-        0.21,
-        0.1,
+        0.165,
+        0.175,
+        h,
         14,
-        0.5,
-        topY - 0.08,
+        0.52,
+        cy,
         sz,
-        'amber_casing',
-        'roof_hatch',
+        'corten_warm_plate',
+        'carbon_stealth_plate',
         false,
         2
       );
-      this.addAtlasCyl(g, 0.23, 0.23, 0.06, 14, 0.5, topY, sz, 'slate_armor', 'roof_hatch', false, 2);
-      this.addCyl(g, 0.14, 0.03, 0.14, 0.5, topY + 0.02, sz, this.assets.rollerBed, false);
-      this.addAtlasPipeBetween(g, 0.2, 1.08, sz, 0.5, 0.96, sz, 0.075, 'copper_coils');
+      this.addAtlasCyl(
+        g,
+        0.215,
+        0.215,
+        0.22,
+        14,
+        0.52,
+        1.32,
+        sz,
+        'copper_coils',
+        'brass_instrument_trim',
+        false,
+        2
+      );
+      // Glowing recipe-colored smokestack collar band near top of BOTH stacks (y ≈ 1.83 & 2.07)
+      const collarY = topY - 0.21;
+      this.addCyl(g, 0.212, 0.135, 0.212, 0.52, collarY, sz, crucibleMat, false);
+      this.addAtlasCyl(
+        g,
+        0.22,
+        0.22,
+        0.028,
+        14,
+        0.52,
+        collarY - 0.082,
+        sz,
+        'brass_instrument_trim',
+        'brass_instrument_trim',
+        false,
+        2
+      );
+      this.addAtlasCyl(
+        g,
+        0.22,
+        0.2,
+        0.12,
+        14,
+        0.52,
+        topY - 0.05,
+        sz,
+        'brass_instrument_trim',
+        'carbon_stealth_plate',
+        false,
+        2
+      );
+      this.addCyl(g, 0.135, 0.03, 0.135, 0.52, topY + 0.02, sz, this.assets.rollerBed, false);
+      this.addAtlasPipeBetween(
+        g,
+        0.22,
+        1.08,
+        sz,
+        0.52,
+        0.98,
+        sz,
+        0.075,
+        'copper_coils',
+        'brass_instrument_trim'
+      );
     }
 
-    // Twin Rear (+Z) Intakes & Twin Front (-Z) Ingot Outputs at px = -0.50 & +0.50
+    // Twin Rear (+Z) Intakes & Twin Front (-Z) Ingot Outputs strictly at px = -0.50 & +0.50 (pure X-pitch chutes, dx = 0!)
     for (const px of [-0.5, 0.5]) {
       this.addPortHood(
         g,
@@ -3372,41 +4174,60 @@ export class FactoryMeshes {
         0.28,
         Math.PI,
         true,
-        this.assets.chevronCyan
+        this.assets.chevronCyan,
+        'corten_warm_plate',
+        'brass_instrument_trim',
+        'carbon_stealth_plate',
+        this.assets.copperMat
       );
       this.addAtlasStrutBetween(
         g,
         px,
         0.36,
         0.72,
-        px * 0.65,
+        px,
         0.62,
         0.48,
         0.34,
-        0.1,
-        'slate_armor'
+        0.09,
+        'corten_warm_plate'
       );
-      this.addPortHood(g, px, -0.855, 0.88, 0.36, 0.28, 0, false, this.assets.chevronAmber);
+      this.addPortHood(
+        g,
+        px,
+        -0.855,
+        0.88,
+        0.36,
+        0.28,
+        0,
+        false,
+        this.assets.chevronAmber,
+        'corten_warm_plate',
+        'hazard_bumper',
+        'carbon_stealth_plate',
+        this.assets.copperMat
+      );
     }
   }
 
   // ---------------------------------------------------------------------------
-  // 7. ASSEMBLER (2x2 CNC Workcell: `telemetry_screen` Consoles + Open Bridge)
+  // DIVISION 3 — COBALT PRECISION ROBOTICS & LOGISTICS
+  // 7. ASSEMBLER (2x2 Clean-Room CNC Robotics Bay: `cobalt_robotics` + Vermilion Arm)
   // ---------------------------------------------------------------------------
 
   private buildAssembler(vis: BuildingVisual): void {
     const g = vis.root;
 
-    // CNC base plinth (`py: 'plinth_pad'`, side sills `'hazard_bumper'`)
+    // CNC base plinth (`endfield_apron` + `cobalt_clean_plate`)
     this.addAtlasBox(g, 1.9, 0.22, 1.4, 0, 0.11, 0, {
-      py: 'plinth_pad',
-      px: 'hazard_bumper',
-      nx: 'hazard_bumper',
-      all: 'slate_armor',
+      py: 'endfield_apron',
+      px: 'cobalt_clean_plate',
+      nx: 'cobalt_clean_plate',
+      all: 'carbon_stealth_plate',
     });
-    this.addAtlasBox(g, 1.54, 0.09, 1.32, 0, 0.265, 0, {
-      py: 'plinth_pad',
-      all: 'slate_armor',
+    this.addAtlasBox(g, 1.56, 0.09, 1.32, 0, 0.265, 0, {
+      py: 'endfield_apron',
+      all: 'cobalt_clean_plate',
     });
 
     // Illuminated cyan laser-etched assembly platen + workpiece fixture
@@ -3417,58 +4238,190 @@ export class FactoryMeshes {
     this.addBox(g, 0.024, 0.012, 0.82, 0.42, 0.346, 0, this.assets.cyanDimGlow, false);
     this.addBox(g, 0.78, 0.01, 0.016, 0, 0.346, 0, this.assets.cyanDimGlow, false);
     this.addBox(g, 0.016, 0.01, 0.78, 0, 0.346, 0, this.assets.cyanDimGlow, false);
-    this.addAtlasOct(g, 0.22, 0.06, 0, 0.375, 0, 'steel_ribbing', 'roof_hatch', true, 4);
+    this.addAtlasOct(
+      g,
+      0.22,
+      0.06,
+      0,
+      0.375,
+      0,
+      'cobalt_clean_plate',
+      'ivory_clean_trim',
+      true,
+      4
+    );
     this.addAtlasBox(g, 0.22, 0.05, 0.22, 0, 0.425, 0, 'gold_quantum');
 
-    // 4-Post `amber_casing` Gantry Columns + `telemetry_screen` Side Control Cabinets + `copper_coils`
-    for (const sx of [-0.79, 0.79]) {
-      for (const sz of [-0.54, 0.54]) {
-        this.addAtlasBox(g, 0.22, 0.22, 0.22, sx, 0.31, sz, 'hazard_bumper');
-        this.addAtlasBox(g, 0.16, 1.32, 0.18, sx, 1.04, sz, 'amber_casing');
+    // Main Gantry Enclosure Side Bays (`cobalt_robotics` walls & roofs so Deep Cobalt dominates 84°!)
+    const gantryEnclosureFaces: BoxFaceCells = {
+      px: 'cobalt_robotics',
+      nx: 'cobalt_robotics',
+      pz: 'cobalt_robotics',
+      nz: 'cobalt_robotics',
+      py: 'cobalt_robotics',
+      ny: 'cobalt_clean_plate',
+    };
+    for (const side of [-1, 1]) {
+      const sx = side * 0.74;
+      this.addAtlasBox(
+        g,
+        0.36,
+        1.22,
+        1.34,
+        sx,
+        0.86,
+        0,
+        gantryEnclosureFaces,
+        true,
+        side > 0 ? 2 : 0
+      );
+      for (const rz of [-0.48, 0.48]) {
+        this.addAtlasBox(g, 0.22, 0.14, 0.22, sx, 1.53, rz, 'cobalt_clean_plate');
       }
-      this.addAtlasBox(g, 0.2, 0.14, 1.32, sx, 1.72, 0, {
-        py: 'roof_hatch',
-        all: 'slate_armor',
+      // Overhead Gantry Linear Runner Beams in `cobalt_clean_plate` + `steel_ribbing`
+      this.addAtlasBox(g, 0.26, 0.14, 1.36, sx, 1.66, 0, {
+        py: 'cobalt_clean_plate',
+        all: 'cobalt_clean_plate',
       });
-      this.addBox(g, 0.08, 0.04, 1.28, sx, 1.81, 0, this.assets.steelTrim);
-
-      // Side CNC telemetry cabinets (`telemetry_screen` facing outward on -X and +X!)
-      this.addAtlasBox(g, 0.22, 0.46, 0.72, sx, 0.52, 0, {
-        px: sx > 0 ? 'telemetry_screen' : 'slate_armor',
-        nx: sx < 0 ? 'telemetry_screen' : 'slate_armor',
-        pz: 'louver_vent',
-        nz: 'louver_vent',
-        py: 'roof_hatch',
-      });
-      for (const cz of [-0.2, 0, 0.2]) {
-        this.addAtlasCyl(g, 0.065, 0.065, 0.34, 10, sx, 0.88, cz, 'copper_coils', 'roof_hatch');
-        this.addCyl(g, 0.045, 0.05, 0.045, sx, 1.07, cz, this.assets.cyanGlow, false);
-      }
+      this.addAtlasBox(g, 0.1, 0.055, 1.32, sx, 1.76, 0, 'steel_ribbing');
     }
 
-    // Twin-Rail Open-Center Gantry Bridge (dz = +/-0.11)
+    // ~4:3 (0.42 x 0.32) Diagnostic Monitors mounted cleanly on Front/Rear/Side piers (zero squashing!)
+    this.addAtlasBox(g, 0.42, 0.32, 0.08, -0.75, 0.92, -0.69, {
+      nz: 'telemetry_screen',
+      py: 'cobalt_clean_plate',
+      all: 'cobalt_clean_plate',
+    });
+    this.addAtlasBox(g, 0.42, 0.32, 0.08, 0.75, 0.92, 0.69, {
+      pz: 'telemetry_screen',
+      py: 'cobalt_clean_plate',
+      all: 'cobalt_clean_plate',
+    });
+    this.addAtlasBox(g, 0.08, 0.32, 0.42, 0.93, 0.92, -0.14, {
+      px: 'telemetry_screen',
+      py: 'cobalt_clean_plate',
+      all: 'cobalt_clean_plate',
+    });
+
+    // Slimmed +Z Rear Upper CNC Cross-Header (sy = 0.18 at y = 1.48 for wide unobstructed arm & platen view!)
+    this.addAtlasBox(
+      g,
+      1.12,
+      0.18,
+      0.32,
+      0,
+      1.48,
+      0.5,
+      {
+        py: 'cobalt_clean_plate',
+        pz: 'cobalt_robotics',
+        nz: 'cobalt_robotics',
+        all: 'cobalt_clean_plate',
+      },
+      true,
+      1
+    );
+
+    // Twin-Rail Open-Center Robotic Gantry Bridge (`ivory_clean_trim` & `steel_ribbing`)
     const gantryBridge = new THREE.Group();
     gantryBridge.position.set(0, 1.84, 0);
     for (const dz of [-0.11, 0.11]) {
-      this.addAtlasBox(gantryBridge, 1.76, 0.11, 0.065, 0, 0.04, dz, 'steel_ribbing');
-      this.addAtlasBox(gantryBridge, 1.44, 0.035, 0.072, 0, 0.105, dz, 'amber_casing');
+      this.addAtlasBox(gantryBridge, 1.76, 0.11, 0.068, 0, 0.04, dz, 'ivory_clean_trim');
+      this.addAtlasBox(gantryBridge, 1.48, 0.038, 0.074, 0, 0.105, dz, 'steel_ribbing');
     }
-    this.addAtlasBox(gantryBridge, 0.22, 0.1, 0.32, -0.79, 0.01, 0, 'roof_hatch');
-    this.addAtlasBox(gantryBridge, 0.22, 0.1, 0.32, 0.79, 0.01, 0, 'roof_hatch');
+    this.addAtlasBox(gantryBridge, 0.24, 0.11, 0.34, -0.74, 0.01, 0, 'cobalt_clean_plate');
+    this.addAtlasBox(gantryBridge, 0.24, 0.11, 0.34, 0.74, 0.01, 0, 'cobalt_clean_plate');
 
+    // Precision Articulated Robotic Arm & Wrist/Head (`vermilion_hazard_trim` + `brass_instrument_trim`!)
     const armBase = new THREE.Group();
     armBase.position.set(0, 0.02, 0);
-    this.addAtlasCyl(armBase, 0.17, 0.17, 0.14, 12, 0, -0.05, 0, 'steel_ribbing', 'roof_hatch');
-    this.addAtlasCyl(armBase, 0.2, 0.2, 0.05, 12, 0, -0.13, 0, 'copper_coils', 'roof_hatch');
-    this.addAtlasStrutBetween(armBase, 0, -0.14, 0, 0, -0.62, 0.14, 0.15, 0.11, 'amber_casing');
-    this.addAtlasPipeBetween(armBase, 0, -0.18, -0.08, 0, -0.56, 0.06, 0.04, 'steel_ribbing');
+    this.addAtlasCyl(
+      armBase,
+      0.18,
+      0.18,
+      0.14,
+      12,
+      0,
+      -0.05,
+      0,
+      'ivory_clean_trim',
+      'brass_instrument_trim'
+    );
+    this.addAtlasCyl(
+      armBase,
+      0.21,
+      0.21,
+      0.055,
+      12,
+      0,
+      -0.13,
+      0,
+      'brass_instrument_trim',
+      'brass_instrument_trim'
+    );
+    this.addAtlasStrutBetween(
+      armBase,
+      0,
+      -0.14,
+      0,
+      0,
+      -0.62,
+      0.14,
+      0.155,
+      0.115,
+      'vermilion_hazard_trim'
+    );
+    this.addAtlasPipeBetween(
+      armBase,
+      0,
+      -0.18,
+      -0.08,
+      0,
+      -0.56,
+      0.06,
+      0.042,
+      'brass_instrument_trim'
+    );
 
     const armFore = new THREE.Group();
     armFore.position.set(0, -0.62, 0.14);
-    this.addAtlasCyl(armFore, 0.09, 0.09, 0.2, 10, 0, 0, 0, 'slate_armor', 'roof_hatch').rotation.z =
-      Math.PI * 0.5;
-    this.addAtlasStrutBetween(armFore, 0, 0, 0, 0, -0.44, -0.18, 0.1, 0.1, 'steel_ribbing');
-    this.addAtlasCyl(armFore, 0.072, 0.072, 0.09, 10, 0, -0.46, -0.19, 'copper_coils', 'roof_hatch');
+    this.addAtlasCyl(
+      armFore,
+      0.095,
+      0.095,
+      0.22,
+      10,
+      0,
+      0,
+      0,
+      'brass_instrument_trim',
+      'brass_instrument_trim'
+    ).rotation.z = Math.PI * 0.5;
+    this.addAtlasStrutBetween(
+      armFore,
+      0,
+      0,
+      0,
+      0,
+      -0.42,
+      -0.18,
+      0.11,
+      0.11,
+      'vermilion_hazard_trim'
+    );
+    this.addAtlasBox(armFore, 0.16, 0.1, 0.15, 0, -0.43, -0.18, 'vermilion_hazard_trim');
+    this.addAtlasCyl(
+      armFore,
+      0.08,
+      0.08,
+      0.095,
+      10,
+      0,
+      -0.48,
+      -0.19,
+      'brass_instrument_trim',
+      'brass_instrument_trim'
+    );
 
     const tipMat = new THREE.MeshStandardMaterial({
       color: 0x7dd3fc,
@@ -3482,7 +4435,7 @@ export class FactoryMeshes {
     const tip = new THREE.Mesh(this.assets.coneDrill, tipMat);
     tip.rotation.x = Math.PI;
     tip.scale.set(0.24, 0.18, 0.24);
-    tip.position.set(0, -0.56, -0.19);
+    tip.position.set(0, -0.57, -0.19);
     armFore.add(tip);
 
     armBase.add(armFore);
@@ -3492,7 +4445,7 @@ export class FactoryMeshes {
     vis.armBase = armBase;
     vis.armFore = armFore;
 
-    // Twin Rear (+Z) Component Hoppers & Twin Front (-Z) Output Hoods at px = -0.50 & +0.50
+    // Twin Rear (+Z) Component Hoppers & Twin Front (-Z) Output Hoods strictly at px = -0.50 & +0.50
     for (const px of [-0.5, 0.5]) {
       this.addPortHood(
         g,
@@ -3503,54 +4456,144 @@ export class FactoryMeshes {
         0.28,
         Math.PI,
         true,
-        this.assets.chevronAmber
+        this.assets.chevronAmber,
+        'cobalt_clean_plate',
+        'ivory_clean_trim',
+        'cobalt_clean_plate'
       );
-      this.addPortHood(g, px, -0.855, 0.88, 0.36, 0.28, 0, false, this.assets.chevronCyan);
+      this.addPortHood(
+        g,
+        px,
+        -0.855,
+        0.88,
+        0.36,
+        0.28,
+        0,
+        false,
+        this.assets.chevronCyan,
+        'cobalt_clean_plate',
+        'ivory_clean_trim',
+        'cobalt_clean_plate'
+      );
     }
   }
 
   // ---------------------------------------------------------------------------
-  // 8. PLANTER (2x2 Crystal-Clear Dome + Atlas `bio_moss` Bioluminescent Soil!)
+  // DIVISION 4 — VERDANT HYDRO-BOTANICAL
+  // 8. PLANTER (2x2 Botanical Conservatory: `botanical_teal` + Brass + 0.085 Glass)
   // ---------------------------------------------------------------------------
 
   private buildPlanter(vis: BuildingVisual): void {
     const g = vis.root;
 
-    // Octagonal irrigated basin (`hazard_bumper` skirt + `louver_vent` / `slate_armor` walls)
-    this.addAtlasOct(g, 0.78, 0.16, 0, 0.08, 0, 'hazard_bumper', 'plinth_pad', true, 4);
-    this.addAtlasOct(g, 0.77, 0.22, 0, 0.26, 0, 'louver_vent', 'slate_armor', false, 4);
-    this.addAtlasOct(g, 0.8, 0.05, 0, 0.385, 0, 'steel_ribbing', 'slate_armor', false, 4);
+    // Stepped botanical plinth (`endfield_apron`) + octagonal `botanical_teal` conservatory tub (y_top = 0.40)!
+    this.addAtlasOct(g, 0.84, 0.1, 0, 0.05, 0, 'teal_enamel_plate', 'endfield_apron', true, 4);
+    this.addAtlasOct(g, 0.8, 0.32, 0, 0.24, 0, 'botanical_teal', 'teal_enamel_plate', false, 4);
 
-    // 4 `copper_coils` nutrient canisters on +/-X flanks (sx = +/-0.82, sz = +/-0.36)
-    for (const sx of [-0.82, 0.82]) {
-      for (const sz of [-0.36, 0.36]) {
-        this.addAtlasCyl(g, 0.105, 0.105, 0.36, 12, sx, 0.18, sz, 'copper_coils', 'roof_hatch');
-        this.addAtlasCyl(g, 0.115, 0.115, 0.05, 12, sx, 0.38, sz, 'slate_armor', 'roof_hatch');
+    // Crisp vertical `botanical_teal` conservatory side panels on East/West flanks (34° & 84° readability!)
+    for (const side of [-1, 1]) {
+      this.addAtlasBox(
+        g,
+        0.22,
+        0.34,
+        0.76,
+        side * 0.78,
+        0.248,
+        0,
+        {
+          px: 'botanical_teal',
+          nx: 'botanical_teal',
+          py: 'teal_enamel_plate',
+          pz: 'teal_enamel_plate',
+          nz: 'teal_enamel_plate',
+          ny: 'carbon_stealth_plate',
+        },
+        true,
+        side > 0 ? 2 : 0
+      );
+    }
+
+    // Open hollow 8-segment octagonal conservatory rim ring (r ≈ 0.77 at y = 0.435 — leaves r < 0.71 100% open!)
+    for (let k = 0; k < 8; k++) {
+      const ang = (k * Math.PI) / 4;
+      const sinA = Math.sin(ang);
+      const cosA = Math.cos(ang);
+      const rimSeg = this.addAtlasBox(
+        g,
+        0.62,
+        0.07,
+        0.11,
+        sinA * 0.77,
+        0.435 + (k % 2) * 0.0006,
+        cosA * 0.77,
+        {
+          py: 'teal_enamel_plate',
+          all: 'teal_enamel_plate',
+        }
+      );
+      rimSeg.rotation.y = ang;
+
+      const innerLip = this.addAtlasBox(
+        g,
+        0.56,
+        0.036,
+        0.024,
+        sinA * 0.722,
+        0.455,
+        cosA * 0.722,
+        'brass_instrument_trim'
+      );
+      innerLip.rotation.y = ang;
+    }
+
+    // 4 `teal_enamel_plate` corner piers + `brass_instrument_trim` manifolds & irrigation nozzles
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const px = sx * 0.74;
+        const pz = sz * 0.44;
+        this.addAtlasBox(g, 0.2, 0.36, 0.2, px, 0.18, pz, {
+          py: 'teal_enamel_plate',
+          all: 'teal_enamel_plate',
+        });
+        this.addAtlasCyl(
+          g,
+          0.085,
+          0.085,
+          0.08,
+          10,
+          px,
+          0.39,
+          pz,
+          'brass_instrument_trim',
+          'brass_instrument_trim'
+        );
+        // Polished brass irrigation feed nozzle arching over the conservatory rim
         this.addAtlasPipeBetween(
           g,
-          sx,
-          0.26,
-          sz,
-          sx * 0.84,
-          0.28,
-          sz * 0.88,
-          0.032,
-          'steel_ribbing'
+          px,
+          0.42,
+          pz,
+          sx * 0.54,
+          0.48,
+          sz * 0.32,
+          0.03,
+          'brass_instrument_trim',
+          'brass_instrument_trim'
         );
       }
     }
 
-    // Irrigated interior soil disc UV-mapped directly to `bio_moss` (glowing lime root veins in atlas!)
-    this.addAtlasOct(g, 0.69, 0.22, 0, 0.11, 0, 'bio_moss', 'bio_moss', false, 2, false);
+    // Rich irrigated `bio_moss` bioluminescent soil bed sitting proudly at y = 0.29, h = 0.26 (y_top = 0.42)!
+    this.addAtlasOct(g, 0.73, 0.26, 0, 0.29, 0, 'bio_moss', 'bio_moss', false, 2, false);
 
-    // Subdued UV grow-ring
+    // Subdued turquoise-emerald grow-ring sitting cleanly atop the exposed moss bed
     const growRing = new THREE.Mesh(this.assets.anchorHaloOuter, this.assets.planterGrowMat);
     growRing.rotation.x = Math.PI * 0.5;
-    growRing.scale.setScalar(0.96);
-    growRing.position.y = 0.38;
+    growRing.scale.setScalar(0.95);
+    growRing.position.y = 0.432;
     g.add(growRing);
 
-    // Twin Rear (+Z) Seed Ports & Twin Front (-Z) Harvest Ports at px = -0.50 & +0.50
+    // Twin Rear (+Z) Seed Ports & Twin Front (-Z) Harvest Ports mapped to `teal_enamel_plate` & `botanical_teal`
     for (const px of [-0.5, 0.5]) {
       this.addPortHood(
         g,
@@ -3561,34 +4604,55 @@ export class FactoryMeshes {
         0.25,
         Math.PI,
         true,
-        this.assets.chevronAmber
+        this.assets.chevronAmber,
+        'teal_enamel_plate',
+        'brass_instrument_trim',
+        'botanical_teal',
+        this.assets.goldTrim
       );
-      this.addPortHood(g, px, -0.865, 0.84, 0.3, 0.25, 0, false, this.assets.chevronCyan);
+      this.addPortHood(
+        g,
+        px,
+        -0.865,
+        0.84,
+        0.3,
+        0.25,
+        0,
+        false,
+        this.assets.chevronCyan,
+        'teal_enamel_plate',
+        'brass_instrument_trim',
+        'botanical_teal',
+        this.assets.goldTrim
+      );
     }
 
-    // Vibrant two-tier alien flora rising up to y ~ 0.90 under dome
+    // Vibrant emerald & turquoise interior Vita fronds + glowing golden-lime pods
     const floraGroup = new THREE.Group();
-    floraGroup.position.y = 0.22;
+    floraGroup.position.y = 0.36;
 
     this.addCyl(floraGroup, 0.15, 0.16, 0.18, 0, 0.07, 0, this.assets.floraStemMat, false);
 
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
       const frondPivot = new THREE.Group();
       frondPivot.rotation.y = a;
-      const blade = new THREE.Mesh(this.assets.coneDrill, this.assets.floraLeaf);
       const upperTier = i % 2 === 0;
-      blade.scale.set(0.46, upperTier ? 0.66 : 0.54, 0.15);
-      blade.position.set(0, upperTier ? 0.29 : 0.21, upperTier ? 0.2 : 0.27);
-      blade.rotation.x = upperTier ? 0.46 : 0.72;
+      const blade = new THREE.Mesh(
+        this.assets.coneDrill,
+        upperTier ? this.assets.floraLeaf : this.assets.floraTurquoiseLeaf
+      );
+      blade.scale.set(0.46, upperTier ? 0.68 : 0.56, 0.15);
+      blade.position.set(0, upperTier ? 0.3 : 0.21, upperTier ? 0.2 : 0.28);
+      blade.rotation.x = upperTier ? 0.44 : 0.72;
       frondPivot.add(blade);
       floraGroup.add(frondPivot);
     }
 
     const podOffsets: Array<[number, number, number]> = [
-      [0, 0.5, 0],
-      [-0.24, 0.35, 0.18],
-      [0.25, 0.37, -0.16],
+      [0, 0.52, 0],
+      [-0.24, 0.36, 0.18],
+      [0.25, 0.38, -0.16],
     ];
     const floraPods: THREE.Group[] = [];
     for (const [px, py, pz] of podOffsets) {
@@ -3607,12 +4671,12 @@ export class FactoryMeshes {
       const podGrp = new THREE.Group();
       podGrp.position.set(px, py, pz);
       const body = new THREE.Mesh(this.assets.sphereUnit, this.assets.floraPodMat);
-      body.scale.set(0.145, 0.18, 0.145);
+      body.scale.set(0.15, 0.185, 0.15);
       podGrp.add(body);
       const rib = new THREE.Mesh(this.assets.sphereUnit, this.assets.emeraldGlow);
-      rib.scale.set(0.05, 0.186, 0.158);
+      rib.scale.set(0.05, 0.19, 0.162);
       podGrp.add(rib);
-      this.addCyl(podGrp, 0.05, 0.032, 0.05, 0, 0.18, 0, this.assets.floraStemMat, false);
+      this.addCyl(podGrp, 0.05, 0.032, 0.05, 0, 0.185, 0, this.assets.floraStemMat, false);
 
       floraGroup.add(podGrp);
       floraPods.push(podGrp);
@@ -3622,86 +4686,95 @@ export class FactoryMeshes {
     vis.floraGroup = floraGroup;
     vis.floraPods = floraPods;
 
-    // Crystal-clear dark-tinted smooth architectural glass dome (opacity 0.11)
+    // Crystal-clear geodesic glass dome (`opacity: 0.085`) + `brass_instrument_trim` arched ribs
     const dome = new THREE.Mesh(this.assets.domeHemi, this.assets.glassDome);
-    dome.scale.setScalar(0.9);
-    dome.position.y = 0.39;
+    dome.scale.setScalar(0.92);
+    dome.position.y = 0.45;
     g.add(dome);
 
     const midGlaze = new THREE.Mesh(this.assets.domeGlazeRing, this.assets.facilityAtlasMat);
     midGlaze.rotation.x = Math.PI * 0.5;
-    midGlaze.position.y = 0.72;
+    midGlaze.position.y = 0.78;
     g.add(midGlaze);
 
-    const archX = new THREE.Mesh(this.assets.meridianArch, this.assets.facilityAtlasMat);
-    archX.scale.setScalar(0.9);
-    archX.position.y = 0.39;
-    g.add(archX);
+    for (let k = 0; k < 4; k++) {
+      const arch = new THREE.Mesh(this.assets.meridianArch, this.assets.facilityAtlasMat);
+      arch.scale.setScalar(0.92);
+      arch.rotation.y = (k * Math.PI) / 4;
+      arch.position.y = 0.45;
+      g.add(arch);
+    }
 
-    const archZ = new THREE.Mesh(this.assets.meridianArchAmber, this.assets.facilityAtlasMat);
-    archZ.scale.setScalar(0.9);
-    archZ.rotation.y = Math.PI * 0.5;
-    archZ.position.y = 0.39;
-    g.add(archZ);
-
-    this.addAtlasOct(g, 0.22, 0.08, 0, 1.16, 0, 'slate_armor', 'roof_hatch', true, 4);
-    this.addCyl(g, 0.13, 0.035, 0.13, 0, 1.21, 0, this.assets.emeraldGlow, false);
+    this.addAtlasOct(
+      g,
+      0.22,
+      0.08,
+      0,
+      1.22,
+      0,
+      'brass_instrument_trim',
+      'teal_enamel_plate',
+      true,
+      4
+    );
+    this.addCyl(g, 0.13, 0.035, 0.13, 0, 1.27, 0, this.assets.emeraldGlow, false);
   }
 
   // ---------------------------------------------------------------------------
-  // 9. THERMAL BANK (2x2 Generator: `furnace_refractory` + `copper_coils` Fins)
+  // DIVISION 5 — HIGH-ENERGY & FRONTIER DEFENSE
+  // 9. THERMAL BANK (2x2 High-Voltage Capacitor Vault: `highvolt_carbon` + Turbine)
   // ---------------------------------------------------------------------------
 
   private buildThermalBank(vis: BuildingVisual): void {
     const g = vis.root;
 
     this.addAtlasBox(g, 1.9, 0.24, 1.62, 0, 0.12, -0.12, {
-      py: 'plinth_pad',
-      px: 'hazard_bumper',
-      nx: 'hazard_bumper',
-      nz: 'hazard_bumper',
-      pz: 'slate_armor',
+      py: 'endfield_apron',
+      px: 'carbon_stealth_plate',
+      nx: 'carbon_stealth_plate',
+      nz: 'vermilion_hazard_trim',
+      pz: 'carbon_stealth_plate',
+      ny: 'carbon_stealth_plate',
     });
     this.addAtlasBox(g, 1.74, 0.08, 1.5, 0, 0.28, -0.12, {
-      py: 'plinth_pad',
-      all: 'slate_armor',
+      py: 'endfield_apron',
+      all: 'carbon_stealth_plate',
     });
 
-    // Twin radiator manifolds (`furnace_refractory` + `louver_vent`) & 2x5 `copper_coils` heat-sink fins
+    // Outer Ballistic Blast Shields in `highvolt_carbon` + inner `copper_coils` induction fins
     for (const side of [-1, 1]) {
-      const rx = side * 0.72;
-      this.addAtlasBox(g, 0.26, 1.04, 1.4, side * 0.64, 0.82, -0.08, {
-        px: 'furnace_refractory',
-        nx: 'furnace_refractory',
-        pz: 'louver_vent',
-        nz: 'louver_vent',
-        py: 'roof_hatch',
+      this.addAtlasBox(g, 0.26, 1.08, 1.4, side * 0.73, 0.84, -0.08, {
+        px: 'highvolt_carbon',
+        nx: 'highvolt_carbon',
+        pz: 'carbon_stealth_plate',
+        nz: 'highvolt_carbon',
+        py: 'industrial_turbine_roof',
+        ny: 'carbon_stealth_plate',
       });
+      // Secondary frame girders in `carbon_stealth_plate`
+      this.addAtlasBox(g, 0.3, 0.1, 0.12, side * 0.72, 1.35, -0.74, 'carbon_stealth_plate');
+      this.addAtlasBox(g, 0.3, 0.1, 0.12, side * 0.72, 1.35, 0.58, 'carbon_stealth_plate');
+
       this.addAtlasCyl(
         g,
-        0.055,
-        0.055,
-        1.44,
+        0.06,
+        0.06,
+        1.42,
         10,
         side * 0.56,
-        1.36,
+        1.34,
         -0.08,
         'copper_coils',
-        'roof_hatch'
+        'brass_instrument_trim'
       ).rotation.x = Math.PI * 0.5;
 
-      for (let i = 0; i < 5; i++) {
-        const fz = -0.6 + i * 0.26;
-        const finGrp = new THREE.Group();
-        finGrp.position.set(rx, 0.84, fz);
-        finGrp.rotation.y = side * 0.14;
-        this.addAtlasBox(finGrp, 0.34, 0.92, 0.075, 0, 0, 0, 'copper_coils');
-        this.addAtlasBox(finGrp, 0.08, 0.86, 0.095, side * 0.16, 0, 0, 'amber_casing');
-        g.add(finGrp);
+      for (let i = 0; i < 4; i++) {
+        const fz = -0.52 + i * 0.3;
+        this.addAtlasBox(g, 0.16, 0.88, 0.12, side * 0.55, 0.82, fz, 'copper_coils');
       }
     }
 
-    // Central plasma containment chamber + 8 `steel_ribbing` sight-bars
+    // Central Induction Core (`copper_coils` + `furnace_refractory` / `aether_conduit`)
     const coreMat = new THREE.MeshStandardMaterial({
       color: 0x243244,
       emissive: 0x0f172a,
@@ -3712,41 +4785,80 @@ export class FactoryMeshes {
     vis.disposables.push(coreMat);
     vis.dynamicCoreMat = coreMat;
 
-    this.addAtlasCyl(g, 0.52, 0.52, 0.14, 16, 0, 0.38, -0.06, 'slate_armor', 'roof_hatch', false, 4);
+    this.addAtlasCyl(
+      g,
+      0.54,
+      0.54,
+      0.16,
+      16,
+      0,
+      0.38,
+      -0.06,
+      'copper_coils',
+      'carbon_stealth_plate',
+      false,
+      4
+    );
     this.addCyl(g, 0.41, 1.02, 0.41, 0, 0.92, -0.06, coreMat, false);
-    this.addAtlasCyl(g, 0.54, 0.54, 0.14, 16, 0, 1.44, -0.06, 'slate_armor', 'roof_hatch', false, 4);
+    this.addAtlasCyl(
+      g,
+      0.55,
+      0.55,
+      0.15,
+      16,
+      0,
+      1.42,
+      -0.06,
+      'copper_coils',
+      'industrial_turbine_roof',
+      false,
+      4
+    );
 
+    // 4 Cardinal Induction Staves (`aether_conduit` & `furnace_refractory`) + 4 Diagonal `carbon_stealth_plate` Bars
     for (let i = 0; i < 8; i++) {
       const a = (i * Math.PI) / 4;
-      this.addAtlasBox(
+      const isCardinal = i % 2 === 0;
+      const cell: FacilityAtlasCellId = isCardinal
+        ? i % 4 === 0
+          ? 'aether_conduit'
+          : 'furnace_refractory'
+        : 'carbon_stealth_plate';
+      const stave = this.addAtlasBox(
         g,
-        0.05,
-        1.04,
-        0.05,
-        Math.cos(a) * 0.47,
-        0.92,
-        -0.06 + Math.sin(a) * 0.47,
-        'steel_ribbing'
+        isCardinal ? 0.12 : 0.055,
+        1.02,
+        0.065,
+        Math.sin(a) * 0.47,
+        0.9,
+        -0.06 + Math.cos(a) * 0.47,
+        cell
       );
+      stave.rotation.y = a;
     }
     const midBand = new THREE.Mesh(this.assets.haloInnerTorus, this.assets.facilityAtlasMat);
     midBand.rotation.x = Math.PI * 0.5;
-    midBand.scale.setScalar(0.86);
+    midBand.scale.setScalar(0.88);
     midBand.position.set(0, 0.92, -0.06);
     g.add(midBand);
 
-    // Top turbine shroud (`louver_vent` / `roof_hatch`) + 6 `slate_armor` / `amber_casing` fan blades
+    // Top Heat-Exchanger Deck in `industrial_turbine_roof` + Spinning 6-Blade Turbine Rotor
+    this.addAtlasBox(g, 1.16, 0.08, 1.16, 0, 1.48, -0.06, {
+      py: 'industrial_turbine_roof',
+      ny: 'carbon_stealth_plate',
+      all: 'carbon_stealth_plate',
+    });
     this.addAtlasCyl(
       g,
       0.56,
       0.56,
-      0.2,
+      0.18,
       20,
       0,
-      1.58,
+      1.59,
       -0.06,
-      'louver_vent',
-      'roof_hatch',
+      'carbon_stealth_plate',
+      'industrial_turbine_roof',
       true,
       4
     );
@@ -3756,13 +4868,32 @@ export class FactoryMeshes {
     shroudRim.position.set(0, 1.68, -0.06);
     g.add(shroudRim);
 
-    this.addAtlasBox(g, 1.1, 0.035, 0.045, 0, 1.5, -0.06, 'steel_ribbing');
-    this.addAtlasBox(g, 0.045, 0.035, 1.1, 0, 1.5, -0.06, 'steel_ribbing');
-
     const rotor = new THREE.Group();
-    rotor.position.set(0, 1.57, -0.06);
-    this.addAtlasCyl(rotor, 0.16, 0.16, 0.14, 12, 0, 0, 0, 'slate_armor', 'roof_hatch');
-    this.addAtlasCyl(rotor, 0.09, 0.09, 0.18, 10, 0, 0.03, 0, 'steel_ribbing', 'roof_hatch');
+    rotor.position.set(0, 1.58, -0.06);
+    this.addAtlasCyl(
+      rotor,
+      0.16,
+      0.16,
+      0.14,
+      12,
+      0,
+      0,
+      0,
+      'copper_coils',
+      'brass_instrument_trim'
+    );
+    this.addAtlasCyl(
+      rotor,
+      0.09,
+      0.09,
+      0.18,
+      10,
+      0,
+      0.03,
+      0,
+      'brass_instrument_trim',
+      'brass_instrument_trim'
+    );
     for (let i = 0; i < 6; i++) {
       const bladePivot = new THREE.Group();
       bladePivot.rotation.y = (i * Math.PI) / 3;
@@ -3774,19 +4905,19 @@ export class FactoryMeshes {
         0.28,
         0,
         0,
-        'slate_armor',
+        'carbon_stealth_plate',
         false
       );
       blade.rotation.x = 0.42;
       const tip = this.addAtlasBox(
         bladePivot,
-        0.06,
+        0.065,
         0.026,
         0.13,
         0.46,
         0,
         0,
-        'amber_casing',
+        'vermilion_hazard_trim',
         false
       );
       tip.rotation.x = 0.42;
@@ -3795,7 +4926,7 @@ export class FactoryMeshes {
     g.add(rotor);
     vis.turbineRotor = rotor;
 
-    // Twin Rear (+Z) Fuel Intake Hoppers at px = -0.50 & +0.50
+    // Twin Rear (+Z) Fuel Intake Hoppers strictly at px = -0.50 & +0.50
     for (const px of [-0.5, 0.5]) {
       this.addPortHood(
         g,
@@ -3806,41 +4937,99 @@ export class FactoryMeshes {
         0.28,
         Math.PI,
         true,
-        this.assets.chevronAmber
+        this.assets.chevronAmber,
+        'carbon_stealth_plate',
+        'vermilion_hazard_trim',
+        'roof_hatch',
+        this.assets.copperMat
       );
-      this.addAtlasPipeBetween(g, px, 0.38, 0.72, px * 0.35, 0.62, 0.34, 0.095, 'copper_coils');
+      this.addAtlasPipeBetween(
+        g,
+        px,
+        0.38,
+        0.72,
+        px * 0.35,
+        0.62,
+        0.34,
+        0.095,
+        'copper_coils',
+        'brass_instrument_trim'
+      );
     }
   }
 
   // ---------------------------------------------------------------------------
-  // 10. RELAY PYLON (1x1 Tapered Steel Lattice, Capped Legs at y=3.46, Halo y=3.50)
+  // 10. RELAY PYLON (1x1 Highvolt Transformer Base + Ivory/Carbon Lattice + Halo y=3.50)
   // ---------------------------------------------------------------------------
 
   private buildRelayPylon(vis: BuildingVisual): void {
     const g = vis.root;
 
-    this.addAtlasOct(g, 0.47, 0.2, 0, 0.1, 0, 'hazard_bumper', 'plinth_pad', true, 4);
-    this.addAtlasOct(g, 0.38, 0.1, 0, 0.25, 0, 'slate_armor', 'roof_hatch', true, 4);
+    // Base transformer pad in `highvolt_carbon` + `endfield_apron`
+    this.addAtlasOct(g, 0.47, 0.22, 0, 0.11, 0, 'highvolt_carbon', 'endfield_apron', true, 4);
+    this.addAtlasOct(
+      g,
+      0.38,
+      0.14,
+      0,
+      0.27,
+      0,
+      'highvolt_carbon',
+      'carbon_stealth_plate',
+      true,
+      4
+    );
     for (let i = 0; i < 4; i++) {
       const a = (i * Math.PI) / 2 + Math.PI / 4;
       const gusset = this.addAtlasBox(
         g,
-        0.07,
+        0.075,
         0.24,
         0.16,
         Math.cos(a) * 0.34,
         0.18,
         Math.sin(a) * 0.34,
-        'amber_casing'
+        'carbon_stealth_plate'
       );
       gusset.rotation.y = -a + Math.PI * 0.5;
     }
+
+    // `copper_coils` lower induction rings around the base transformer column
+    this.addAtlasCyl(
+      g,
+      0.25,
+      0.25,
+      0.11,
+      12,
+      0,
+      0.44,
+      0,
+      'copper_coils',
+      'brass_instrument_trim',
+      false,
+      2
+    );
+    this.addAtlasCyl(
+      g,
+      0.22,
+      0.22,
+      0.1,
+      12,
+      0,
+      0.62,
+      0,
+      'copper_coils',
+      'brass_instrument_trim',
+      false,
+      2
+    );
 
     const legPosAt = (y: number): number => {
       const t = (y - 0.24) / (3.46 - 0.24);
       return 0.25 * (1 - t) + 0.1 * t;
     };
 
+    // Sleek lattice mast: 4 main legs in `ivory_clean_trim`
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         this.addAtlasStrutBetween(
@@ -3851,20 +5040,21 @@ export class FactoryMeshes {
           sx * 0.1,
           3.46,
           sz * 0.1,
-          0.058,
-          0.058,
-          'steel_ribbing'
+          0.06,
+          0.06,
+          'ivory_clean_trim'
         );
       }
     }
 
-    // Solid `roof_hatch` mast cap plate at y = 3.46
+    // Mast cap plate at y = 3.46 in `gold_quantum` + `brass_instrument_trim`
     this.addAtlasBox(g, 0.28, 0.06, 0.28, 0, 3.45, 0, {
-      py: 'roof_hatch',
-      all: 'slate_armor',
+      py: 'gold_quantum',
+      all: 'brass_instrument_trim',
     });
-    this.addAtlasBox(g, 0.3, 0.025, 0.3, 0, 3.48, 0, 'steel_ribbing');
+    this.addAtlasBox(g, 0.31, 0.025, 0.31, 0, 3.48, 0, 'ivory_clean_trim');
 
+    // Cross-braces & tie-frames in `carbon_stealth_plate`
     const tiers = [0.28, 1.05, 1.85, 2.65];
     for (let t = 0; t < 3; t++) {
       const y0 = tiers[t];
@@ -3881,7 +5071,7 @@ export class FactoryMeshes {
         0,
         y1,
         0,
-        t === 1 ? 'amber_casing' : 'slate_armor',
+        t === 2 ? 'brass_instrument_trim' : 'carbon_stealth_plate',
         false
       );
 
@@ -3896,7 +5086,7 @@ export class FactoryMeshes {
           side * r1,
           0.026,
           0.026,
-          'steel_ribbing',
+          'carbon_stealth_plate',
           false
         );
         this.addAtlasStrutBetween(
@@ -3909,7 +5099,7 @@ export class FactoryMeshes {
           side * r1,
           0.026,
           0.026,
-          'steel_ribbing',
+          'carbon_stealth_plate',
           false
         );
         this.addAtlasStrutBetween(
@@ -3922,7 +5112,7 @@ export class FactoryMeshes {
           r1,
           0.026,
           0.026,
-          'steel_ribbing',
+          'carbon_stealth_plate',
           false
         );
         this.addAtlasStrutBetween(
@@ -3935,12 +5125,13 @@ export class FactoryMeshes {
           -r1,
           0.026,
           0.026,
-          'steel_ribbing',
+          'carbon_stealth_plate',
           false
         );
       }
     }
 
+    // Glowing `aether_conduit` / `gold_quantum` crown insulator (halo strictly at y = 3.50!)
     const topMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0ea5e9,
@@ -3951,15 +5142,28 @@ export class FactoryMeshes {
     vis.disposables.push(topMat);
     vis.pylonTopMat = topMat;
 
-    this.addAtlasCyl(g, 0.065, 0.065, 1.15, 10, 0, 3.18, 0, 'steel_ribbing');
+    this.addAtlasCyl(
+      g,
+      0.085,
+      0.085,
+      0.95,
+      10,
+      0,
+      3.16,
+      0,
+      'aether_conduit',
+      'gold_quantum'
+    );
     for (const [iy, ir] of [
       [2.88, 0.19],
       [3.08, 0.17],
       [3.28, 0.15],
     ]) {
       this.addCyl(g, ir, 0.055, ir, 0, iy, 0, topMat, false);
-      this.addAtlasCyl(g, 0.095, 0.095, 0.05, 10, 0, iy - 0.055, 0, 'copper_coils');
+      this.addAtlasCyl(g, 0.1, 0.1, 0.05, 10, 0, iy - 0.055, 0, 'copper_coils');
     }
+
+    this.addAtlasOct(g, 0.16, 0.14, 0, 3.56, 0, 'gold_quantum', 'gold_quantum', false, 4);
 
     const catchHalo = new THREE.Mesh(this.assets.pylonRing, this.assets.facilityAtlasMat);
     catchHalo.rotation.x = Math.PI * 0.5;
@@ -3972,8 +5176,8 @@ export class FactoryMeshes {
     innerGlowHalo.position.y = 3.5;
     g.add(innerGlowHalo);
 
-    this.addAtlasBox(g, 0.58, 0.04, 0.04, 0, 3.5, 0, 'steel_ribbing', false);
-    this.addAtlasBox(g, 0.04, 0.04, 0.58, 0, 3.5, 0, 'steel_ribbing', false);
+    this.addAtlasBox(g, 0.58, 0.04, 0.04, 0, 3.5, 0, 'ivory_clean_trim', false);
+    this.addAtlasBox(g, 0.04, 0.04, 0.58, 0, 3.5, 0, 'ivory_clean_trim', false);
 
     const finial = new THREE.Mesh(this.assets.pipGeo, topMat);
     finial.scale.set(1.1, 1.65, 1.1);
@@ -3982,50 +5186,122 @@ export class FactoryMeshes {
   }
 
   // ---------------------------------------------------------------------------
-  // 11. PULSE TURRET (1x1 Pedestal, `roof_hatch` Gunhouse, `copper_coils` Drum)
+  // 11. PULSE TURRET (1x1 `highvolt_carbon` Base + Ivory/Vermilion Pods + Plasma Rails)
   // ---------------------------------------------------------------------------
 
   private buildPulseTurret(vis: BuildingVisual): void {
     const g = vis.root;
 
-    this.addAtlasOct(g, 0.46, 0.2, 0, 0.1, 0, 'hazard_bumper', 'plinth_pad', true, 4);
+    // Octagonal armored base in `highvolt_carbon` + `endfield_apron`
+    this.addAtlasOct(g, 0.46, 0.24, 0, 0.12, 0, 'highvolt_carbon', 'endfield_apron', true, 4);
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        this.addAtlasBox(g, 0.16, 0.12, 0.16, sx * 0.36, 0.06, sz * 0.36, 'hazard_bumper');
+        this.addAtlasBox(g, 0.16, 0.13, 0.16, sx * 0.36, 0.065, sz * 0.36, 'carbon_stealth_plate');
         this.addAtlasStrutBetween(
           g,
           sx * 0.36,
-          0.1,
+          0.11,
           sz * 0.36,
           sx * 0.22,
-          0.36,
+          0.38,
           sz * 0.22,
           0.075,
           0.075,
-          'steel_ribbing'
+          'carbon_stealth_plate'
         );
       }
     }
 
-    this.addAtlasCyl(g, 0.33, 0.33, 0.24, 14, 0, 0.32, 0, 'louver_vent', 'roof_hatch', false, 3);
-    this.addAtlasCyl(g, 0.35, 0.35, 0.07, 14, 0, 0.46, 0, 'amber_casing', 'roof_hatch', false, 3);
-    this.addAtlasCyl(g, 0.25, 0.25, 0.18, 14, 0, 0.58, 0, 'copper_coils', 'roof_hatch', false, 2);
+    this.addAtlasCyl(
+      g,
+      0.33,
+      0.35,
+      0.22,
+      14,
+      0,
+      0.34,
+      0,
+      'carbon_stealth_plate',
+      'carbon_stealth_plate',
+      false,
+      3
+    );
+    this.addAtlasCyl(
+      g,
+      0.36,
+      0.36,
+      0.065,
+      14,
+      0,
+      0.47,
+      0,
+      'brass_instrument_trim',
+      'carbon_stealth_plate',
+      false,
+      3
+    );
+    this.addAtlasCyl(
+      g,
+      0.25,
+      0.25,
+      0.18,
+      14,
+      0,
+      0.58,
+      0,
+      'copper_coils',
+      'carbon_stealth_plate',
+      false,
+      2
+    );
 
     const head = new THREE.Group();
     head.position.y = 0.78;
 
-    // Rotating gunhouse (`py: 'roof_hatch'`, sides `'amber_casing'`)
-    this.addAtlasBox(head, 0.5, 0.28, 0.46, 0, 0, 0.06, {
-      py: 'roof_hatch',
-      px: 'amber_casing',
-      nx: 'amber_casing',
-      all: 'slate_armor',
+    // Central stealth gunhouse + striking `endfield_ivory` & `vermilion_hazard_trim` cheek armor pods!
+    this.addAtlasBox(head, 0.36, 0.27, 0.46, 0, 0, 0.06, {
+      py: 'endfield_ivory_roof',
+      all: 'carbon_stealth_plate',
     });
-    const glacis = this.addAtlasBox(head, 0.46, 0.21, 0.2, 0, -0.02, -0.18, 'slate_armor');
+    for (const side of [-1, 1]) {
+      this.addAtlasBox(
+        head,
+        0.13,
+        0.29,
+        0.48,
+        side * 0.225,
+        0.01,
+        0.04,
+        {
+          px: 'endfield_ivory',
+          nx: 'endfield_ivory',
+          py: 'endfield_ivory_roof',
+          nz: 'vermilion_hazard_trim',
+          pz: 'endfield_ivory',
+          ny: 'carbon_stealth_plate',
+        },
+        true,
+        side > 0 ? 2 : 0
+      );
+      const winglet = this.addAtlasBox(
+        head,
+        0.08,
+        0.07,
+        0.34,
+        side * 0.25,
+        0.17,
+        0.05,
+        'vermilion_hazard_trim'
+      );
+      winglet.rotation.z = -side * 0.24;
+    }
+
+    const glacis = this.addAtlasBox(head, 0.36, 0.2, 0.2, 0, -0.02, -0.18, 'carbon_stealth_plate');
     glacis.rotation.x = 0.42;
-    this.addAtlasBox(head, 0.3, 0.07, 0.38, 0, 0.17, 0.06, {
-      py: 'roof_hatch',
-      all: 'amber_casing',
+    this.addAtlasBox(head, 0.26, 0.065, 0.38, 0, 0.165, 0.06, {
+      py: 'endfield_ivory_roof',
+      nz: 'vermilion_hazard_trim',
+      all: 'ivory_clean_trim',
     });
 
     // Rear cylindrical munition drum mapped to `copper_coils`
@@ -4039,7 +5315,7 @@ export class FactoryMeshes {
       0.02,
       0.29,
       'copper_coils',
-      'roof_hatch',
+      'brass_instrument_trim',
       false,
       2
     );
@@ -4047,16 +5323,17 @@ export class FactoryMeshes {
     this.addBox(head, 0.3, 0.045, 0.05, 0, 0.13, 0.37, this.assets.coralGlow, false);
 
     // Side target-acquisition sensor pod (`px: 'telemetry_screen'`) + cyan lens
-    this.addAtlasBox(head, 0.13, 0.15, 0.24, 0.3, 0.04, -0.02, {
+    this.addAtlasBox(head, 0.12, 0.14, 0.24, 0.33, 0.04, -0.02, {
       px: 'telemetry_screen',
-      all: 'slate_armor',
+      py: 'ivory_clean_trim',
+      all: 'carbon_stealth_plate',
     });
     const lens = this.addCyl(
       head,
-      0.05,
+      0.048,
       0.04,
-      0.05,
-      0.3,
+      0.048,
+      0.33,
       0.04,
       -0.15,
       this.assets.cyanGlow,
@@ -4064,30 +5341,30 @@ export class FactoryMeshes {
     );
     lens.rotation.x = Math.PI * 0.5;
 
+    // Twin Recoiling Rail-Barrels in `carbon_stealth_plate` + `aether_conduit` plasma rails!
     const buildBarrel = (bx: number): THREE.Group => {
-      this.addAtlasBox(head, 0.125, 0.135, 0.22, bx, 0.01, -0.22, {
-        px: 'louver_vent',
-        nx: 'louver_vent',
-        all: 'slate_armor',
-      });
-      this.addAtlasBox(head, 0.14, 0.048, 0.055, bx, 0.01, -0.3, 'amber_casing');
+      this.addAtlasBox(head, 0.125, 0.135, 0.22, bx, 0.01, -0.22, 'carbon_stealth_plate');
+      this.addAtlasBox(head, 0.14, 0.05, 0.055, bx, 0.01, -0.31, 'vermilion_hazard_trim');
 
       const barrelGrp = new THREE.Group();
-      const tube = this.addAtlasCyl(
+      // Upper & lower ballistic carbon rail-shrouds
+      this.addAtlasBox(barrelGrp, 0.078, 0.032, 0.38, bx, 0.044, -0.34, 'carbon_stealth_plate');
+      this.addAtlasBox(barrelGrp, 0.078, 0.032, 0.38, bx, -0.024, -0.34, 'carbon_stealth_plate');
+      // Glowing `aether_conduit` plasma accelerator core rail
+      const plasmaRail = this.addAtlasBox(
         barrelGrp,
-        0.044,
-        0.044,
-        0.36,
-        10,
+        0.048,
+        0.042,
+        0.38,
         bx,
         0.01,
-        -0.33,
-        'steel_ribbing',
-        'roof_hatch'
+        -0.35,
+        'aether_conduit',
+        false
       );
-      tube.rotation.x = Math.PI * 0.5;
-      this.addBox(barrelGrp, 0.03, 0.03, 0.26, bx, 0.062, -0.35, this.assets.cyanGlow, false);
-      this.addAtlasBox(barrelGrp, 0.088, 0.088, 0.09, bx, 0.01, -0.49, 'slate_armor');
+      plasmaRail.rotation.x = 0;
+      this.addBox(barrelGrp, 0.026, 0.022, 0.3, bx, 0.066, -0.36, this.assets.cyanGlow, false);
+      this.addAtlasBox(barrelGrp, 0.09, 0.09, 0.085, bx, 0.01, -0.51, 'carbon_stealth_plate');
       head.add(barrelGrp);
       return barrelGrp;
     };
@@ -4100,33 +5377,68 @@ export class FactoryMeshes {
   }
 
   // ---------------------------------------------------------------------------
-  // 12. STASH PORT (1x1 Quantum Depot — `gold_quantum` Pad & Clamps, 4-Side Sink)
+  // DIVISION 1 — ENDFIELD COMMAND & PROTOCOL
+  // 12. STASH PORT (1x1 Ceramic-Ivory & Gold Quartermaster Vault + Manifest Screen)
   // ---------------------------------------------------------------------------
 
   private buildStashPort(vis: BuildingVisual): void {
     const g = vis.root;
 
-    const padZ = 0.02;
-    this.addAtlasOct(g, 0.36, 0.16, 0, 0.08, padZ, 'gold_quantum', 'gold_quantum', true, 4);
-    this.addAtlasOct(g, 0.32, 0.08, 0, 0.2, padZ, 'slate_armor', 'gold_quantum', true, 4);
-    this.addAtlasCyl(g, 0.25, 0.25, 0.05, 12, 0, 0.255, padZ, 'copper_coils', 'gold_quantum');
+    const padZ = 0.03;
+    // Architectural apron foundation pad
+    this.addAtlasOct(g, 0.4, 0.1, 0, 0.05, padZ, 'carbon_stealth_plate', 'endfield_apron', true, 4);
 
-    // 4 `gold_quantum` corner emitter clamps
+    // Crisp Ceramic-Ivory & Gold Quartermaster Vault (`endfield_ivory` sides, `telemetry_screen` front, `gold_quantum` top hatch!)
+    this.addAtlasBox(g, 0.58, 0.3, 0.54, 0, 0.24, padZ, {
+      px: 'endfield_ivory',
+      nx: 'endfield_ivory',
+      pz: 'endfield_ivory',
+      nz: 'telemetry_screen',
+      py: 'gold_quantum',
+      ny: 'carbon_stealth_plate',
+    });
+    // Upper Quartermaster Hatch Bezel (`endfield_ivory_roof` + `gold_quantum` center deck)
+    this.addAtlasBox(g, 0.48, 0.055, 0.46, 0, 0.415, padZ, {
+      py: 'endfield_ivory_roof',
+      all: 'ivory_clean_trim',
+    });
+    this.addAtlasCyl(
+      g,
+      0.22,
+      0.22,
+      0.04,
+      12,
+      0,
+      0.45,
+      padZ,
+      'brass_instrument_trim',
+      'gold_quantum'
+    );
+
+    // Upward-Angled Front Manifest Display Console (`telemetry_screen` tilted +0.42 toward overhead camera!)
+    const manifestConsole = this.addAtlasBox(g, 0.36, 0.16, 0.08, 0, 0.37, -0.25, {
+      nz: 'telemetry_screen',
+      py: 'brass_instrument_trim',
+      all: 'ivory_clean_trim',
+    });
+    manifestConsole.rotation.x = 0.42;
+
+    // 4 `brass_instrument_trim` heavy vault latches & corner clamps
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        const cz = padZ + sz * 0.28;
-        this.addAtlasBox(g, 0.11, 0.18, 0.11, sx * 0.29, 0.14, cz, 'gold_quantum');
+        const cz = padZ + sz * 0.26;
+        this.addAtlasBox(g, 0.1, 0.28, 0.1, sx * 0.28, 0.23, cz, 'brass_instrument_trim');
         this.addAtlasStrutBetween(
           g,
-          sx * 0.29,
-          0.22,
-          cz,
-          sx * 0.21,
+          sx * 0.28,
           0.35,
-          padZ + sz * 0.2,
-          0.055,
-          0.055,
-          'steel_ribbing'
+          cz,
+          sx * 0.2,
+          0.44,
+          padZ + sz * 0.18,
+          0.05,
+          0.05,
+          'brass_instrument_trim'
         );
       }
     }
@@ -4148,8 +5460,9 @@ export class FactoryMeshes {
         false
       );
       inTread.rotation.y = Math.PI;
-      this.addAtlasBox(slot, 0.06, 0.14, 0.15, -0.27, 0.07, 0, 'gold_quantum');
-      this.addAtlasBox(slot, 0.06, 0.14, 0.15, 0.27, 0.07, 0, 'gold_quantum');
+      this.addAtlasBox(slot, 0.06, 0.15, 0.15, -0.27, 0.075, 0, 'brass_instrument_trim');
+      this.addAtlasBox(slot, 0.06, 0.15, 0.15, 0.27, 0.075, 0, 'brass_instrument_trim');
+      this.addAtlasBox(slot, 0.58, 0.045, 0.14, 0, 0.165, 0.01, 'ivory_clean_trim');
       g.add(slot);
     }
 
@@ -4162,16 +5475,30 @@ export class FactoryMeshes {
     vis.disposables.push(spoutMat);
     vis.stashSpoutMat = spoutMat;
 
-    vis.stashChevron = this.addPortHood(g, 0, -0.39, 0.56, 0.21, 0.2, 0, false, spoutMat);
+    vis.stashChevron = this.addPortHood(
+      g,
+      0,
+      -0.39,
+      0.56,
+      0.21,
+      0.2,
+      0,
+      false,
+      spoutMat,
+      'ivory_clean_trim',
+      'brass_instrument_trim',
+      'endfield_ivory_roof',
+      this.assets.goldTrim
+    );
 
     const outerRing = new THREE.Mesh(this.assets.stashOuterRing, this.assets.stashGoldRingMat);
     outerRing.rotation.x = Math.PI * 0.5;
-    outerRing.position.set(0, 0.34, padZ);
+    outerRing.position.set(0, 0.49, padZ);
     g.add(outerRing);
     vis.stashVortexMesh = outerRing;
 
     const innerRing = new THREE.Mesh(this.assets.stashInnerRing, this.assets.stashCyanRingMat);
-    innerRing.position.set(0, 0.49, padZ);
+    innerRing.position.set(0, 0.62, padZ);
     innerRing.rotation.x = 0.55;
     g.add(innerRing);
     vis.stashInnerRing = innerRing;
@@ -4188,7 +5515,7 @@ export class FactoryMeshes {
 
     const crystal = new THREE.Mesh(this.assets.pipGeo, coreMat);
     crystal.scale.set(1.15, 1.65, 1.15);
-    crystal.position.set(0, 0.49, padZ);
+    crystal.position.set(0, 0.62, padZ);
     g.add(crystal);
     vis.stashCrystal = crystal;
   }

@@ -29,6 +29,81 @@ function canWalkBetween(state: WorldState, fx: number, fz: number, tx: number, t
   return false;
 }
 
+const DISMOUNT_ANGLE_OFFSETS: readonly number[] = [
+  0,
+  Math.PI * 0.25,
+  -Math.PI * 0.25,
+  Math.PI * 0.5,
+  -Math.PI * 0.5,
+  Math.PI * 0.75,
+  -Math.PI * 0.75,
+  Math.PI,
+];
+
+function resolveZiplineDismountPos(
+  state: WorldState,
+  destBuildingId: number,
+  bx: number,
+  bz: number,
+  dx: number,
+  dz: number
+): { x: number; z: number } {
+  const len = Math.hypot(dx, dz);
+  const ux = len > 1e-4 ? dx / len : 0;
+  const uz = len > 1e-4 ? dz / len : 1;
+  const baseAngle = Math.atan2(uz, ux);
+
+  const destB = state.buildings[destBuildingId];
+  const halfW = destB ? destB.w * 0.5 : 0.5;
+  const halfH = destB ? destB.h * 0.5 : 0.5;
+  const centerTileX = Math.max(0, Math.min(MAP_SIZE - 1, Math.floor(bx)));
+  const centerTileZ = Math.max(0, Math.min(MAP_SIZE - 1, Math.floor(bz)));
+  const destElev = destB
+    ? state.elevations[tileIdx(destB.x, destB.z)]
+    : state.elevations[tileIdx(centerTileX, centerTileZ)];
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (const offset of DISMOUNT_ANGLE_OFFSETS) {
+      const ang = baseAngle + offset;
+      const cx = Math.cos(ang);
+      const cz = Math.sin(ang);
+      const boxEdgeDist = Math.min(
+        halfW / Math.max(1e-4, Math.abs(cx)),
+        halfH / Math.max(1e-4, Math.abs(cz))
+      );
+      const radius = boxEdgeDist + 0.42;
+      const candX = bx + cx * radius;
+      const candZ = bz + cz * radius;
+      const tx = Math.floor(candX);
+      const tz = Math.floor(candZ);
+      if (tx < 1 || tx > MAP_SIZE - 2 || tz < 1 || tz > MAP_SIZE - 2) continue;
+
+      const idx = tileIdx(tx, tz);
+      const sameElevOrRamp =
+        state.elevations[idx] === destElev ||
+        (state.ramps[idx] === 1 && Math.abs(state.elevations[idx] - destElev) <= 1);
+      if (!sameElevOrRamp) continue;
+
+      if (pass === 0) {
+        if (state.buildingGrid[idx] === 0) {
+          return { x: candX, z: candZ };
+        }
+      } else if (!destB || state.buildingGrid[idx] !== destB.id) {
+        return { x: candX, z: candZ };
+      }
+    }
+  }
+
+  const fallbackEdgeDist = Math.min(
+    halfW / Math.max(1e-4, Math.abs(ux)),
+    halfH / Math.max(1e-4, Math.abs(uz))
+  );
+  return {
+    x: Math.max(1.2, Math.min(MAP_SIZE - 1.2, bx + ux * (fallbackEdgeDist + 0.38))),
+    z: Math.max(1.2, Math.min(MAP_SIZE - 1.2, bz + uz * (fallbackEdgeDist + 0.38))),
+  };
+}
+
 export function startPlayerZipline(
   state: WorldState,
   player: PlayerEntity,
@@ -37,7 +112,26 @@ export function startPlayerZipline(
 ): boolean {
   if (!state.unlockedGear.zipline_harness) return false;
   if (player.zipline) {
-    // Allow hopping off early if pressed again mid-ride
+    // Allow hopping off early if pressed again mid-ride; step clear if over endpoint footprint
+    const z = player.zipline;
+    const px = Math.floor(player.x);
+    const pz = Math.floor(player.z);
+    const underId = inBounds(px, pz) ? state.buildingGrid[tileIdx(px, pz)] : 0;
+    if (underId > 0 && (underId === z.fromId || underId === z.toId)) {
+      const b = state.buildings[underId];
+      if (b) {
+        const landing = resolveZiplineDismountPos(
+          state,
+          underId,
+          b.x + b.w * 0.5,
+          b.z + b.h * 0.5,
+          z.bx - z.ax,
+          z.bz - z.az
+        );
+        player.x = landing.x;
+        player.z = landing.z;
+      }
+    }
     player.zipline = null;
     return true;
   }
@@ -299,8 +393,6 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
       const segLen = Math.max(1, Math.hypot(z.bx - z.ax, z.bz - z.az));
       z.t += (ZIPLINE_SPEED * dt) / segLen;
       if (z.t >= 1) {
-        p.x = z.bx;
-        p.z = z.bz;
         // Auto-chain onto next connected pylon if strongly aligned (> 0.55 dot)!
         const travelDx = (z.bx - z.ax) / segLen;
         const travelDz = (z.bz - z.az) / segLen;
@@ -325,6 +417,8 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
           }
         }
         if (nextHop) {
+          p.x = z.bx;
+          p.z = z.bz;
           p.zipline = {
             fromId: z.toId,
             toId: nextHop.toId,
@@ -335,6 +429,17 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
             t: 0,
           };
         } else {
+          const landing = resolveZiplineDismountPos(
+            state,
+            z.toId,
+            z.bx,
+            z.bz,
+            travelDx,
+            travelDz
+          );
+          p.x = landing.x;
+          p.z = landing.z;
+          p.facing = Math.atan2(travelDx, travelDz);
           p.zipline = null;
         }
       } else {

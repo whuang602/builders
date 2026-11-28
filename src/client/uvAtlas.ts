@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 
 /**
- * Semantic cell IDs in the 2048x2048 `facility_atlas` (4x4 grid of 512x512 cells,
+ * Semantic cell IDs in the 4096x2048 `facility_atlas` (8x4 grid = 32 cells of 512x512,
  * each padded by a 24px edge-extruded mipmap gutter around a 464x464 inner UV frame).
  */
 export type FacilityAtlasCellId =
+  // Cols 0..3: Core Structural, Functional, Emissive & Chitin Cells
   | 'slate_armor'
   | 'louver_vent'
   | 'amber_casing'
@@ -20,7 +21,24 @@ export type FacilityAtlasCellId =
   | 'gold_quantum'
   | 'corruption_chitin'
   | 'corruption_magma'
-  | 'ferrium_bed';
+  | 'ferrium_bed'
+  // Cols 4..7: Opinionated Division Liveries, Graphic Rooftops & Supporting Trim Plates
+  | 'endfield_ivory'
+  | 'endfield_ivory_roof'
+  | 'foundry_corten'
+  | 'industrial_turbine_roof'
+  | 'cobalt_robotics'
+  | 'botanical_teal'
+  | 'highvolt_carbon'
+  | 'endfield_apron'
+  | 'ivory_clean_trim'
+  | 'corten_warm_plate'
+  | 'cobalt_clean_plate'
+  | 'teal_enamel_plate'
+  | 'carbon_stealth_plate'
+  | 'vermilion_hazard_trim'
+  | 'pioneer_expedition_weave'
+  | 'brass_instrument_trim';
 
 export interface UvRect {
   u0: number;
@@ -29,31 +47,53 @@ export interface UvRect {
   v1: number;
 }
 
-const ATLAS_SIZE = 2048;
+const ATLAS_W = 4096;
+const ATLAS_H = 2048;
 const CELL_SIZE = 512;
-const CELL_PAD = 26; // slightly inside 24px gutter so linear filtering never touches gutter edge
+const CELL_PAD = 26; // slightly inside 24px extruded gutter so linear/trilinear filtering never bleeds
 
 const CELL_GRID_COORDS: Record<FacilityAtlasCellId, readonly [number, number]> = {
-  // Row 0 (top of image)
+  // Cols 0..3
   slate_armor: [0, 0],
   louver_vent: [1, 0],
   amber_casing: [2, 0],
   hazard_bumper: [3, 0],
-  // Row 1
+
   roof_hatch: [0, 1],
   telemetry_screen: [1, 1],
   furnace_refractory: [2, 1],
   plinth_pad: [3, 1],
-  // Row 2
+
   bio_moss: [0, 2],
   steel_ribbing: [1, 2],
   copper_coils: [2, 2],
   aether_conduit: [3, 2],
-  // Row 3
+
   gold_quantum: [0, 3],
   corruption_chitin: [1, 3],
   corruption_magma: [2, 3],
   ferrium_bed: [3, 3],
+
+  // Cols 4..7 (Opinionated Division Liveries & Supporting Plates)
+  endfield_ivory: [4, 0],
+  endfield_ivory_roof: [5, 0],
+  foundry_corten: [6, 0],
+  industrial_turbine_roof: [7, 0],
+
+  cobalt_robotics: [4, 1],
+  botanical_teal: [5, 1],
+  highvolt_carbon: [6, 1],
+  endfield_apron: [7, 1],
+
+  ivory_clean_trim: [4, 2],
+  corten_warm_plate: [5, 2],
+  cobalt_clean_plate: [6, 2],
+  teal_enamel_plate: [7, 2],
+
+  carbon_stealth_plate: [4, 3],
+  vermilion_hazard_trim: [5, 3],
+  pioneer_expedition_weave: [6, 3],
+  brass_instrument_trim: [7, 3],
 };
 
 /**
@@ -62,10 +102,10 @@ const CELL_GRID_COORDS: Record<FacilityAtlasCellId, readonly [number, number]> =
  */
 export function getAtlasUvRect(cell: FacilityAtlasCellId): UvRect {
   const [col, row] = CELL_GRID_COORDS[cell];
-  const u0 = (col * CELL_SIZE + CELL_PAD) / ATLAS_SIZE;
-  const u1 = ((col + 1) * CELL_SIZE - CELL_PAD) / ATLAS_SIZE;
-  const v1 = 1.0 - (row * CELL_SIZE + CELL_PAD) / ATLAS_SIZE;
-  const v0 = 1.0 - ((row + 1) * CELL_SIZE - CELL_PAD) / ATLAS_SIZE;
+  const u0 = (col * CELL_SIZE + CELL_PAD) / ATLAS_W;
+  const u1 = ((col + 1) * CELL_SIZE - CELL_PAD) / ATLAS_W;
+  const v1 = 1.0 - (row * CELL_SIZE + CELL_PAD) / ATLAS_H;
+  const v0 = 1.0 - ((row + 1) * CELL_SIZE - CELL_PAD) / ATLAS_H;
   return { u0, v0, u1, v1 };
 }
 
@@ -88,9 +128,7 @@ export interface BoxFaceCells {
 
 /**
  * Creates a real-dimension `BoxGeometry(sx, sy, sz)` with explicit per-face UV mapping
- * into the `facility_atlas`. Each face's 4 vertices map right-side-up onto its semantic
- * panel cell (riveted armor, louvers, roof hatch, telemetry console, hazard bumper, etc.)
- * with zero non-uniform scale stretching!
+ * into the 32-cell `facility_atlas`.
  */
 export function createUvBoxGeometry(
   sx: number,
@@ -103,12 +141,6 @@ export function createUvBoxGeometry(
   const spec: BoxFaceCells = typeof faces === 'string' ? { all: faces } : faces;
   const fallback: FacilityAtlasCellId = spec.all ?? 'slate_armor';
 
-  // Three.js BoxGeometry face order: 0:+X (px), 1:-X (nx), 2:+Y (py), 3:-Y (ny), 4:+Z (pz), 5:-Z (nz)
-  // Within each face, BoxGeometry emits 4 vertices in order:
-  //   0: (left, top)   -> (u0, v1)
-  //   1: (right, top)  -> (u1, v1)
-  //   2: (left, bot)   -> (u0, v0)
-  //   3: (right, bot)  -> (u1, v0)
   const faceOrder: FacilityAtlasCellId[] = [
     spec.px ?? fallback,
     spec.nx ?? fallback,
@@ -123,14 +155,12 @@ export function createUvBoxGeometry(
     const { u0, v0, u1, v1 } = getAtlasUvRect(faceOrder[f]);
     const base = f * 4;
     if (f === 2 && rotateTopQuarterTurns !== 0) {
-      const corners: Array<[number, number]> = [
+      const ring: Array<[number, number]> = [
         [u0, v1],
         [u1, v1],
-        [u0, v0],
         [u1, v0],
+        [u0, v0],
       ];
-      // Rotate top cap UVs if desired
-      const ring: Array<[number, number]> = [corners[0], corners[1], corners[3], corners[2]];
       const shift = ((rotateTopQuarterTurns % 4) + 4) % 4;
       const r0 = ring[(0 + shift) % 4];
       const r1 = ring[(1 + shift) % 4];
@@ -144,7 +174,7 @@ export function createUvBoxGeometry(
       uvAttr.setXY(base + 0, u0, v1);
       uvAttr.setXY(base + 1, u1, v1);
       uvAttr.setXY(base + 2, u0, v0);
-      uvAttr.setXY(base + 3, v0 === v0 ? u1 : u1, v0);
+      uvAttr.setXY(base + 3, u1, v0);
     }
   }
   uvAttr.needsUpdate = true;
@@ -153,8 +183,7 @@ export function createUvBoxGeometry(
 
 /**
  * Creates a cylinder or octagonal prism (`radialSegments = 8`) with side UVs wrapped into
- * `sideCell` (optionally split into `circumferencePanels` clean bays around the perimeter so
- * louvers/armor plates aren't stretched 6:1 horizontally!) and top/bottom caps mapped into `capCell`.
+ * `sideCell` (folded symmetrically into `circumferencePanels` bays) and caps mapped into `capCell`.
  */
 export function createUvCylinderGeometry(
   radiusTop: number,
@@ -175,7 +204,6 @@ export function createUvCylinderGeometry(
     openEnded
   );
   const uvAttr = geo.getAttribute('uv') as THREE.BufferAttribute;
-  const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
   const normAttr = geo.getAttribute('normal') as THREE.BufferAttribute;
 
   const sideRect = getAtlasUvRect(sideCell);
@@ -193,23 +221,19 @@ export function createUvCylinderGeometry(
     const rawV = uvAttr.getY(i);
 
     if (!openEnded && Math.abs(ny) > 0.85) {
-      // Cap vertex: rawU, rawV already in [0..1] planar disk
       const cu = capRect.u0 + THREE.MathUtils.clamp(rawU, 0, 1) * capSpanU;
       const cv = capRect.v0 + THREE.MathUtils.clamp(rawV, 0, 1) * capSpanV;
       uvAttr.setXY(i, cu, cv);
     } else {
-      // Torso/wall vertex: fold rawU into `panels` symmetric mirrored segments so seams match!
       const scaled = rawU * panels;
       const segIdx = Math.floor(scaled);
       let frac = scaled - segIdx;
       if (segIdx % 2 === 1) frac = 1.0 - frac;
-      // Avoid exact 1.0 wrap edge when rawU === 1.0
       if (rawU >= 0.9999) {
         frac = panels % 2 === 1 ? 1.0 : 0.0;
       }
       const su = sideRect.u0 + THREE.MathUtils.clamp(frac, 0, 1) * sideSpanU;
       const sv = sideRect.v0 + THREE.MathUtils.clamp(rawV, 0, 1) * sideSpanV;
-      void posAttr;
       uvAttr.setXY(i, su, sv);
     }
   }
@@ -235,7 +259,9 @@ export function remapGeometryToAtlasCell<T extends THREE.BufferGeometry>(
 
   if (!uvAttr || useBoxProjection) {
     geo.computeBoundingBox();
-    const bb = geo.boundingBox ?? new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5));
+    const bb =
+      geo.boundingBox ??
+      new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5));
     const size = new THREE.Vector3();
     bb.getSize(size);
     const sx = Math.max(1e-4, size.x);
@@ -279,7 +305,7 @@ export function remapGeometryToAtlasCell<T extends THREE.BufferGeometry>(
   }
 
   for (let i = 0; i < uvAttr.count; i++) {
-    const rawU = THREE.MathUtils. euclideanModulo(uvAttr.getX(i), 1.00001);
+    const rawU = THREE.MathUtils.euclideanModulo(uvAttr.getX(i), 1.00001);
     const rawV = THREE.MathUtils.euclideanModulo(uvAttr.getY(i), 1.00001);
     uvAttr.setXY(
       i,
@@ -291,13 +317,6 @@ export function remapGeometryToAtlasCell<T extends THREE.BufferGeometry>(
   return geo;
 }
 
-/**
- * Biome 2x2 toroidal-padded atlas metadata (2048x2048 with 64px wrap border -> innerSpan = 896/2048 = 0.4375;
- * 1024x1024 overlay atlas with 32px wrap border -> innerSpan = 448/1024 = 0.4375!).
- * Notice BOTH atlases have exact same normalized constants:
- *   padNorm = 64 / 2048 = 32 / 1024 = 0.03125
- *   innerSpan = 896 / 2048 = 448 / 1024 = 0.4375!
- */
 export const TOROIDAL_ATLAS_INNER_SPAN = 0.4375;
 export const TOROIDAL_QUAD_ORIGINS = {
   /** Top-Left (0, 0) in flipY=true UV space */

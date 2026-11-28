@@ -1,17 +1,24 @@
 import * as THREE from 'three';
 
 export interface WorldTextureSet {
-  // Structured 2048x2048 16-Cell Facility & Creature PBR Texture Atlas
+  // Structured 4096x2048 32-Cell Opinionated Division Livery, Facility & Creature PBR Texture Atlas
   facilityAtlasAlbedo: THREE.Texture;
   facilityAtlasBump: THREE.Texture;
   facilityAtlasRoughness: THREE.Texture;
   facilityAtlasEmissive: THREE.Texture;
 
-  // Structured 2048x2048 2x2 Toroidal-Padded Biome & Cliff Strata Texture Atlas
+  // Structured 2048x2048 2x2 Toroidal-Padded Active Geological Feature Biome Atlas
+  // (topLeft: Basin Cobble/Moss, topRight: Canyon Terracotta Rock, bottomLeft: Ridge Aether Veins, bottomRight: Cliff Strata)
   biomeAtlasAlbedo: THREE.Texture;
   biomeAtlasBump: THREE.Texture;
 
-  // Structured 1024x1024 2x2 Toroidal-Padded Overlay Biome Atlas (Pad, BioMoss, Ferrium, Corruption)
+  // Structured 2048x2048 2x2 Toroidal-Padded Calm Negative-Space Macro-Biome Atlas
+  // (topLeft: Smooth Volcanic Silt, topRight: Broad Basalt Flagstones, bottomLeft: Canyon Golden Sand Drift, bottomRight: Dark Frosted Ridge Slate)
+  calmBiomeAtlasAlbedo: THREE.Texture;
+  calmBiomeAtlasBump: THREE.Texture;
+
+  // Structured 1024x1024 2x2 Toroidal-Padded Overlay Biome Atlas
+  // (topLeft: Endfield Architectural Apron, topRight: BioMoss, bottomLeft: Ferrium Bed, bottomRight: Corruption Crust)
   overlayAtlasAlbedo: THREE.Texture;
   overlayAtlasBump: THREE.Texture;
 
@@ -79,7 +86,6 @@ export function getWorldTextures(): WorldTextureSet {
   const loader = canLoadDom ? new THREE.TextureLoader() : null;
 
   cachedTextures = {
-    // ClampToEdge PBR Atlases (UV-mapped via src/client/uvAtlas.ts!)
     facilityAtlasAlbedo: loadTextureAsset(loader, 'atlases/facility_atlas_albedo.jpg', true, THREE.ClampToEdgeWrapping),
     facilityAtlasBump: loadTextureAsset(loader, 'atlases/facility_atlas_bump.jpg', false, THREE.ClampToEdgeWrapping),
     facilityAtlasRoughness: loadTextureAsset(loader, 'atlases/facility_atlas_roughness.jpg', false, THREE.ClampToEdgeWrapping),
@@ -88,10 +94,12 @@ export function getWorldTextures(): WorldTextureSet {
     biomeAtlasAlbedo: loadTextureAsset(loader, 'atlases/biome_atlas_albedo.jpg', true, THREE.ClampToEdgeWrapping),
     biomeAtlasBump: loadTextureAsset(loader, 'atlases/biome_atlas_bump.jpg', false, THREE.ClampToEdgeWrapping),
 
+    calmBiomeAtlasAlbedo: loadTextureAsset(loader, 'atlases/calm_biome_atlas_albedo.jpg', true, THREE.ClampToEdgeWrapping),
+    calmBiomeAtlasBump: loadTextureAsset(loader, 'atlases/calm_biome_atlas_bump.jpg', false, THREE.ClampToEdgeWrapping),
+
     overlayAtlasAlbedo: loadTextureAsset(loader, 'atlases/overlay_biome_atlas_albedo.jpg', true, THREE.ClampToEdgeWrapping),
     overlayAtlasBump: loadTextureAsset(loader, 'atlases/overlay_biome_atlas_bump.jpg', false, THREE.ClampToEdgeWrapping),
 
-    // Scrolling belt strip + seamless fallback tiles
     beltTread: loadTextureAsset(loader, 'belt_tread.jpg', true, THREE.RepeatWrapping, 1, 1),
     beltTreadBump: loadTextureAsset(loader, 'belt_tread_bump.jpg', false, THREE.RepeatWrapping, 1, 1),
     terrainBasin: loadTextureAsset(loader, 'terrain_basin.jpg', true, THREE.RepeatWrapping),
