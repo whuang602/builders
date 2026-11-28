@@ -6,7 +6,7 @@ import {
   tileIdx,
 } from './constants.ts';
 import { placeSolidBuilding, removeBuilding, removeGhost } from './mapGen.ts';
-import { BUILDINGS } from './registry.ts';
+import { BUILDINGS, getToolLevel } from './registry.ts';
 import type { GhostEntity, ItemId, WorldState } from './types.ts';
 
 export function canAffordCost(
@@ -86,10 +86,17 @@ function finalizeGhost(state: WorldState, g: GhostEntity): void {
 export function tickDrones(state: WorldState, dt: number): void {
   const ghostList = Object.values(state.ghosts);
   const mk2 = state.unlockedGear.build_drone_mk2;
-  const buildRate = mk2 ? DRONE_MK2_BUILD_RATE : DRONE_BASE_BUILD_RATE;
-  const playerRadius = mk2 ? PLAYER_MK2_DRONE_RADIUS : PLAYER_DRONE_RADIUS;
+  const fabLvl = getToolLevel(state, 'fabricator');
+  const bpLvl = getToolLevel(state, 'blueprint');
+
+  const fabSpeedMult = fabLvl === 4 ? 2.25 : fabLvl === 3 ? 1.75 : fabLvl === 2 ? 1.35 : 1.0;
+  const fabReachBonus = fabLvl === 4 ? 10 : fabLvl === 3 ? 6 : fabLvl === 2 ? 3 : 0;
+  const bpStampMult = bpLvl === 4 ? 2.1 : bpLvl === 3 ? 1.65 : bpLvl === 2 ? 1.3 : 1.0;
+
+  const buildRate = (mk2 ? DRONE_MK2_BUILD_RATE : DRONE_BASE_BUILD_RATE) * fabSpeedMult;
+  const playerRadius = (mk2 ? PLAYER_MK2_DRONE_RADIUS : PLAYER_DRONE_RADIUS) + fabReachBonus;
   const playerRadius2 = playerRadius * playerRadius;
-  const repairRateHpPerSec = mk2 ? 56 : 28;
+  const repairRateHpPerSec = (mk2 ? 56 : 28) * fabSpeedMult;
 
   const workedThisTick = new Set<number>();
   const repairedBuildings = new Set<number>();
@@ -117,8 +124,9 @@ export function tickDrones(state: WorldState, dt: number): void {
     if (best) {
       p.droneTargetGhostId = best.id;
       workedThisTick.add(best.id);
-      const speedMult = best.type === 'belt' ? 3.2 : best.type === 'anchor_core' ? 1.85 : 1.35;
-      best.buildProgress += buildRate * speedMult * dt;
+      const typeMult = best.type === 'belt' ? 3.2 : best.type === 'anchor_core' ? 1.85 : 1.35;
+      const stampMult = best.fromBlueprint ? bpStampMult : 1.0;
+      best.buildProgress += buildRate * typeMult * stampMult * dt;
       if (best.buildProgress >= 1) {
         finalizeGhost(state, best);
         p.droneTargetGhostId = null;
@@ -157,7 +165,8 @@ export function tickDrones(state: WorldState, dt: number): void {
   }
 
   // 2. Base AIC Grid Drones (auto-construct Ghosts & auto-repair damaged structures inside powered coverage)
-  const maxGridDrones = mk2 ? 6 : 3;
+  const baseGridCount = fabLvl === 4 ? 9 : fabLvl === 3 ? 6 : fabLvl === 2 ? 4 : 3;
+  const maxGridDrones = mk2 ? baseGridCount + 3 : baseGridCount;
   let usedGridDrones = 0;
 
   for (const g of ghostList) {
@@ -181,8 +190,9 @@ export function tickDrones(state: WorldState, dt: number): void {
     if (g.type !== 'anchor_core') {
       usedGridDrones++;
     }
-    const speedMult = g.type === 'anchor_core' ? 1.85 : bestSpeedForType(g.type);
-    g.buildProgress += buildRate * speedMult * dt;
+    const typeMult = g.type === 'anchor_core' ? 1.85 : bestSpeedForType(g.type);
+    const stampMult = g.fromBlueprint ? bpStampMult : 1.0;
+    g.buildProgress += buildRate * typeMult * stampMult * dt;
     if (g.buildProgress >= 1) {
       finalizeGhost(state, g);
     }

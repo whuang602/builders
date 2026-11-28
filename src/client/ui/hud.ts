@@ -7,11 +7,15 @@ import {
   isRecipeUnlocked,
 } from '../../shared/mapGen.ts';
 import {
+  ALL_CORE_TOOL_IDS,
   ALL_ITEM_IDS,
   ARMORY_GEAR,
   BUILDINGS,
   CONTRACTS,
+  CORE_TOOL_RESEARCH,
+  getToolLevel,
   ITEMS,
+  MAX_TOOL_LEVEL,
   RECIPES,
   type BuildingDef,
   type ContractDef,
@@ -20,11 +24,13 @@ import type {
   BuildingEntity,
   BuildingType,
   ContractId,
+  CoreToolId,
   Dir,
   GearId,
   ItemId,
   MachineStatus,
   RecipeId,
+  ToolLevel,
   WorldState,
 } from '../../shared/types.ts';
 import { sfx } from '../audioSynth.ts';
@@ -140,6 +146,17 @@ function quickbarThumbId(entry: QuickbarEntry): ThumbnailId {
       return 'tool:copy_bp';
     default:
       return `building:${entry}`;
+  }
+}
+
+function quickbarToolId(entry: 'inspect' | 'demolish' | 'copy_bp'): CoreToolId {
+  switch (entry) {
+    case 'inspect':
+      return 'scanner';
+    case 'demolish':
+      return 'deconstructor';
+    case 'copy_bp':
+      return 'blueprint';
   }
 }
 
@@ -281,6 +298,9 @@ export class HudController {
   private readonly pollutionReadoutEl: HTMLElement | null;
   private readonly pollutionNumbersEl: HTMLElement | null;
   private readonly pollutionMeterFillEl: HTMLElement | null;
+  private readonly researchReadoutEl: HTMLElement | null;
+  private readonly researchNumbersEl: HTMLElement | null;
+  private readonly researchMeterFillEl: HTMLElement | null;
   private readonly cameraBadgeEl: HTMLElement;
   private readonly btnToggleBotEl: HTMLButtonElement;
   private readonly btnCopyRoomEl: HTMLButtonElement;
@@ -308,6 +328,7 @@ export class HudController {
   private lastInvOpen = false;
   private lastInvTab: InventoryTabId = 'kits';
   private lastInvBodySig = '';
+  private prevToolLevels: Record<CoreToolId, ToolLevel> | null = null;
 
   private hoveredInventoryEntry: QuickbarEntry | null = null;
 
@@ -334,6 +355,9 @@ export class HudController {
     this.pollutionReadoutEl = document.getElementById('pollution-readout');
     this.pollutionNumbersEl = document.getElementById('pollution-numbers');
     this.pollutionMeterFillEl = document.getElementById('pollution-meter-fill');
+    this.researchReadoutEl = document.getElementById('research-readout');
+    this.researchNumbersEl = document.getElementById('research-numbers');
+    this.researchMeterFillEl = document.getElementById('research-meter-fill');
     this.cameraBadgeEl = this.mustEl('camera-mode-badge');
     this.btnToggleBotEl = this.mustEl('btn-toggle-bot') as HTMLButtonElement;
     this.btnCopyRoomEl = this.mustEl('btn-copy-room') as HTMLButtonElement;
@@ -374,6 +398,28 @@ export class HudController {
 
     if (this.tools.inventoryOpen && !areThumbnailsBaked()) {
       bakeInventoryThumbnails();
+    }
+
+    if (state.toolLevels) {
+      if (this.prevToolLevels) {
+        for (const tid of ALL_CORE_TOOL_IDS) {
+          const cur = getToolLevel(state, tid);
+          if (cur > this.prevToolLevels[tid]) {
+            const def = CORE_TOOL_RESEARCH[tid];
+            const tierSpec = def.tiers[cur];
+            this.pushMilestoneToast(
+              `Research Complete: ${def.name} Lv.${cur} — ${tierSpec.title}!`
+            );
+            sfx.playPlaceGhost();
+          }
+        }
+      }
+      this.prevToolLevels = {
+        scanner: getToolLevel(state, 'scanner'),
+        deconstructor: getToolLevel(state, 'deconstructor'),
+        blueprint: getToolLevel(state, 'blueprint'),
+        fabricator: getToolLevel(state, 'fabricator'),
+      };
     }
 
     this.tickToasts();
@@ -450,6 +496,16 @@ export class HudController {
           ? 'Power Coverage Overlay: ON [P]'
           : 'Power Coverage Overlay: OFF [P]'
       );
+    });
+
+    this.researchReadoutEl?.addEventListener('click', () => {
+      if (this.tools.inventoryOpen && this.tools.inventoryTab === 'research') {
+        this.tools.inventoryOpen = false;
+      } else {
+        this.tools.inventoryTab = 'research';
+        this.tools.inventoryOpen = true;
+      }
+      sfx.playPlaceGhost();
     });
 
     this.cameraBadgeEl.addEventListener('click', () => {
@@ -672,6 +728,30 @@ export class HudController {
           gearId,
         });
         sfx.playPlaceGhost();
+        return;
+      }
+
+      if (action === 'start-tool-research') {
+        const btn = target as HTMLButtonElement;
+        if (btn.disabled) return;
+        const toolId = btn.dataset.toolId as CoreToolId | undefined;
+        if (!toolId) return;
+        this.net.send({
+          type: 'start_tool_research',
+          playerId: this.net.playerId,
+          toolId,
+        });
+        sfx.playPlaceGhost();
+        return;
+      }
+
+      if (action === 'cancel-tool-research') {
+        this.net.send({
+          type: 'cancel_tool_research',
+          playerId: this.net.playerId,
+        });
+        sfx.playDemolish();
+        this.pushMilestoneToast('Tool Research canceled — 100% materials refunded to Depot');
         return;
       }
 
@@ -970,11 +1050,15 @@ export class HudController {
     const load = Math.round(state.powerStats.consumedKw);
     const pollPct = Math.max(0, Math.min(100, Math.round(state.pollutionLevel ?? 0)));
     const pollRate = Math.round(state.pollutionRate ?? 0);
+    const activeRes = state.activeResearch ?? null;
+    const resPct = activeRes ? Math.max(2, Math.min(100, Math.round(activeRes.progress * 100))) : 0;
+    const toolSum = ALL_CORE_TOOL_IDS.reduce((sum, id) => sum + getToolLevel(state, id), 0);
+    const resOpen = this.tools.inventoryOpen && this.tools.inventoryTab === 'research';
     const isArch = this.tools.cameraMode === 'architect';
     const botActive = Object.values(state.players).some((p) => p.isBot);
     const roomCode = state.roomCode || this.net.roomCode;
 
-    const sig = `${gen}:${load}:${pollPct}:${pollRate}:${this.tools.showPowerOverlay ? 1 : 0}:${isArch ? 1 : 0}:${botActive ? 1 : 0}:${roomCode}`;
+    const sig = `${gen}:${load}:${pollPct}:${pollRate}:${activeRes ? `${activeRes.toolId}:${activeRes.targetLevel}:${resPct}` : 'idle'}:${toolSum}:${resOpen ? 1 : 0}:${this.tools.showPowerOverlay ? 1 : 0}:${isArch ? 1 : 0}:${botActive ? 1 : 0}:${roomCode}`;
     if (sig === this.lastStatusSig) return;
     this.lastStatusSig = sig;
 
@@ -1007,6 +1091,29 @@ export class HudController {
       this.pollutionMeterFillEl.style.width = `${pollPct}%`;
       this.pollutionMeterFillEl.style.background = smogColor;
       this.pollutionReadoutEl.title = `Industrial Smog: ${pollPct}% (${rateLabel}) — 100% triggers a Biter Raid! Bio-Greenhouses scrub -11/m.`;
+    }
+
+    if (this.researchNumbersEl && this.researchMeterFillEl && this.researchReadoutEl) {
+      this.researchReadoutEl.classList.toggle('overlay-active', resOpen);
+      if (activeRes) {
+        const def = CORE_TOOL_RESEARCH[activeRes.toolId];
+        this.researchNumbersEl.textContent = `Lv.${activeRes.targetLevel} ${resPct}%`;
+        this.researchNumbersEl.style.color = 'var(--signal-amber)';
+        this.researchMeterFillEl.style.width = `${resPct}%`;
+        this.researchMeterFillEl.style.background = 'var(--signal-amber)';
+        this.researchReadoutEl.title = `Researching ${def.name} Lv.${activeRes.targetLevel} (${resPct}%) — Click or press [T]`;
+      } else {
+        const upgradesDone = toolSum - ALL_CORE_TOOL_IDS.length;
+        const maxUpgrades = ALL_CORE_TOOL_IDS.length * (MAX_TOOL_LEVEL - 1);
+        const donePct = Math.round((upgradesDone / maxUpgrades) * 100);
+        this.researchNumbersEl.textContent =
+          upgradesDone >= maxUpgrades ? 'MAX [T]' : `${upgradesDone}/${maxUpgrades} [T]`;
+        this.researchNumbersEl.style.color =
+          upgradesDone > 0 ? 'var(--signal-cyan)' : 'var(--text-secondary)';
+        this.researchMeterFillEl.style.width = `${donePct}%`;
+        this.researchMeterFillEl.style.background = 'var(--signal-cyan)';
+        this.researchReadoutEl.title = `Core Tool Research Lab (${upgradesDone}/${maxUpgrades} upgrades) — Click or press [T]`;
+      }
     }
 
     this.cameraBadgeEl.textContent = isArch ? 'Map View [Tab]' : 'Engineer [Tab]';
@@ -1318,7 +1425,7 @@ export class HudController {
       const entry = this.tools.quickbar[i] ?? null;
       if (!entry) return 'empty';
       if (entry === 'inspect' || entry === 'demolish' || entry === 'copy_bp') {
-        return entry;
+        return `${entry}:L${getToolLevel(state, quickbarToolId(entry))}`;
       }
       const unlocked = isBuildingUnlocked(state, entry) ? 1 : 0;
       const count = computeCraftableCount(state, entry);
@@ -1365,6 +1472,10 @@ export class HudController {
               ? 'is-zero'
               : '';
         qtyBadge = `<span class="qbelt-qty tabular ${qtyClass}">&times;${count}</span>`;
+      } else {
+        const toolLvl = getToolLevel(state, quickbarToolId(entry));
+        const lvlClass = toolLvl > 1 ? 'is-ready' : '';
+        qtyBadge = `<span class="qbelt-qty tabular ${lvlClass}">Lv.${toolLvl}</span>`;
       }
 
       const rotBadge =
@@ -1450,6 +1561,8 @@ export class HudController {
 
     if (tab === 'kits') {
       this.renderKitsTab(state);
+    } else if (tab === 'research') {
+      this.renderResearchTab(state);
     } else if (tab === 'materials') {
       this.renderMaterialsTab(state);
     } else if (tab === 'armory') {
@@ -1470,8 +1583,9 @@ export class HudController {
       .map((t) => `${t}:${computeCraftableCount(state, t)}`)
       .join(',');
     const stockSig = ALL_ITEM_IDS.map((id) => state.depot[id] ?? 0).join(',');
+    const toolLvlsSig = ALL_CORE_TOOL_IDS.map((id) => getToolLevel(state, id)).join(',');
 
-    const sig = `kits|${this.iconStateToken()}|${pacDeployed ? 1 : 0}|${qbSig}|${activeSig}|${countsSig}|${stockSig}`;
+    const sig = `kits|${this.iconStateToken()}|${pacDeployed ? 1 : 0}|${qbSig}|${activeSig}|${countsSig}|${stockSig}|${toolLvlsSig}`;
     if (sig === this.lastInvBodySig) return;
     this.lastInvBodySig = sig;
 
@@ -1480,6 +1594,9 @@ export class HudController {
       const slotBadge =
         slotIdx !== -1 ? `<span class="kit-slot-pill">[${slotIdx + 1}]</span>` : '';
       const equipped = this.isEntryActive(tool.entry) ? 'is-equipped' : '';
+      const tid = quickbarToolId(tool.entry);
+      const lvl = getToolLevel(state, tid);
+      const curSpec = CORE_TOOL_RESEARCH[tid].tiers[lvl];
       return `
         <button
           type="button"
@@ -1491,9 +1608,9 @@ export class HudController {
           <div class="kit-info">
             <div class="kit-top-row">
               <span class="kit-title-group">${slotBadge}<span class="kit-name">${escapeHtml(tool.name)}</span></span>
-              <span class="kit-dim-badge">${escapeHtml(tool.badge)}</span>
+              <span class="kit-dim-badge tabular">Lv.${lvl} &middot; ${escapeHtml(tool.badge)}</span>
             </div>
-            <div class="kit-desc">${escapeHtml(tool.summary)}</div>
+            <div class="kit-desc">${escapeHtml(curSpec.statSummary)}</div>
           </div>
         </button>
       `;
@@ -1547,7 +1664,7 @@ export class HudController {
     this.inventoryBodyEl.innerHTML = `
       <section>
         <div class="inv-section-title">
-          <span>ENGINEER FIELD TOOLS</span>
+          <span>ENGINEER FIELD TOOLS (LEVEL UP IN [T] LAB)</span>
           <span>Hover + [1–8] Bind Toolbelt</span>
         </div>
         <div class="kits-grid">${toolCardsHtml}</div>
@@ -1558,6 +1675,176 @@ export class HudController {
           <span>Click to Equip &amp; Place</span>
         </div>
         <div class="kits-grid">${kitCardsHtml}</div>
+      </section>
+    `;
+  }
+
+  private renderResearchTab(state: WorldState): void {
+    const hubBuilt = hasAnchorCoreDeployedOrQueued(state, false);
+    const activeRes = state.activeResearch ?? null;
+    const resPct = activeRes ? Math.max(1, Math.min(100, Math.round(activeRes.progress * 100))) : 0;
+    const satBonus = state.outpostReclaimed ? 1.35 : 1.0;
+    const labSpeedPct = hubBuilt
+      ? Math.round(
+          (state.powerStats.consumedKw <= 0 ? 1 : state.powerStats.satisfaction) * satBonus * 100
+        )
+      : 0;
+    const toolSig = ALL_CORE_TOOL_IDS.map((id) => `${id}:${getToolLevel(state, id)}`).join(',');
+    const stockSig = ALL_ITEM_IDS.map((id) => state.depot[id] ?? 0).join(',');
+
+    const sig = `res|${this.iconStateToken()}|t:${state.techTier}|hub:${hubBuilt ? 1 : 0}|spd:${labSpeedPct}|act:${activeRes ? `${activeRes.toolId}:${activeRes.targetLevel}:${resPct}` : 'none'}|${toolSig}|${stockSig}`;
+    if (sig === this.lastInvBodySig) return;
+    this.lastInvBodySig = sig;
+
+    let bannerHtml = '';
+    if (!hubBuilt) {
+      bannerHtml = `
+        <div class="research-lab-banner is-offline">
+          <div class="research-banner-left">
+            ${renderTexturedIconHtml('building:anchor_core', 42, 'Command Hub')}
+            <div>
+              <div class="research-banner-kicker">COMMAND HUB LAB &middot; OFFLINE</div>
+              <div class="research-banner-title">Deploy your 4&times;4 Command Hub [1] to bring the Core Tool Lab online</div>
+            </div>
+          </div>
+        </div>
+      `;
+    } else if (activeRes) {
+      const rDef = CORE_TOOL_RESEARCH[activeRes.toolId];
+      const rSpec = rDef.tiers[activeRes.targetLevel];
+      const effSpeed = Math.max(0.15, labSpeedPct / 100);
+      const remSec = Math.max(
+        1,
+        Math.ceil(((1 - activeRes.progress) * activeRes.duration) / effSpeed)
+      );
+      bannerHtml = `
+        <div class="research-lab-banner is-active">
+          <div class="research-banner-top">
+            <div class="research-banner-left">
+              ${renderTexturedIconHtml(rDef.thumbId, 44, rDef.name)}
+              <div>
+                <div class="research-banner-kicker">ACTIVE LAB RESEARCH &middot; ${labSpeedPct}% LAB SPEED${state.outpostReclaimed ? ' (+35% OUTPOST)' : ''}</div>
+                <div class="research-banner-title">${escapeHtml(rDef.name)} &rarr; Lv.${activeRes.targetLevel}: ${escapeHtml(rSpec.title)}</div>
+              </div>
+            </div>
+            <div class="research-banner-actions">
+              <strong class="tabular research-eta-tag">${resPct}% &middot; ~${remSec}s</strong>
+              <button type="button" class="hud-btn subtle" data-action="cancel-tool-research">Cancel (Refund)</button>
+            </div>
+          </div>
+          <div class="research-progress-track"><div class="research-progress-fill" style="width:${resPct}%"></div></div>
+        </div>
+      `;
+    } else {
+      bannerHtml = `
+        <div class="research-lab-banner">
+          <div class="research-banner-left">
+            ${renderTexturedIconHtml('building:anchor_core', 40, 'Command Hub Lab')}
+            <div>
+              <div class="research-banner-kicker">COMMAND HUB LAB &middot; READY (${labSpeedPct}% POWER EFFICIENCY${state.outpostReclaimed ? ' &middot; +35% OUTPOST LINKED' : ''})</div>
+              <div class="research-banner-title">Select a Core Tool upgrade below — Research runs automatically on your factory grid</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    const cardsHtml = ALL_CORE_TOOL_IDS.map((toolId) => {
+      const def = CORE_TOOL_RESEARCH[toolId];
+      const curLvl = getToolLevel(state, toolId);
+      const curSpec = def.tiers[curLvl];
+      const isMax = curLvl >= MAX_TOOL_LEVEL;
+      const isThisActive = activeRes?.toolId === toolId;
+
+      const pipsHtml = ([1, 2, 3, 4] as const)
+        .map((lvl) => {
+          const cls =
+            lvl <= curLvl
+              ? 'filled'
+              : isThisActive && activeRes?.targetLevel === lvl
+                ? 'researching'
+                : '';
+          return `<span class="tool-lvl-pip ${cls}"></span>`;
+        })
+        .join('');
+
+      let upgradeSectionHtml = '';
+      if (isMax) {
+        upgradeSectionHtml = `
+          <div class="tool-next-box is-max">
+            <span class="badge-owned">MAX LEVEL &middot; ${escapeHtml(curSpec.title)}</span>
+            <p class="gear-desc">${escapeHtml(curSpec.perkText)}</p>
+          </div>
+        `;
+      } else {
+        const nextLvl = (curLvl + 1) as ToolLevel;
+        const nextSpec = def.tiers[nextLvl];
+        const tierLocked = nextSpec.unlockTier > state.techTier;
+        const affordable = canAffordCost(state.depot, nextSpec.cost);
+
+        let ctaHtml = '';
+        if (!hubBuilt) {
+          ctaHtml = '<span class="badge-locked">Deploy Hub First</span>';
+        } else if (tierLocked) {
+          ctaHtml = `<span class="badge-locked">Unlocks Tier ${nextSpec.unlockTier}</span>`;
+        } else if (isThisActive) {
+          ctaHtml = `<span class="badge-owned tabular">RESEARCHING ${resPct}%</span>`;
+        } else {
+          const canStart = affordable && !activeRes;
+          const btnLabel = activeRes
+            ? 'Lab Busy'
+            : `Research Lv.${nextLvl} (${nextSpec.researchTime}s)`;
+          ctaHtml = `
+            <button
+              type="button"
+              class="hud-btn primary"
+              data-action="start-tool-research"
+              data-tool-id="${toolId}"
+              ${canStart ? '' : 'disabled'}
+            >
+              ${btnLabel}
+            </button>
+          `;
+        }
+
+        upgradeSectionHtml = `
+          <div class="tool-next-box">
+            <div class="tool-next-title">NEXT &middot; Lv.${nextLvl}: ${escapeHtml(nextSpec.title)}</div>
+            <p class="gear-desc">${escapeHtml(nextSpec.perkText)}</p>
+            <div class="gear-action-bar">
+              <div class="cost-chip-group">${renderTexturedCostChips(nextSpec.cost, tierLocked ? undefined : state.depot, 18, true)}</div>
+              ${ctaHtml}
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="gear-card-v2 tool-research-card ${isThisActive ? 'is-researching' : ''}">
+          <div class="gear-portrait">${renderTexturedIconHtml(def.thumbId, 64, def.name)}</div>
+          <div class="gear-body">
+            <div class="gear-head-row">
+              <span class="gear-title">${escapeHtml(def.name)}</span>
+              <span class="tool-lvl-group">
+                <span class="tool-lvl-pips">${pipsHtml}</span>
+                <span class="kit-dim-badge tabular">Lv.${curLvl}/${MAX_TOOL_LEVEL} &middot; ${escapeHtml(def.hotkeyHint)}</span>
+              </span>
+            </div>
+            <div class="tool-cur-stats tabular">ACTIVE: ${escapeHtml(curSpec.statSummary)}</div>
+            ${upgradeSectionHtml}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    this.inventoryBodyEl.innerHTML = `
+      <section>
+        ${bannerHtml}
+        <div class="inv-section-title">
+          <span>CORE ENGINEER TOOL UPGRADES (SHARED ACROSS SQUAD)</span>
+          <span>Powered by Command Hub Grid</span>
+        </div>
+        <div class="armory-grid">${cardsHtml}</div>
       </section>
     `;
   }

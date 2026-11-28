@@ -23,11 +23,19 @@ import {
   hasAnchorCoreDeployedOrQueued,
   isBuildingUnlocked,
   isRecipeUnlocked,
+  placeSolidBuilding,
   removeBuilding,
   removeGhost,
 } from './mapGen.ts';
 import { updatePowerNetwork } from './powerSystem.ts';
-import { ARMORY_GEAR, BUILDINGS, CONTRACTS } from './registry.ts';
+import {
+  ARMORY_GEAR,
+  BUILDINGS,
+  CONTRACTS,
+  CORE_TOOL_RESEARCH,
+  getToolLevel,
+  MAX_TOOL_LEVEL,
+} from './registry.ts';
 import type {
   BuildingType,
   Dir,
@@ -37,6 +45,7 @@ import type {
   PlayerEntity,
   RecipeId,
   SyncSnapshot,
+  ToolLevel,
   WorldState,
 } from './types.ts';
 
@@ -90,18 +99,46 @@ function enqueueGhost(
   z: number,
   dir: Dir,
   recipeId?: RecipeId,
-  filterItem?: ItemId | null
+  filterItem?: ItemId | null,
+  fromBlueprint = false
 ): boolean {
   if (!isBuildingUnlocked(state, buildingType)) return false;
 
   const def = BUILDINGS[buildingType];
+  const bpLvl = getToolLevel(state, 'blueprint');
+  const validRecipe =
+    recipeId && isRecipeUnlocked(state, recipeId)
+      ? recipeId
+      : defaultRecipeForBuilding(buildingType);
+
+  // Blueprint Lv.3+: Stamping over an existing same-type facility updates its dir, recipe & filter in place!
+  if (fromBlueprint && bpLvl >= 3 && inBounds(x, z)) {
+    const existingBId = state.buildingGrid[tileIdx(x, z)];
+    if (existingBId > 0) {
+      const existingB = state.buildings[existingBId];
+      if (existingB && existingB.type === buildingType && existingB.x === x && existingB.z === z) {
+        existingB.dir = dir;
+        if (validRecipe && (buildingType === 'refiner' || buildingType === 'assembler')) {
+          existingB.recipeId = validRecipe;
+        }
+        if (filterItem !== undefined && (buildingType === 'splitter' || buildingType === 'stash_port')) {
+          existingB.filterItem = filterItem;
+        }
+        return true;
+      }
+    }
+  }
+
   // If same-type belt already exists here, simply rotate its direction immediately!
-  if (def.w === 1 && def.h === 1) {
+  if (def.w === 1 && def.h === 1 && inBounds(x, z)) {
     const existingBId = state.buildingGrid[tileIdx(x, z)];
     if (existingBId > 0) {
       const existingB = state.buildings[existingBId];
       if (existingB && existingB.type === buildingType) {
         existingB.dir = dir;
+        if (filterItem !== undefined && (buildingType === 'splitter' || buildingType === 'stash_port')) {
+          existingB.filterItem = filterItem;
+        }
         return true;
       }
     }
@@ -122,10 +159,26 @@ function enqueueGhost(
   });
   if (!check.ok) return false;
 
-  const validRecipe =
-    recipeId && isRecipeUnlocked(state, recipeId)
-      ? recipeId
-      : defaultRecipeForBuilding(buildingType);
+  // Blueprint Lv.4: Instant Powered Belt/Splitter Nanoforge Stamp!
+  const isLogistics =
+    buildingType === 'belt' ||
+    buildingType === 'splitter' ||
+    buildingType === 'merger' ||
+    buildingType === 'belt_bridge';
+  if (
+    fromBlueprint &&
+    bpLvl >= 4 &&
+    isLogistics &&
+    state.powerGrid[tileIdx(x, z)] === 1 &&
+    canAffordCost(state.depot, def.cost)
+  ) {
+    const prevId = state.buildingGrid[tileIdx(x, z)];
+    if (prevId > 0) removeBuilding(state, prevId, true);
+    deductCost(state.depot, def.cost);
+    placeSolidBuilding(state, buildingType, x, z, dir, validRecipe, filterItem ?? null);
+    state.events.push({ kind: 'weld', x: x + 0.5, z: z + 0.5, color: player.color });
+    return true;
+  }
 
   const id = state.nextEntityId++;
   const ghost: GhostEntity = {
@@ -138,6 +191,7 @@ function enqueueGhost(
     dir,
     recipeId: validRecipe,
     filterItem: filterItem ?? null,
+    fromBlueprint,
     placedBy: player.id,
     placedByColor: player.color,
     buildProgress: 0,
@@ -150,6 +204,10 @@ function enqueueGhost(
     }
   }
   return true;
+}
+
+function inBounds(x: number, z: number): boolean {
+  return x >= 0 && z >= 0 && x < MAP_SIZE && z < MAP_SIZE;
 }
 
 export function applyCommand(state: WorldState, cmd: GameCommand): void {
@@ -185,7 +243,8 @@ export function applyCommand(state: WorldState, cmd: GameCommand): void {
         cmd.z,
         cmd.dir,
         cmd.recipeId,
-        cmd.filterItem
+        cmd.filterItem,
+        false
       );
       break;
     }
@@ -208,23 +267,33 @@ export function applyCommand(state: WorldState, cmd: GameCommand): void {
           cmd.z + rdz,
           bDir,
           entry.recipeId,
-          entry.filterItem
+          entry.filterItem,
+          true
         );
       }
       break;
     }
 
     case 'demolish': {
-      if (cmd.x < 0 || cmd.z < 0 || cmd.x >= MAP_SIZE || cmd.z >= MAP_SIZE) break;
-      const idx = tileIdx(cmd.x, cmd.z);
-      const gId = state.ghostGrid[idx];
-      if (gId > 0) {
-        removeGhost(state, gId);
-        break;
-      }
-      const bId = state.buildingGrid[idx];
-      if (bId > 0) {
-        removeBuilding(state, bId, true);
+      if (!inBounds(cmd.x, cmd.z)) break;
+      const deconLvl = getToolLevel(state, 'deconstructor');
+      const radius = cmd.bulk ? (deconLvl >= 4 ? 2 : deconLvl >= 3 ? 1 : 0) : 0;
+      for (let dz = -radius; dz <= radius; dz++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          const tx = cmd.x + dx;
+          const tz = cmd.z + dz;
+          if (!inBounds(tx, tz)) continue;
+          const idx = tileIdx(tx, tz);
+          const gId = state.ghostGrid[idx];
+          if (gId > 0) {
+            removeGhost(state, gId);
+            continue;
+          }
+          const bId = state.buildingGrid[idx];
+          if (bId > 0) {
+            removeBuilding(state, bId, true);
+          }
+        }
       }
       break;
     }
@@ -251,30 +320,36 @@ export function applyCommand(state: WorldState, cmd: GameCommand): void {
     case 'repair_building': {
       const b = state.buildings[cmd.buildingId];
       if (!b || b.hp >= b.maxHp) break;
+      const scanLvl = getToolLevel(state, 'scanner');
+      const maxReach = 14 + (scanLvl - 1) * 2.0;
       const cx = b.x + b.w * 0.5;
       const cz = b.z + b.h * 0.5;
-      if ((cx - player.x) ** 2 + (cz - player.z) ** 2 > 14 * 14) break;
-      if (b.hp < b.maxHp * 0.5 && (state.depot.ferrium_plate ?? 0) > 0) {
+      if ((cx - player.x) ** 2 + (cz - player.z) ** 2 > maxReach * maxReach) break;
+      if (scanLvl < 3 && b.hp < b.maxHp * 0.5 && (state.depot.ferrium_plate ?? 0) > 0) {
         state.depot.ferrium_plate--;
       }
-      b.hp = Math.min(b.maxHp, b.hp + 80);
+      const healAmt = scanLvl >= 4 ? b.maxHp : scanLvl === 3 ? 200 : scanLvl === 2 ? 130 : 80;
+      b.hp = Math.min(b.maxHp, b.hp + healAmt);
       state.events.push({ kind: 'weld', x: cx, z: cz, color: player.color });
       break;
     }
 
     case 'harvest_node': {
-      if (cmd.x < 0 || cmd.z < 0 || cmd.x >= MAP_SIZE || cmd.z >= MAP_SIZE) break;
+      if (!inBounds(cmd.x, cmd.z)) break;
+      const scanLvl = getToolLevel(state, 'scanner');
+      const maxRange = scanLvl === 4 ? 14.5 : scanLvl === 3 ? 13.0 : scanLvl === 2 ? 11.5 : 9.5;
       const d2 = (cmd.x + 0.5 - player.x) ** 2 + (cmd.z + 0.5 - player.z) ** 2;
-      if (d2 > 9.5 * 9.5) break;
+      if (d2 > maxRange * maxRange) break;
+      const yieldQty = scanLvl === 4 ? 22 : scanLvl === 3 ? 14 : scanLvl === 2 ? 8 : 4;
       const res = state.resources[tileIdx(cmd.x, cmd.z)];
       if (res === 'ferrium') {
-        recordDepotDeposit(state, 'ferrium_plate', 4);
+        recordDepotDeposit(state, 'ferrium_plate', yieldQty);
         state.events.push({ kind: 'harvest', x: cmd.x + 0.5, z: cmd.z + 0.5, color: '#fbbf24' });
       } else if (res === 'quartz') {
-        recordDepotDeposit(state, 'aether_quartz', 4);
+        recordDepotDeposit(state, 'aether_quartz', yieldQty);
         state.events.push({ kind: 'harvest', x: cmd.x + 0.5, z: cmd.z + 0.5, color: '#e2e8f0' });
       } else if (res === 'vita_patch') {
-        recordDepotDeposit(state, 'vita_pod', 4);
+        recordDepotDeposit(state, 'vita_pod', yieldQty);
         state.events.push({ kind: 'harvest', x: cmd.x + 0.5, z: cmd.z + 0.5, color: '#34d399' });
       }
       break;
@@ -303,6 +378,46 @@ export function applyCommand(state: WorldState, cmd: GameCommand): void {
         z: player.z,
         text: `Squad Armory Upgraded: ${def.name} equipped for all players!`,
       });
+      break;
+    }
+
+    case 'start_tool_research': {
+      if (state.activeResearch) break;
+      if (!hasAnchorCoreDeployedOrQueued(state, false)) break;
+      const toolDef = CORE_TOOL_RESEARCH[cmd.toolId];
+      if (!toolDef) break;
+      if (!state.toolLevels) {
+        state.toolLevels = { scanner: 1, deconstructor: 1, blueprint: 1, fabricator: 1 };
+      }
+      const curLvl = state.toolLevels[cmd.toolId] ?? 1;
+      if (curLvl >= MAX_TOOL_LEVEL) break;
+      const nextLvl = (curLvl + 1) as ToolLevel;
+      const spec = toolDef.tiers[nextLvl];
+      if (!spec || spec.unlockTier > state.techTier) break;
+      if (!canAffordCost(state.depot, spec.cost)) break;
+
+      deductCost(state.depot, spec.cost);
+      state.activeResearch = {
+        toolId: cmd.toolId,
+        targetLevel: nextLvl,
+        progress: 0,
+        duration: spec.researchTime,
+      };
+      break;
+    }
+
+    case 'cancel_tool_research': {
+      const res = state.activeResearch;
+      if (!res) break;
+      const spec = CORE_TOOL_RESEARCH[res.toolId]?.tiers[res.targetLevel];
+      if (spec) {
+        for (const [item, qty] of Object.entries(spec.cost)) {
+          if (qty) {
+            state.depot[item as ItemId] = (state.depot[item as ItemId] ?? 0) + qty;
+          }
+        }
+      }
+      state.activeResearch = null;
       break;
     }
 
@@ -376,14 +491,17 @@ export function applyCommand(state: WorldState, cmd: GameCommand): void {
     }
 
     case 'save_blueprint': {
-      if (cmd.entries.length === 0 || cmd.entries.length > 80) break;
+      const bpLvl = getToolLevel(state, 'blueprint');
+      const maxEntries = bpLvl === 4 ? 340 : bpLvl === 3 ? 220 : bpLvl === 2 ? 140 : 80;
+      const maxSlots = bpLvl === 4 ? 24 : bpLvl === 3 ? 16 : bpLvl === 2 ? 12 : 8;
+      if (cmd.entries.length === 0 || cmd.entries.length > maxEntries) break;
       state.blueprints.push({
         id: `bp-${state.nextEntityId++}`,
         name: cmd.name.slice(0, 28) || 'Custom Module',
         author: player.name,
         entries: cmd.entries,
       });
-      if (state.blueprints.length > 8) state.blueprints.shift();
+      if (state.blueprints.length > maxSlots) state.blueprints.shift();
       break;
     }
 
@@ -397,6 +515,33 @@ export function applyCommand(state: WorldState, cmd: GameCommand): void {
       }
       break;
     }
+  }
+}
+
+function tickToolResearch(state: WorldState, dt: number): void {
+  const res = state.activeResearch;
+  if (!res) return;
+  if (!hasAnchorCoreDeployedOrQueued(state, false)) return;
+
+  const gridFactor = Math.max(0.25, state.powerStats.satisfaction);
+  const outpostLabBoost = state.outpostReclaimed ? 1.35 : 1.0;
+  res.progress = Math.min(1, res.progress + (dt / Math.max(1, res.duration)) * gridFactor * outpostLabBoost);
+
+  if (res.progress >= 1) {
+    if (!state.toolLevels) {
+      state.toolLevels = { scanner: 1, deconstructor: 1, blueprint: 1, fabricator: 1 };
+    }
+    state.toolLevels[res.toolId] = res.targetLevel;
+    const def = CORE_TOOL_RESEARCH[res.toolId];
+    const spec = def.tiers[res.targetLevel];
+    state.activeResearch = null;
+    const hub = Object.values(state.buildings).find((b) => b.type === 'anchor_core');
+    state.events.push({
+      kind: 'milestone',
+      x: hub ? hub.x + 2 : STARTER_SPAWN_X,
+      z: hub ? hub.z + 2 : STARTER_SPAWN_Z,
+      text: `Research Complete: ${def.name} Lv.${res.targetLevel} (${spec.title})!`,
+    });
   }
 }
 
@@ -416,6 +561,7 @@ export function stepWorld(
   tickDrones(state, dt);
   tickBelts(state, dt);
   tickMachines(state, dt);
+  tickToolResearch(state, dt);
   tickPlayersAndCombat(state, dt);
 
   for (let i = state.pings.length - 1; i >= 0; i--) {
@@ -438,6 +584,8 @@ export function extractSnapshot(state: WorldState): SyncSnapshot {
     depotRates: state.depotRates,
     pollutionLevel: state.pollutionLevel ?? 0,
     pollutionRate: state.pollutionRate ?? 0,
+    toolLevels: state.toolLevels ?? { scanner: 1, deconstructor: 1, blueprint: 1, fabricator: 1 },
+    activeResearch: state.activeResearch ?? null,
     techTier: state.techTier,
     bootstrapDone: state.bootstrapDone,
     outpostReclaimed: state.outpostReclaimed,

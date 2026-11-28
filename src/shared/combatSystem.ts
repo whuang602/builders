@@ -20,6 +20,7 @@ import {
 } from './constants.ts';
 import { recordDepotDeposit } from './beltSystem.ts';
 import { removeBuilding } from './mapGen.ts';
+import { getToolLevel } from './registry.ts';
 import type { EnemyEntity, PlayerEntity, WorldState } from './types.ts';
 
 export function simGroundHeightAt(state: WorldState, x: number, z: number): number {
@@ -443,9 +444,11 @@ export function firePlayerWeaponAt(
   if (player.fireCooldown > 0) return;
 
   const carbine = state.unlockedGear.arc_carbine;
+  const scanLvl = getToolLevel(state, 'scanner');
+  const rangeBonus = (scanLvl - 1) * 1.5;
   let target: EnemyEntity | null = null;
   let bestScore = Infinity;
-  const maxRange2 = (PLAYER_WEAPON_RANGE + 2.5) ** 2;
+  const maxRange2 = (PLAYER_WEAPON_RANGE + 2.5 + rangeBonus) ** 2;
 
   for (const e of Object.values(state.enemies)) {
     const dPlayer2 = (e.x - player.x) ** 2 + (e.z - player.z) ** 2;
@@ -468,8 +471,15 @@ export function firePlayerWeaponAt(
     state.depot.pulse_cartridge--;
   }
 
-  const dmg = carbine ? (hasAmmo ? 48 : 35) : hasAmmo ? 24 : 20;
-  player.fireCooldown = carbine ? 0.23 : 0.34;
+  const baseDmg = scanLvl === 4 ? 62 : scanLvl === 3 ? 46 : scanLvl === 2 ? 34 : hasAmmo ? 24 : 20;
+  const arcDmg = scanLvl === 4 ? 86 : scanLvl === 3 ? 70 : scanLvl === 2 ? 58 : hasAmmo ? 48 : 35;
+  const dmg = carbine ? arcDmg : baseDmg;
+  player.fireCooldown =
+    scanLvl >= 4
+      ? 0.18
+      : carbine
+        ? Math.max(0.19, 0.24 - (scanLvl - 1) * 0.02)
+        : Math.max(0.24, 0.34 - (scanLvl - 1) * 0.03);
   player.facing = Math.atan2(target.x - player.x, target.z - player.z);
 
   const hitX = target.x;
@@ -480,15 +490,17 @@ export function firePlayerWeaponAt(
     z: player.z,
     tx: hitX,
     tz: hitZ,
-    color: carbine ? '#fde047' : '#fbbf24',
+    color: carbine || scanLvl >= 3 ? '#fde047' : '#fbbf24',
   });
   damageEnemy(state, target, dmg);
 
-  if (carbine) {
+  const maxBounces = carbine ? (scanLvl >= 4 ? 3 : scanLvl >= 3 ? 2 : 1) : scanLvl >= 4 ? 1 : 0;
+  if (maxBounces > 0) {
+    let bounces = 0;
     for (const e2 of Object.values(state.enemies)) {
       if (e2.id === target.id) continue;
       const d2 = (e2.x - hitX) ** 2 + (e2.z - hitZ) ** 2;
-      if (d2 <= 32) {
+      if (d2 <= 34) {
         state.events.push({
           kind: 'laser',
           x: hitX,
@@ -498,7 +510,8 @@ export function firePlayerWeaponAt(
           color: '#f59e0b',
         });
         damageEnemy(state, e2, Math.round(dmg * 0.65));
-        break;
+        bounces++;
+        if (bounces >= maxBounces) break;
       }
     }
   }
@@ -552,6 +565,8 @@ function spawnWaveEnemy(
 
 export function tickPlayersAndCombat(state: WorldState, dt: number): void {
   const moveSpeed = state.unlockedGear.exo_boots ? PLAYER_EXO_SPEED : PLAYER_BASE_SPEED;
+  const fabLvl = getToolLevel(state, 'fabricator');
+  const ziplineMult = fabLvl === 4 ? 1.8 : fabLvl === 3 ? 1.5 : fabLvl === 2 ? 1.25 : 1.0;
   const outpostPos = getLandmarkCenter(state, 'outpost_alpha', OUTPOST_TILE_X + 1.5, OUTPOST_TILE_Z + 1.5);
   const spirePos = getLandmarkCenter(state, 'orbital_spire', SPIRE_TILE_X + 2.0, SPIRE_TILE_Z + 2.0);
   const corePos = getLandmarkCenter(state, 'anchor_core', STARTER_SPAWN_X, STARTER_SPAWN_Z);
@@ -570,7 +585,7 @@ export function tickPlayersAndCombat(state: WorldState, dt: number): void {
     if (p.zipline) {
       const z = p.zipline;
       const segLen = Math.max(1, Math.hypot(z.bx - z.ax, z.bz - z.az));
-      z.t += (ZIPLINE_SPEED * dt) / segLen;
+      z.t += (ZIPLINE_SPEED * ziplineMult * dt) / segLen;
       if (z.t >= 1) {
         const travelDx = (z.bx - z.ax) / segLen;
         const travelDz = (z.bz - z.az) / segLen;

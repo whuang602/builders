@@ -992,7 +992,9 @@ kbd {
   color: var(--text-muted);
 }
 
-#power-numbers {
+#power-numbers,
+#pollution-numbers,
+#research-numbers {
   font-size: 10.5px;
   color: var(--signal-cyan);
 }
@@ -1007,7 +1009,8 @@ kbd {
 }
 
 #power-meter-fill,
-#pollution-meter-fill {
+#pollution-meter-fill,
+#research-meter-fill {
   display: block;
   height: 100%;
   width: 0%;
@@ -1837,10 +1840,10 @@ body.inventory-open .qbelt-caption {
   color: var(--text-ivory);
 }
 
-/* 4 Clean Inventory Tabs */
+/* 5 Clean Inventory Tabs */
 .inventory-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 4px;
   padding: 6px 14px;
   background: #131519;
@@ -1848,14 +1851,15 @@ body.inventory-open .qbelt-caption {
 }
 
 .inv-tab-btn {
-  padding: 8px 10px;
+  padding: 8px 6px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
@@ -2465,6 +2469,141 @@ body.inventory-open .qbelt-caption {
     opacity: 1;
     transform: translateY(0);
   }
+}
+
+/* Tool Research Lab [T] */
+.research-lab-banner {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--hairline-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.research-lab-banner.is-active {
+  border-color: rgba(245, 158, 11, 0.56);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.14) 0%, rgba(24, 27, 33, 0.98) 100%);
+}
+
+.research-lab-banner.is-offline {
+  border-color: rgba(239, 68, 68, 0.36);
+}
+
+.research-banner-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.research-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.research-banner-kicker {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--signal-amber);
+}
+
+.research-banner-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-ivory);
+}
+
+.research-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.research-eta-tag {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #fbbf24;
+}
+
+.research-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.research-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #f59e0b 0%, #fbbf24 100%);
+  transition: width 0.18s ease;
+}
+
+.tool-research-card.is-researching {
+  border-color: rgba(245, 158, 11, 0.62);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.11) 0%, rgba(26, 29, 35, 0.98) 100%);
+}
+
+.tool-lvl-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tool-lvl-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.tool-lvl-pip {
+  width: 9px;
+  height: 5px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.tool-lvl-pip.filled {
+  background: var(--signal-emerald);
+  border-color: rgba(16, 185, 129, 0.75);
+}
+
+.tool-lvl-pip.researching {
+  background: var(--signal-amber);
+  border-color: rgba(245, 158, 11, 0.85);
+}
+
+.tool-cur-stats {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--signal-cyan);
+  margin: 2px 0 4px;
+}
+
+.tool-next-box {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tool-next-title {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fbbf24;
 }
 
 /* Responsive Polish for 1280x800 Laptop & Compact Viewports (< 12% HUD / > 88% Open World) */

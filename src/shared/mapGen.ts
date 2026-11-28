@@ -267,6 +267,13 @@ export function createInitialWorld(roomCode: string): WorldState {
     depotHistory: [],
     pollutionLevel: 0,
     pollutionRate: 0,
+    toolLevels: {
+      scanner: 1,
+      deconstructor: 1,
+      blueprint: 1,
+      fabricator: 1,
+    },
+    activeResearch: null,
     techTier: 1,
     bootstrapDone: false,
     outpostReclaimed: false,
@@ -510,6 +517,36 @@ export function removeBuilding(state: WorldState, id: number, refundToDepot: boo
     for (const [item, qty] of Object.entries(def.cost)) {
       if (qty) {
         state.depot[item as ItemId] = (state.depot[item as ItemId] ?? 0) + qty;
+      }
+    }
+
+    const deconLvl = state.toolLevels?.deconstructor ?? 1;
+    if (deconLvl >= 2) {
+      if (b.beltItem) {
+        state.depot[b.beltItem.item] = (state.depot[b.beltItem.item] ?? 0) + 1;
+      }
+      if (b.bridgeNS) {
+        state.depot[b.bridgeNS.item] = (state.depot[b.bridgeNS.item] ?? 0) + 1;
+      }
+      if (b.bridgeEW) {
+        state.depot[b.bridgeEW.item] = (state.depot[b.bridgeEW.item] ?? 0) + 1;
+      }
+      for (const [inItem, inQty] of Object.entries(b.inputs)) {
+        if (inQty && inQty > 0) {
+          state.depot[inItem as ItemId] = (state.depot[inItem as ItemId] ?? 0) + inQty;
+        }
+      }
+      if (b.outputItem && b.outputCount > 0) {
+        state.depot[b.outputItem] = (state.depot[b.outputItem] ?? 0) + b.outputCount;
+      }
+    }
+
+    if (deconLvl >= 4 && b.progress >= 0.4) {
+      if ((b.type === 'refiner' || b.type === 'assembler') && b.recipeId && RECIPES[b.recipeId]) {
+        const rec = RECIPES[b.recipeId];
+        state.depot[rec.output] = (state.depot[rec.output] ?? 0) + rec.outputCount;
+      } else if (b.type === 'planter') {
+        state.depot.vita_pod = (state.depot.vita_pod ?? 0) + 1;
       }
     }
   }

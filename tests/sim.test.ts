@@ -440,4 +440,118 @@ describe('Anchorworks Shared Simulation Core (160x160 Factorio Frontier)', () =>
     for (let i = 0; i < 140; i++) stepWorld(state);
     expect(turret.hp).toBe(turret.maxHp);
   });
+
+  it('researches Core Tool upgrades (Lv.1 -> Lv.4) with 100% cancel refund and scales Scanner, Deconstructor, and Blueprint perks', () => {
+    const state = createInitialWorld('TOOL_LAB');
+    placeSolidBuilding(state, 'anchor_core', 74, 114, 0);
+    const p1 = ensurePlayer(state, 'p1', 'Researcher');
+    state.depot.ferrium_plate = 60;
+    state.depot.bio_fiber = 20;
+
+    // 1) Start Scanner Lv.2 research -> deducts 20 plate & 8 bio_fiber
+    applyCommand(state, { type: 'start_tool_research', playerId: 'p1', toolId: 'scanner' });
+    expect(state.activeResearch?.toolId).toBe('scanner');
+    expect(state.activeResearch?.targetLevel).toBe(2);
+    expect(state.depot.ferrium_plate).toBe(40);
+    expect(state.depot.bio_fiber).toBe(12);
+
+    // 2) Cancel refunds 100% of materials
+    applyCommand(state, { type: 'cancel_tool_research', playerId: 'p1' });
+    expect(state.activeResearch).toBeNull();
+    expect(state.depot.ferrium_plate).toBe(60);
+    expect(state.depot.bio_fiber).toBe(20);
+
+    // 3) Restart and step 10.5s (210 ticks at 20Hz) -> completes Lv.2 Scanner!
+    applyCommand(state, { type: 'start_tool_research', playerId: 'p1', toolId: 'scanner' });
+    for (let i = 0; i < 210; i++) stepWorld(state);
+    expect(state.activeResearch).toBeNull();
+    expect(state.toolLevels?.scanner).toBe(2);
+
+    // Verify Lv.2 Scanner doubles [F] hand-harvest yield (+8 instead of +4) and deals 34 carbine damage
+    let ferriumX = -1;
+    let ferriumZ = -1;
+    for (let z = 0; z < 160 && ferriumX < 0; z++) {
+      for (let x = 0; x < 160; x++) {
+        if (state.resources[z * 160 + x] === 'ferrium') {
+          ferriumX = x;
+          ferriumZ = z;
+          break;
+        }
+      }
+    }
+    p1.x = ferriumX + 0.5;
+    p1.z = ferriumZ + 0.5;
+    const beforePlate = state.depot.ferrium_plate;
+    applyCommand(state, { type: 'harvest_node', playerId: 'p1', x: ferriumX, z: ferriumZ });
+    expect(state.depot.ferrium_plate - beforePlate).toBe(8);
+
+    const biterId = state.nextEntityId++;
+    state.enemies[biterId] = {
+      id: biterId,
+      kind: 'stalker',
+      x: p1.x + 4,
+      z: p1.z,
+      hp: 100,
+      maxHp: 100,
+      speed: 0,
+      cooldown: 5,
+    };
+    p1.fireCooldown = 0;
+    applyCommand(state, {
+      type: 'fire_weapon',
+      playerId: 'p1',
+      targetX: p1.x + 4,
+      targetZ: p1.z,
+    });
+    expect(state.enemies[biterId].hp).toBe(100 - 34);
+
+    // 4) Deconstructor Lv.2 cargo recovery + Lv.3 3x3 Shift-sweep
+    state.toolLevels!.deconstructor = 3;
+    const smelter = placeSolidBuilding(state, 'refiner', 68, 114, 1, 'ferrium_smelting');
+    smelter.inputs.ferrium_ore = 7;
+    smelter.outputItem = 'ferrium_plate';
+    smelter.outputCount = 5;
+    const oreBeforeDismantle = state.depot.ferrium_ore;
+    const plateBeforeDismantle = state.depot.ferrium_plate;
+    applyCommand(state, { type: 'demolish', playerId: 'p1', x: 68, z: 114 });
+    // Build refund (10 plate) + 5 output buffer plates + 7 input buffer ores recovered!
+    expect(state.depot.ferrium_ore - oreBeforeDismantle).toBe(7);
+    expect(state.depot.ferrium_plate - plateBeforeDismantle).toBe(10 + 5);
+
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        placeSolidBuilding(state, 'belt', 64 + dx, 114 + dz, 1);
+      }
+    }
+    applyCommand(state, { type: 'demolish', playerId: 'p1', x: 64, z: 114, bulk: true });
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        expect(state.buildingGrid[(114 + dz) * 160 + (64 + dx)]).toBe(0);
+      }
+    }
+
+    // 5) Blueprint Lv.3 in-place reconfig & Lv.4 instant powered belt stamp
+    state.toolLevels!.blueprint = 4;
+    state.techTier = 2;
+    state.depot.ferrium_plate = 100;
+    const splitter = placeSolidBuilding(state, 'splitter', 74, 111, 0);
+    expect(splitter.filterItem).toBeNull();
+    stepWorld(state); // refresh power coverage around anchor_core (radius 18)
+
+    applyCommand(state, {
+      type: 'place_blueprint',
+      playerId: 'p1',
+      x: 74,
+      z: 110,
+      rotation: 0,
+      entries: [
+        { dx: 0, dz: 1, type: 'splitter', dir: 0, filterItem: 'pulse_cartridge' }, // updates existing splitter!
+        { dx: 0, dz: 0, type: 'belt', dir: 0 }, // instantly materializes solid belt in powered radius!
+      ],
+    });
+    expect(splitter.filterItem).toBe('pulse_cartridge');
+    const stampedBeltId = state.buildingGrid[110 * 160 + 74];
+    expect(stampedBeltId).toBeGreaterThan(0);
+    expect(state.buildings[stampedBeltId].type).toBe('belt');
+  });
 });

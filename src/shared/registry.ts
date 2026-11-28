@@ -2,10 +2,13 @@ import type {
   BlueprintEntry,
   BuildingType,
   ContractId,
+  CoreToolId,
   GearId,
   ItemId,
   RecipeId,
   SharedBlueprint,
+  ToolLevel,
+  WorldState,
 } from './types.ts';
 
 export interface ItemDef {
@@ -556,3 +559,217 @@ export const STARTER_BLUEPRINTS: SharedBlueprint[] = [
     ] as BlueprintEntry[],
   },
 ];
+
+export const MAX_TOOL_LEVEL: ToolLevel = 4;
+
+export interface ToolLevelTierSpec {
+  level: ToolLevel;
+  title: string;
+  unlockTier: 1 | 2 | 3;
+  researchTime: number; // seconds at 100% power
+  cost: Partial<Record<ItemId, number>>;
+  statSummary: string;
+  perkText: string;
+}
+
+export interface CoreToolResearchDef {
+  id: CoreToolId;
+  name: string;
+  hotkeyHint: string;
+  quickbarEntry?: 'inspect' | 'demolish' | 'copy_bp';
+  thumbId: 'tool:inspect' | 'tool:demolish' | 'tool:copy_bp' | 'gear:build_drone_mk2';
+  tiers: Record<ToolLevel, ToolLevelTierSpec>;
+}
+
+export const ALL_CORE_TOOL_IDS: readonly CoreToolId[] = [
+  'scanner',
+  'deconstructor',
+  'blueprint',
+  'fabricator',
+];
+
+export const CORE_TOOL_RESEARCH: Record<CoreToolId, CoreToolResearchDef> = {
+  scanner: {
+    id: 'scanner',
+    name: 'Field Scanner & Carbine',
+    hotkeyHint: 'L-Click / [F]',
+    quickbarEntry: 'inspect',
+    thumbId: 'tool:inspect',
+    tiers: {
+      1: {
+        level: 1,
+        title: 'Standard Issue Scanner',
+        unlockTier: 1,
+        researchTime: 0,
+        cost: {},
+        statSummary: '+4 Harvest · +80 HP Repair · 24 Dmg · 9.5m',
+        perkText: 'Baseline hand-mining auger, field wrench, and carbine.',
+      },
+      2: {
+        level: 2,
+        title: 'Pneumatic Auger & Rifled Barrel',
+        unlockTier: 1,
+        researchTime: 10,
+        cost: { ferrium_plate: 20, bio_fiber: 8 },
+        statSummary: '+8 Harvest · +130 HP Repair · 34 Dmg · 11.5m',
+        perkText: 'Doubles [F] hand-mining yield, boosts carbine punch +40%, and extends reach.',
+      },
+      3: {
+        level: 3,
+        title: 'Twin-Core Drill & Piercing Bolts',
+        unlockTier: 2,
+        researchTime: 16,
+        cost: { mech_frame: 16, pulse_cartridge: 24 },
+        statSummary: '+14 Harvest · +200 HP Free Repair · 46 Dmg · 13m',
+        perkText: '3.5× hand-harvest yield, zero-plate field repairs, and +1 extra Tesla arc bounce.',
+      },
+      4: {
+        level: 4,
+        title: 'Resonance Drill & Rail-Carbine',
+        unlockTier: 3,
+        researchTime: 22,
+        cost: { power_cell: 18, stabilizer_core: 4 },
+        statSummary: '+22 Harvest · Full-HP Repair · 62 Dmg · 14.5m',
+        perkText: '5.5× harvest yield, instant full-integrity wrench repair, and 0.18s rapid rail-fire.',
+      },
+    },
+  },
+  deconstructor: {
+    id: 'deconstructor',
+    name: 'Deconstructor Cutter',
+    hotkeyHint: '[X] / R-Drag',
+    quickbarEntry: 'demolish',
+    thumbId: 'tool:demolish',
+    tiers: {
+      1: {
+        level: 1,
+        title: 'Standard Plasma Torch',
+        unlockTier: 1,
+        researchTime: 0,
+        cost: {},
+        statSummary: '1×1 Dismantle · 100% Build Refund',
+        perkText: 'Single-tile structure dismantle and ghost cancellation.',
+      },
+      2: {
+        level: 2,
+        title: 'Cargo Recovery Vacuum',
+        unlockTier: 1,
+        researchTime: 10,
+        cost: { ferrium_plate: 18, bio_fiber: 6 },
+        statSummary: '1×1 Dismantle · +100% Buffer Cargo Recovery',
+        perkText: 'Recovers all belt items, machine buffers & turret magazines straight to Depot!',
+      },
+      3: {
+        level: 3,
+        title: '3×3 Shift-Sweep Beam',
+        unlockTier: 2,
+        researchTime: 16,
+        cost: { mech_frame: 14, power_cell: 8 },
+        statSummary: '3×3 [Shift] Area Sweep · Full Cargo Recovery',
+        perkText: 'Hold [Shift] while demolishing to clear a 3×3 swath of belts, ghosts, or machines.',
+      },
+      4: {
+        level: 4,
+        title: '5×5 Reclamation Matrix',
+        unlockTier: 3,
+        researchTime: 22,
+        cost: { power_cell: 16, stabilizer_core: 4 },
+        statSummary: '5×5 [Shift] Sweep · Partial Craft Salvage',
+        perkText: '5×5 Shift-sweep clearing AND converts >=40% machine craft progress into finished items!',
+      },
+    },
+  },
+  blueprint: {
+    id: 'blueprint',
+    name: 'Blueprint CAD Book',
+    hotkeyHint: '[C] / Stamp',
+    quickbarEntry: 'copy_bp',
+    thumbId: 'tool:copy_bp',
+    tiers: {
+      1: {
+        level: 1,
+        title: 'Field Sketchpad',
+        unlockTier: 1,
+        researchTime: 0,
+        cost: {},
+        statSummary: '80 Max Pcs · 8 Slots · 1.0× Stamp Weld',
+        perkText: 'Drag-copy up to 80 tiles and share modules across the squad.',
+      },
+      2: {
+        level: 2,
+        title: 'CAD Bus Compiler',
+        unlockTier: 1,
+        researchTime: 12,
+        cost: { ferrium_plate: 22, mech_frame: 6 },
+        statSummary: '140 Max Pcs · 12 Slots · 1.3× Stamp Weld',
+        perkText: 'Larger 140-piece factory stamps and +30% faster Construction Bot blueprint assembly.',
+      },
+      3: {
+        level: 3,
+        title: 'Live-Reconfig Stamp Matrix',
+        unlockTier: 2,
+        researchTime: 16,
+        cost: { mech_frame: 18, power_cell: 10 },
+        statSummary: '220 Max Pcs · 16 Slots · 1.65× Weld + Reconfig',
+        perkText: 'Stamping over built machines updates their recipes, directions & splitter filters in place!',
+      },
+      4: {
+        level: 4,
+        title: 'Megabase Nanoforge Compiler',
+        unlockTier: 3,
+        researchTime: 22,
+        cost: { power_cell: 18, stabilizer_core: 5 },
+        statSummary: '340 Max Pcs · 24 Slots · Instant Powered Belts',
+        perkText: '2.1× stamp weld speed AND powered belts/splitters materialize instantly on stamp!',
+      },
+    },
+  },
+  fabricator: {
+    id: 'fabricator',
+    name: 'Construction & Zipline Rig',
+    hotkeyHint: 'Bots / [E] Cable',
+    thumbId: 'gear:build_drone_mk2',
+    tiers: {
+      1: {
+        level: 1,
+        title: 'Standard Field Harness',
+        unlockTier: 1,
+        researchTime: 0,
+        cost: {},
+        statSummary: '11m Bot Reach · 3 Grid Bots · 1.0× Zipline',
+        perkText: 'Baseline personal construction drone, grid welders, and cable pulley.',
+      },
+      2: {
+        level: 2,
+        title: 'High-Torque Servo Welders',
+        unlockTier: 1,
+        researchTime: 12,
+        cost: { ferrium_plate: 24, mech_frame: 8 },
+        statSummary: '+35% Weld/Repair · 14m Reach · 4 Grid Bots',
+        perkText: '+35% faster construction & auto-repair, +3m bot reach, and +25% zipline speed.',
+      },
+      3: {
+        level: 3,
+        title: 'Dual-Arc Field Rig',
+        unlockTier: 2,
+        researchTime: 18,
+        cost: { mech_frame: 20, power_cell: 12 },
+        statSummary: '+75% Weld/Repair · 17m Reach · 6 Grid Bots',
+        perkText: '+75% bot weld/repair speed, 6 concurrent grid bots, and +50% zipline speed.',
+      },
+      4: {
+        level: 4,
+        title: 'Autonomous Command Rig',
+        unlockTier: 3,
+        researchTime: 24,
+        cost: { power_cell: 20, stabilizer_core: 5 },
+        statSummary: '+125% Weld/Repair · 21m Reach · 9 Grid Bots',
+        perkText: '2.25× weld/repair speed, 9 grid bots, and +80% high-velocity cable transit.',
+      },
+    },
+  },
+};
+
+export function getToolLevel(state: Pick<WorldState, 'toolLevels'>, toolId: CoreToolId): ToolLevel {
+  return state.toolLevels?.[toolId] ?? 1;
+}

@@ -22,7 +22,7 @@ export interface DragBeltNode {
 
 export type QuickbarEntry = BuildingType | 'inspect' | 'demolish' | 'copy_bp';
 
-export type InventoryTabId = 'kits' | 'materials' | 'armory' | 'codex';
+export type InventoryTabId = 'kits' | 'research' | 'materials' | 'armory' | 'codex';
 
 export interface ClientToolState {
   gameStarted: boolean;

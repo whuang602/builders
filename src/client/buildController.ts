@@ -4,7 +4,7 @@ import {
   hasAnchorCoreDeployedOrQueued,
   isBuildingUnlocked,
 } from '../shared/mapGen.ts';
-import { BUILDINGS } from '../shared/registry.ts';
+import { BUILDINGS, getToolLevel } from '../shared/registry.ts';
 import type {
   BlueprintEntry,
   BuildingType,
@@ -251,6 +251,17 @@ export class BuildController {
     const lower = e.key.toLowerCase();
     if (lower === 'i' && !e.repeat) {
       this.tools.inventoryOpen = !this.tools.inventoryOpen;
+      return;
+    }
+
+    if (lower === 't' && !e.repeat) {
+      if (this.tools.inventoryOpen && this.tools.inventoryTab === 'research') {
+        this.tools.inventoryOpen = false;
+      } else {
+        this.tools.inventoryTab = 'research';
+        this.tools.inventoryOpen = true;
+      }
+      sfx.playPlaceGhost();
       return;
     }
 
@@ -508,7 +519,7 @@ export class BuildController {
     const tz = this.tools.hoverTileZ;
 
     if (this.isRightDown || (this.isLeftDown && this.tools.activeTool === 'demolish')) {
-      this.demolishAtTile(tx, tz);
+      this.demolishAtTile(tx, tz, e.shiftKey);
       return;
     }
 
@@ -538,7 +549,7 @@ export class BuildController {
       e.preventDefault();
       this.isRightDown = true;
       this.demolishedTiles.clear();
-      this.demolishAtTile(tx, tz);
+      this.demolishAtTile(tx, tz, e.shiftKey);
       return;
     }
 
@@ -571,7 +582,7 @@ export class BuildController {
     if (tool === 'demolish') {
       this.isLeftDown = true;
       this.demolishedTiles.clear();
-      this.demolishAtTile(tx, tz);
+      this.demolishAtTile(tx, tz, e.shiftKey);
       return;
     }
 
@@ -759,26 +770,44 @@ export class BuildController {
     return 3; // West (-X)
   }
 
-  private demolishAtTile(tx: number, tz: number): void {
+  private demolishAtTile(tx: number, tz: number, shiftSweep = false): void {
     if (!inBounds(tx, tz)) return;
-    const idx = tileIdx(tx, tz);
-    if (this.demolishedTiles.has(idx)) return;
-    this.demolishedTiles.add(idx);
-
     const state = this.net.state;
-    const hasGhost = state.ghostGrid[idx] > 0;
-    const bId = state.buildingGrid[idx];
-    const hasBuildable =
-      bId > 0 && Boolean(state.buildings[bId] && BUILDINGS[state.buildings[bId].type].buildable);
+    const deconLvl = getToolLevel(state, 'deconstructor');
+    const useBulk = shiftSweep && deconLvl >= 3;
+    const idx = tileIdx(tx, tz);
+    const dedupKey = useBulk ? idx + MAP_SIZE * MAP_SIZE : idx;
+    if (this.demolishedTiles.has(dedupKey)) return;
+    this.demolishedTiles.add(dedupKey);
+
+    const radius = useBulk ? (deconLvl >= 4 ? 2 : 1) : 0;
+    let foundTarget = false;
+    for (let dz = -radius; dz <= radius && !foundTarget; dz++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        const cx = tx + dx;
+        const cz = tz + dz;
+        if (!inBounds(cx, cz)) continue;
+        const cIdx = tileIdx(cx, cz);
+        const bId = state.buildingGrid[cIdx];
+        if (
+          state.ghostGrid[cIdx] > 0 ||
+          (bId > 0 && state.buildings[bId] && BUILDINGS[state.buildings[bId].type].buildable)
+        ) {
+          foundTarget = true;
+          break;
+        }
+      }
+    }
 
     this.net.send({
       type: 'demolish',
       playerId: this.net.playerId,
       x: tx,
       z: tz,
+      ...(useBulk ? { bulk: true } : {}),
     });
 
-    if (hasGhost || hasBuildable) {
+    if (foundTarget) {
       sfx.playDemolish();
     }
   }
@@ -790,6 +819,9 @@ export class BuildController {
     const maxZ = Math.max(az, bz);
     const cx = Math.floor((minX + maxX) / 2);
     const cz = Math.floor((minZ + maxZ) / 2);
+
+    const bpLvl = getToolLevel(this.net.state, 'blueprint');
+    const maxPcs = bpLvl === 4 ? 340 : bpLvl === 3 ? 220 : bpLvl === 2 ? 140 : 80;
 
     const entries: BlueprintEntry[] = [];
     for (const b of Object.values(this.net.state.buildings)) {
@@ -810,7 +842,7 @@ export class BuildController {
       if (b.recipeId) entry.recipeId = b.recipeId;
       if (b.filterItem) entry.filterItem = b.filterItem;
       entries.push(entry);
-      if (entries.length >= 80) break;
+      if (entries.length >= maxPcs) break;
     }
 
     if (entries.length === 0) {
@@ -904,7 +936,9 @@ export class BuildController {
     const me = state.players[this.net.playerId];
     const px = me ? me.x : this.tools.hoverWorldX;
     const pz = me ? me.z : this.tools.hoverWorldZ;
-    const maxRange2 = 9.4 * 9.4;
+    const scanLvl = getToolLevel(state, 'scanner');
+    const maxRange = 9.4 + (scanLvl - 1) * 1.7;
+    const maxRange2 = maxRange * maxRange;
 
     const hx = this.tools.hoverTileX;
     const hz = this.tools.hoverTileZ;
@@ -934,9 +968,9 @@ export class BuildController {
       }
     }
 
-    // Check nearby damaged buildings within 8.5m before scanning distant ore
+    // Check nearby damaged buildings before scanning distant ore
     let damagedId = -1;
-    let bestDmgD2 = 8.5 * 8.5;
+    let bestDmgD2 = maxRange2;
     for (const b of Object.values(state.buildings)) {
       if (b.hp <= 0 || b.hp >= b.maxHp) continue;
       const d2 = (b.x + b.w * 0.5 - px) ** 2 + (b.z + b.h * 0.5 - pz) ** 2;
@@ -954,10 +988,10 @@ export class BuildController {
     let bestX = -1;
     let bestZ = -1;
     let bestD2 = maxRange2;
-    const minX = Math.max(0, Math.floor(px - 9.5));
-    const maxX = Math.min(MAP_SIZE - 1, Math.ceil(px + 9.5));
-    const minZ = Math.max(0, Math.floor(pz - 9.5));
-    const maxZ = Math.min(MAP_SIZE - 1, Math.ceil(pz + 9.5));
+    const minX = Math.max(0, Math.floor(px - maxRange));
+    const maxX = Math.min(MAP_SIZE - 1, Math.ceil(px + maxRange));
+    const minZ = Math.max(0, Math.floor(pz - maxRange));
+    const maxZ = Math.min(MAP_SIZE - 1, Math.ceil(pz + maxRange));
 
     for (let z = minZ; z <= maxZ; z++) {
       for (let x = minX; x <= maxX; x++) {

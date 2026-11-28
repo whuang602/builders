@@ -189,6 +189,21 @@
           </span>
         </div>
 
+        <button
+          id="research-readout"
+          type="button"
+          class="status-power-btn"
+          title="Open Core Tool Research Lab [T] — Level up Scanner, Deconstructor, Blueprint CAD &amp; Construction Rig"
+        >
+          <span class="power-top-line">
+            <span class="power-label">LAB</span>
+            <strong id="research-numbers" class="tabular">[T]</strong>
+          </span>
+          <span class="power-meter" aria-hidden="true">
+            <span id="research-meter-fill"></span>
+          </span>
+        </button>
+
         <span class="status-divider" aria-hidden="true"></span>
 
         <button
@@ -288,6 +303,15 @@
               data-inv-tab="kits"
             >
               Machines &amp; Tools
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="inv-tab-btn"
+              data-action="switch-inv-tab"
+              data-inv-tab="research"
+            >
+              Tool Research [T]
             </button>
             <button
               type="button"

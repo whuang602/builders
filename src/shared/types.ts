@@ -46,6 +46,17 @@ export type GearId =
   | 'build_drone_mk2'
   | 'arc_carbine';
 
+export type CoreToolId = 'scanner' | 'deconstructor' | 'blueprint' | 'fabricator';
+
+export type ToolLevel = 1 | 2 | 3 | 4;
+
+export interface ActiveToolResearch {
+  toolId: CoreToolId;
+  targetLevel: ToolLevel;
+  progress: number; // 0..1
+  duration: number; // seconds
+}
+
 export type ContractId =
   | 'tier1_bootstrap'
   | 'tier2_outpost_alpha'
@@ -99,6 +110,7 @@ export interface GhostEntity {
   dir: Dir;
   recipeId?: RecipeId;
   filterItem?: ItemId | null;
+  fromBlueprint?: boolean;
   placedBy: string;
   placedByColor: string;
   buildProgress: number; // 0..1
@@ -237,6 +249,10 @@ export interface WorldState {
   /** Net industrial emissions per minute (+machines, -Bio-Greenhouses & terrain sink) */
   pollutionRate?: number;
 
+  /** Shared squad Core Tool levels (Lv.1..Lv.4) & active timed Research Lab job */
+  toolLevels?: Record<CoreToolId, ToolLevel>;
+  activeResearch?: ActiveToolResearch | null;
+
   techTier: 1 | 2 | 3;
   bootstrapDone: boolean;
   outpostReclaimed: boolean;
@@ -275,7 +291,7 @@ export type GameCommand =
       rotation: Dir;
       entries: BlueprintEntry[];
     }
-  | { type: 'demolish'; playerId: string; x: number; z: number }
+  | { type: 'demolish'; playerId: string; x: number; z: number; bulk?: boolean }
   | {
       type: 'configure_building';
       playerId: string;
@@ -289,6 +305,8 @@ export type GameCommand =
   | { type: 'ride_zipline'; playerId: string; targetX?: number; targetZ?: number }
   | { type: 'fire_weapon'; playerId: string; targetX: number; targetZ: number }
   | { type: 'unlock_gear'; playerId: string; gearId: GearId }
+  | { type: 'start_tool_research'; playerId: string; toolId: CoreToolId }
+  | { type: 'cancel_tool_research'; playerId: string }
   | { type: 'submit_contract'; playerId: string; contractId: ContractId }
   | { type: 'add_ping'; playerId: string; x: number; z: number; label: string }
   | { type: 'save_blueprint'; playerId: string; name: string; entries: BlueprintEntry[] }
@@ -309,6 +327,8 @@ export interface SyncSnapshot {
   depotRates: Partial<Record<ItemId, number>>;
   pollutionLevel?: number;
   pollutionRate?: number;
+  toolLevels?: Record<CoreToolId, ToolLevel>;
+  activeResearch?: ActiveToolResearch | null;
   techTier: 1 | 2 | 3;
   bootstrapDone: boolean;
   outpostReclaimed: boolean;
