@@ -861,7 +861,7 @@ function createWorldGoodOutcropGeometry(
   const du = u1 - u0;
   const dv = v1 - v0;
 
-  const tiltX = -0.7;
+  const tiltX = -0.82;
   const cosT = Math.cos(tiltX);
   const sinT = Math.sin(tiltX);
   const hingeY = 0.015;
@@ -3725,11 +3725,8 @@ totalEmissiveRadiance += terrainEmissive;`
             bType === 'belt_bridge' ? 0 : dirToRotY(tools.rotation);
           this.hoverLogisticsRoot.visible = true;
           this.singleHoverWire.visible = false;
-        } else if (hoverSpec) {
-          const pitchEst =
-            tools.cameraMode === 'architect'
-              ? (84 * Math.PI) / 180
-              : (48 * Math.PI) / 180;
+        } else if (hoverSpec && tools.cameraMode !== 'architect') {
+          const pitchEst = (48 * Math.PI) / 180;
           const pose = computeFactorioSpritePose(hoverSpec, def.h, pitchEst);
           this.hoverSpriteMesh.geometry = this.getCachedHoverSpriteGeo(hoverSpec);
           this.hoverSpriteMat.color.setHex(valid ? 0xcffafe : 0xfecdd3);
@@ -3742,6 +3739,13 @@ totalEmissiveRadiance += terrainEmissive;`
           // CRITICAL: `previewFrameBarMesh` already renders grounded 3D cyan border bars;
           // keep `singleHoverWire` hidden so its North top wire NEVER slices across `Command Hub`!
           this.singleHoverWire.visible = false;
+        } else if (hoverSpec && tools.cameraMode === 'architect') {
+          const boxH = def.w >= 4 ? 2.4 : def.w === 3 ? 1.8 : def.w === 2 ? 1.5 : 0.9;
+          this.singleHoverWire.position.set(centerX, groundY + boxH * 0.5, centerZ);
+          this.singleHoverWire.scale.set(def.w * 0.92, boxH, def.h * 0.92);
+          this.singleHoverWireMat.color.copy(valid ? this.colorValidRim : this.colorInvalidRim);
+          this.singleHoverWireMat.opacity = 0.78 + 0.16 * hoverPulse;
+          this.singleHoverWire.visible = true;
         } else if (def.w === 1 && def.h === 1) {
           this.singleHoverWire.position.set(centerX, groundY + 0.045, centerZ);
           this.singleHoverWire.scale.set(def.w, 0.16, def.h);

@@ -49,7 +49,8 @@ const BELT_SPLINE_SEGMENTS = 14;
 const BELT_PEAK_BANK_RAD = 0.145;
 
 const PIONEER_PITCH_RAD = (48 * Math.PI) / 180;
-const ARCHITECT_PITCH_RAD = (84 * Math.PI) / 180;
+const ARCHITECT_PITCH_RAD = (80 * Math.PI) / 180;
+export const TOP_DOWN_3D_PITCH_RAD = (60 * Math.PI) / 180;
 
 export type BeltRelIn = 'rear' | 'left' | 'right';
 
@@ -119,8 +120,8 @@ export const FACTORIO_MACHINE_SPRITE_SPECS: Partial<
     px1: 624,
     py0: 46,
     py1: 622,
-    tilt48: -0.7,
-    tilt84: -0.94,
+    tilt48: -0.82,
+    tilt84: -1.04,
     hingeRatio48: 0.44,
     hingeRatio84: 0.44,
   },
@@ -133,8 +134,8 @@ export const FACTORIO_MACHINE_SPRITE_SPECS: Partial<
     px1: 571,
     py0: 16,
     py1: 622,
-    tilt48: -0.7,
-    tilt84: -0.94,
+    tilt48: -0.82,
+    tilt84: -1.04,
     hingeRatio48: 0.33,
     hingeRatio84: 0.36,
   },
@@ -147,8 +148,8 @@ export const FACTORIO_MACHINE_SPRITE_SPECS: Partial<
     px1: 565,
     py0: 16,
     py1: 622,
-    tilt48: -0.7,
-    tilt84: -0.94,
+    tilt48: -0.82,
+    tilt84: -1.04,
     hingeRatio48: 0.33,
     hingeRatio84: 0.36,
   },
@@ -161,8 +162,8 @@ export const FACTORIO_MACHINE_SPRITE_SPECS: Partial<
     px1: 599,
     py0: 16,
     py1: 622,
-    tilt48: -0.7,
-    tilt84: -0.94,
+    tilt48: -0.82,
+    tilt84: -1.04,
     hingeRatio48: 0.33,
     hingeRatio84: 0.36,
   },
@@ -175,8 +176,8 @@ export const FACTORIO_MACHINE_SPRITE_SPECS: Partial<
     px1: 624,
     py0: 22,
     py1: 622,
-    tilt48: -0.7,
-    tilt84: -0.94,
+    tilt48: -0.82,
+    tilt84: -1.04,
     hingeRatio48: 0.33,
     hingeRatio84: 0.36,
   },
@@ -189,8 +190,8 @@ export const FACTORIO_MACHINE_SPRITE_SPECS: Partial<
     px1: 609,
     py0: 16,
     py1: 622,
-    tilt48: -0.7,
-    tilt84: -0.94,
+    tilt48: -0.82,
+    tilt84: -1.04,
     hingeRatio48: 0.33,
     hingeRatio84: 0.36,
   },
@@ -203,8 +204,8 @@ export const FACTORIO_MACHINE_SPRITE_SPECS: Partial<
     px1: 624,
     py0: 36,
     py1: 622,
-    tilt48: -0.7,
-    tilt84: -0.94,
+    tilt48: -0.82,
+    tilt84: -1.04,
     hingeRatio48: 0.34,
     hingeRatio84: 0.36,
   },
@@ -217,8 +218,8 @@ export const FACTORIO_MACHINE_SPRITE_SPECS: Partial<
     px1: 615,
     py0: 16,
     py1: 622,
-    tilt48: -0.7,
-    tilt84: -0.94,
+    tilt48: -0.82,
+    tilt84: -1.04,
     hingeRatio48: 0.41,
     hingeRatio84: 0.42,
   },
@@ -231,8 +232,8 @@ export const FACTORIO_MACHINE_SPRITE_SPECS: Partial<
     px1: 621,
     py0: 16,
     py1: 622,
-    tilt48: -0.7,
-    tilt84: -0.94,
+    tilt48: -0.82,
+    tilt84: -1.04,
     hingeRatio48: 0.44,
     hingeRatio84: 0.44,
   },
@@ -264,7 +265,7 @@ function evalSpriteAnalyticReliefZ(
   fy: number
 ): number {
   const basePin = THREE.MathUtils.smoothstep(fy, 0.0, 0.14);
-  const maxBulge = Math.min(0.32, 0.16 + spec.spriteW * 0.042);
+  const maxBulge = Math.min(0.38, 0.2 + spec.spriteW * 0.052);
   const tentX = Math.max(0, 1.0 - Math.pow(Math.abs(fx * 2 - 1), 1.25));
   const archY =
     Math.sin(Math.min(1, fy * 1.08) * Math.PI * 0.82) +
@@ -2366,10 +2367,12 @@ function createParticlePool(size: number): ParticleSlot[] {
 }
 
 const HULL_SLICE_OFFSETS: ReadonlyArray<readonly [number, number]> = [
-  [-0.2, 0.032],
-  [-0.15, 0.024],
-  [-0.1, 0.016],
-  [-0.05, 0.008],
+  [-0.33, 0.048],
+  [-0.275, 0.04],
+  [-0.22, 0.032],
+  [-0.165, 0.024],
+  [-0.11, 0.016],
+  [-0.055, 0.008],
 ];
 
 interface SharedAssets {
@@ -2410,12 +2413,7 @@ interface SharedAssets {
 
   facilityAtlasMat: THREE.MeshStandardMaterial;
   facilityDarkWeatheredMat: THREE.MeshStandardMaterial;
-  rearSpriteHullMats: [
-    THREE.MeshStandardMaterial,
-    THREE.MeshStandardMaterial,
-    THREE.MeshStandardMaterial,
-    THREE.MeshStandardMaterial,
-  ];
+  rearSpriteHullMats: THREE.MeshStandardMaterial[];
   animFlipbookMat: THREE.MeshStandardMaterial;
   animFlipbookIdleMat: THREE.MeshStandardMaterial;
   beltItemSpriteMat: THREE.MeshStandardMaterial;
@@ -2519,13 +2517,8 @@ function createSharedAssets(): SharedAssets {
   facilityDarkWeatheredMat.roughness = 0.74;
   facilityDarkWeatheredMat.metalness = 0.46;
 
-  // 4-Slice Laminated 3D Cast-Iron Hull Backing Materials (-0.20m -> -0.05m)
-  const rearHullHexes: [number, number, number, number] = [
-    0x1c1917,
-    0x282420,
-    0x36312b,
-    0x463f38,
-  ];
+  // 6-Slice Laminated 3D Cast-Iron Hull Backing Materials (-0.33m -> -0.055m)
+  const rearHullHexes = [0x161412, 0x1e1b18, 0x27231f, 0x312c27, 0x3c362f, 0x484038];
   const rearSpriteHullMats = rearHullHexes.map(
     (hex) =>
       new THREE.MeshStandardMaterial({
@@ -2538,12 +2531,7 @@ function createSharedAssets(): SharedAssets {
         metalness: 0.45,
         side: THREE.DoubleSide,
       })
-  ) as [
-    THREE.MeshStandardMaterial,
-    THREE.MeshStandardMaterial,
-    THREE.MeshStandardMaterial,
-    THREE.MeshStandardMaterial,
-  ];
+  );
 
   const attachAnimDepthRelief = (
     mat: THREE.MeshStandardMaterial,
@@ -2839,7 +2827,7 @@ interface BuildingVisual {
   // Mechanical 3D Logistics Animated Assemblies (`splitter`, `merger`, `stash_port`)
   animParts?: LogisticsAnimParts;
 
-  // Layer 4: 5-Slice Laminated 3D Cast-Iron Hull Stack + Surface-Locked Flipbook
+  // Layer 4: 6-Slice Laminated 3D Cast-Iron Hull Stack + Surface-Locked Flipbook
   spriteSpec?: FactorioMachineSpriteSpec;
   spritePivot?: THREE.Group;
   rearHullMeshes?: THREE.Mesh[];
@@ -2850,6 +2838,14 @@ interface BuildingVisual {
   animQuadMesh?: THREE.Mesh;
   animAccum: number;
   lastAnimFrameCol: number;
+
+  // Layer 4-3D: Full-Height Sculpted True 3D PBR Architecture for Steep/Top-Down Views (eliminates card flattening!)
+  solid3DGroup?: THREE.Group;
+  solid3DDrillShaft?: THREE.Object3D;
+  solid3DRotor?: THREE.Object3D;
+  solid3DArmL?: THREE.Object3D;
+  solid3DArmR?: THREE.Object3D;
+  solid3DGlowMat?: THREE.MeshStandardMaterial;
 
   // Layer 5: Bottleneck Status Lamp, Unpowered Alert Pip & Dynamic Working Accents
   lampLensMat?: THREE.MeshStandardMaterial;
@@ -3547,31 +3543,41 @@ export class FactoryMeshes {
     const rootY = vis.root.position.y;
     const rootZ = vis.root.position.z;
 
-    // 1. Update Layer 4 Camera-Pitch-Aware Isometric Tilt, Hinge Pose & 5-Slice Laminated Hull Stack
-    let tiltX = -0.7;
+    // 1. Update Layer 4 Camera-Pitch-Aware Mode:
+    //    - Pioneer Isometric (< 60°): Crisp 6-Slice Painted Factorio Sprite + 8-Frame Flipbook
+    //    - Top-Down Architect (>= 60°): Full-Height True 3D Sculpted PBR Architecture (ZERO card flattening!)
+    let tiltX = -0.82;
     let hingeZ = b.h * 0.3;
     let hingeY = 0.06;
     const animBaseZ = 0.018;
+    const useTopDown3D = Boolean(vis.solid3DGroup) && cameraPitchRad >= TOP_DOWN_3D_PITCH_RAD;
+
+    if (vis.solid3DGroup) {
+      vis.solid3DGroup.visible = useTopDown3D;
+    }
 
     if (vis.spriteSpec && vis.spritePivot && vis.spriteMesh) {
+      vis.spritePivot.visible = !useTopDown3D;
       const pose = computeFactorioSpritePose(vis.spriteSpec, b.h, cameraPitchRad);
       tiltX = pose.tiltX;
       hingeZ = pose.hingeZ;
       hingeY = pose.hingeY;
-      vis.spritePivot.position.set(0, hingeY, hingeZ);
-      vis.spritePivot.rotation.x = tiltX;
-      vis.spriteMesh.position.set(0, 0, 0);
-      vis.spriteMesh.scale.set(1, 1, 1);
-      if (vis.rearHullMeshes) {
-        for (let s = 0; s < vis.rearHullMeshes.length; s++) {
-          const [offZ, offY] = HULL_SLICE_OFFSETS[s];
-          vis.rearHullMeshes[s].position.set(0, offY, offZ);
-          vis.rearHullMeshes[s].scale.set(1, 1, 1);
+      if (!useTopDown3D) {
+        vis.spritePivot.position.set(0, hingeY, hingeZ);
+        vis.spritePivot.rotation.x = tiltX;
+        vis.spriteMesh.position.set(0, 0, 0);
+        vis.spriteMesh.scale.set(1, 1, 1);
+        if (vis.rearHullMeshes) {
+          for (let s = 0; s < vis.rearHullMeshes.length; s++) {
+            const [offZ, offY] = HULL_SLICE_OFFSETS[s];
+            vis.rearHullMeshes[s].position.set(0, offY, offZ);
+            vis.rearHullMeshes[s].scale.set(1, 1, 1);
+          }
         }
-      }
-      if (vis.animQuadMesh) {
-        vis.animQuadMesh.position.set(0, 0, animBaseZ);
-        vis.animQuadMesh.scale.set(1, 1, 1);
+        if (vis.animQuadMesh) {
+          vis.animQuadMesh.position.set(0, 0, animBaseZ);
+          vis.animQuadMesh.scale.set(1, 1, 1);
+        }
       }
     }
 
@@ -3621,15 +3627,18 @@ export class FactoryMeshes {
       }
     }
 
-    // 3. Default Dynamic Selective Emissive Intensity on Layer 4 Sprite Material
+    // 3. Default Dynamic Selective Emissive Intensity on Layer 4 Sprite & Top-Down 3D Glow Materials
+    const defaultGlow =
+      effStatus === 'no_power'
+        ? 0.06
+        : effStatus === 'working'
+          ? 1.05 + 0.12 * Math.sin(elapsedSec * 4.5 + phase)
+          : 0.35;
     if (vis.spriteMat) {
-      if (effStatus === 'no_power') {
-        vis.spriteMat.emissiveIntensity = 0.06;
-      } else if (effStatus === 'working') {
-        vis.spriteMat.emissiveIntensity = 1.05 + 0.12 * Math.sin(elapsedSec * 4.5 + phase);
-      } else {
-        vis.spriteMat.emissiveIntensity = 0.35;
-      }
+      vis.spriteMat.emissiveIntensity = defaultGlow;
+    }
+    if (vis.solid3DGlowMat) {
+      vis.solid3DGlowMat.emissiveIntensity = defaultGlow * 1.15;
     }
 
     let turretFiring = false;
@@ -3639,31 +3648,35 @@ export class FactoryMeshes {
       case 'refiner': {
         if (b.status === 'working') {
           // Warm flickering blast furnace hearth glow
-          if (vis.spriteMat) {
-            vis.spriteMat.emissiveIntensity =
-              0.95 +
-              0.32 * Math.sin(elapsedSec * 9.4 + phase) +
-              0.12 * Math.cos(elapsedSec * 21.0 + phase * 1.7);
-          }
+          const hearthIntensity =
+            0.95 +
+            0.32 * Math.sin(elapsedSec * 9.4 + phase) +
+            0.12 * Math.cos(elapsedSec * 21.0 + phase * 1.7);
+          if (vis.spriteMat) vis.spriteMat.emissiveIntensity = hearthIntensity;
+          if (vis.solid3DGlowMat) vis.solid3DGlowMat.emissiveIntensity = hearthIntensity * 1.45;
 
           vis.plumeTimer += dt;
           if (vis.plumeTimer >= 0.18 && vis.spriteSpec) {
             vis.plumeTimer = 0;
-            // Alternate between the twin smokestack mouths in cell (2, 0)
+            // Alternate between the twin smokestack mouths
             const useTallStack = Math.random() > 0.45;
-            const fx = useTallStack ? 0.098 : 0.265;
-            const fy = useTallStack ? 0.98 : 0.904;
-            const pos = this.sampleSpriteFeatureWorldPos(
-              rootX,
-              rootY,
-              rootZ,
-              vis.spriteSpec,
-              hingeY,
-              hingeZ,
-              tiltX,
-              fx,
-              fy
-            );
+            const pos = useTopDown3D
+              ? {
+                  wx: rootX + (useTallStack ? 0.18 : 0.5),
+                  wy: rootY + (useTallStack ? 2.86 : 2.72),
+                  wz: rootZ + (useTallStack ? -0.34 : -0.08),
+                }
+              : this.sampleSpriteFeatureWorldPos(
+                  rootX,
+                  rootY,
+                  rootZ,
+                  vis.spriteSpec,
+                  hingeY,
+                  hingeZ,
+                  tiltX,
+                  useTallStack ? 0.098 : 0.265,
+                  useTallStack ? 0.98 : 0.904
+                );
 
             const isQuartz = b.recipeId === 'quartz_crushing';
             const isBio = b.recipeId === 'bio_weaving' || b.recipeId === 'seed_extraction';
@@ -3710,32 +3723,36 @@ export class FactoryMeshes {
 
       case 'thermal_bank': {
         if (b.status === 'working') {
-          if (vis.spriteMat) {
-            vis.spriteMat.emissiveIntensity =
-              0.98 +
-              0.3 * Math.sin(elapsedSec * 8.2 + phase) +
-              0.1 * Math.sin(elapsedSec * 19.5 + phase);
-          }
+          const glow =
+            0.98 +
+            0.3 * Math.sin(elapsedSec * 8.2 + phase) +
+            0.1 * Math.sin(elapsedSec * 19.5 + phase);
+          if (vis.spriteMat) vis.spriteMat.emissiveIntensity = glow;
+          if (vis.solid3DGlowMat) vis.solid3DGlowMat.emissiveIntensity = glow * 1.3;
+          if (vis.solid3DRotor) vis.solid3DRotor.rotation.y += dt * 7.5;
 
           vis.plumeTimer += dt;
           const interval = b.fuelKind === 'power_cell' ? 0.16 : 0.22;
           if (vis.plumeTimer >= interval && vis.spriteSpec) {
             vis.plumeTimer = 0;
-            // Wispy translucent warm grey-white steam puffs (zero blue torus rings!)
             const fromBoiler = Math.random() > 0.38;
-            const fx = fromBoiler ? -0.18 : 0.22;
-            const fy = fromBoiler ? 0.92 : 0.78;
-            const pos = this.sampleSpriteFeatureWorldPos(
-              rootX,
-              rootY,
-              rootZ,
-              vis.spriteSpec,
-              hingeY,
-              hingeZ,
-              tiltX,
-              fx,
-              fy
-            );
+            const pos = useTopDown3D
+              ? {
+                  wx: rootX + (fromBoiler ? -0.34 : 0.22),
+                  wy: rootY + (fromBoiler ? 2.58 : 2.42),
+                  wz: rootZ + (fromBoiler ? -0.28 : -0.24),
+                }
+              : this.sampleSpriteFeatureWorldPos(
+                  rootX,
+                  rootY,
+                  rootZ,
+                  vis.spriteSpec,
+                  hingeY,
+                  hingeZ,
+                  tiltX,
+                  fromBoiler ? -0.18 : 0.22,
+                  fromBoiler ? 0.92 : 0.78
+                );
 
             this.spawnSmoke(
               pos.wx + (Math.random() - 0.5) * 0.07,
@@ -3756,17 +3773,23 @@ export class FactoryMeshes {
 
       case 'mining_rig': {
         if (b.status === 'working' && vis.spriteMesh) {
-          // Subtle high-frequency mechanical drill vibration (+-0.015m) across 5-slice laminated hull + anim patch
-          const vibX = Math.sin(elapsedSec * 47.0 + phase) * 0.015;
-          const vibY = Math.abs(Math.cos(elapsedSec * 61.0 + phase)) * 0.012;
-          vis.spriteMesh.position.set(vibX, vibY, 0);
-          if (vis.rearHullMeshes) {
-            for (let s = 0; s < vis.rearHullMeshes.length; s++) {
-              const [offZ, offY] = HULL_SLICE_OFFSETS[s];
-              vis.rearHullMeshes[s].position.set(vibX, offY + vibY, offZ);
-            }
+          if (vis.solid3DDrillShaft) {
+            vis.solid3DDrillShaft.rotation.y += dt * 11.5;
+            vis.solid3DDrillShaft.position.y = 1.12 + Math.sin(elapsedSec * 14.0 + phase) * 0.14;
           }
-          if (vis.animQuadMesh) vis.animQuadMesh.position.set(vibX, vibY, animBaseZ);
+          // Subtle high-frequency mechanical drill vibration (+-0.015m) across laminated hull + anim patch
+          if (!useTopDown3D) {
+            const vibX = Math.sin(elapsedSec * 47.0 + phase) * 0.015;
+            const vibY = Math.abs(Math.cos(elapsedSec * 61.0 + phase)) * 0.012;
+            vis.spriteMesh.position.set(vibX, vibY, 0);
+            if (vis.rearHullMeshes) {
+              for (let s = 0; s < vis.rearHullMeshes.length; s++) {
+                const [offZ, offY] = HULL_SLICE_OFFSETS[s];
+                vis.rearHullMeshes[s].position.set(vibX, offY + vibY, offZ);
+              }
+            }
+            if (vis.animQuadMesh) vis.animQuadMesh.position.set(vibX, vibY, animBaseZ);
+          }
 
           vis.sparkTimer += dt;
           if (vis.sparkTimer >= 0.09) {
@@ -3812,34 +3835,43 @@ export class FactoryMeshes {
       case 'assembler': {
         if (b.status === 'working' && vis.spriteMesh && vis.spriteSpec) {
           const workPulse = Math.sin(elapsedSec * 12.5 + phase);
-          const sx = 1 - workPulse * 0.007;
-          const sy = 1 + workPulse * 0.01;
-          vis.spriteMesh.scale.set(sx, sy, 1);
-          if (vis.rearHullMeshes) {
-            for (let s = 0; s < vis.rearHullMeshes.length; s++) {
-              vis.rearHullMeshes[s].scale.set(sx, sy, 1);
+          if (vis.solid3DArmL && vis.solid3DArmR) {
+            vis.solid3DArmL.rotation.y = Math.sin(elapsedSec * 7.2 + phase) * 0.38;
+            vis.solid3DArmL.rotation.x = Math.cos(elapsedSec * 9.6 + phase) * 0.18;
+            vis.solid3DArmR.rotation.y = -Math.sin(elapsedSec * 7.2 + phase + 1.1) * 0.38;
+            vis.solid3DArmR.rotation.x = Math.cos(elapsedSec * 9.6 + phase + 1.1) * 0.18;
+          }
+          if (!useTopDown3D) {
+            const sx = 1 - workPulse * 0.007;
+            const sy = 1 + workPulse * 0.01;
+            vis.spriteMesh.scale.set(sx, sy, 1);
+            if (vis.rearHullMeshes) {
+              for (let s = 0; s < vis.rearHullMeshes.length; s++) {
+                vis.rearHullMeshes[s].scale.set(sx, sy, 1);
+              }
             }
+            if (vis.animQuadMesh) vis.animQuadMesh.scale.set(sx, sy, 1);
           }
-          if (vis.animQuadMesh) vis.animQuadMesh.scale.set(sx, sy, 1);
-          if (vis.spriteMat) {
-            vis.spriteMat.emissiveIntensity =
-              1.05 + 0.28 * Math.max(0, Math.sin(elapsedSec * 18.0 + phase));
-          }
+          const weldFlash = 1.05 + 0.28 * Math.max(0, Math.sin(elapsedSec * 18.0 + phase));
+          if (vis.spriteMat) vis.spriteMat.emissiveIntensity = weldFlash;
+          if (vis.solid3DGlowMat) vis.solid3DGlowMat.emissiveIntensity = weldFlash * 1.35;
 
           vis.sparkTimer += dt;
           if (vis.sparkTimer >= 0.13) {
             vis.sparkTimer = 0;
-            const weldPos = this.sampleSpriteFeatureWorldPos(
-              rootX,
-              rootY,
-              rootZ,
-              vis.spriteSpec,
-              hingeY,
-              hingeZ,
-              tiltX,
-              0.04,
-              0.54
-            );
+            const weldPos = useTopDown3D
+              ? { wx: rootX, wy: rootY + 1.12, wz: rootZ + 0.08 }
+              : this.sampleSpriteFeatureWorldPos(
+                  rootX,
+                  rootY,
+                  rootZ,
+                  vis.spriteSpec,
+                  hingeY,
+                  hingeZ,
+                  tiltX,
+                  0.04,
+                  0.54
+                );
             this.spawnSpark(
               weldPos.wx + (Math.random() - 0.5) * 0.16,
               weldPos.wy,
@@ -3859,24 +3891,29 @@ export class FactoryMeshes {
 
       case 'planter': {
         if (b.status === 'working') {
-          if (vis.spriteMat) {
-            vis.spriteMat.emissiveIntensity =
-              0.98 + 0.24 * Math.sin(elapsedSec * 3.2 + phase);
-          }
+          const bioPulse = 0.98 + 0.24 * Math.sin(elapsedSec * 3.2 + phase);
+          if (vis.spriteMat) vis.spriteMat.emissiveIntensity = bioPulse;
+          if (vis.solid3DGlowMat) vis.solid3DGlowMat.emissiveIntensity = bioPulse * 1.25;
           vis.sparkTimer += dt;
           if (vis.sparkTimer >= 0.36 && vis.spriteSpec) {
             vis.sparkTimer = 0;
-            const domePos = this.sampleSpriteFeatureWorldPos(
-              rootX,
-              rootY,
-              rootZ,
-              vis.spriteSpec,
-              hingeY,
-              hingeZ,
-              tiltX,
-              (Math.random() - 0.5) * 0.32,
-              0.55 + Math.random() * 0.25
-            );
+            const domePos = useTopDown3D
+              ? {
+                  wx: rootX + (Math.random() - 0.5) * 0.5,
+                  wy: rootY + 1.45,
+                  wz: rootZ + (Math.random() - 0.5) * 0.5,
+                }
+              : this.sampleSpriteFeatureWorldPos(
+                  rootX,
+                  rootY,
+                  rootZ,
+                  vis.spriteSpec,
+                  hingeY,
+                  hingeZ,
+                  tiltX,
+                  (Math.random() - 0.5) * 0.32,
+                  0.55 + Math.random() * 0.25
+                );
             this.spawnSpark(
               domePos.wx,
               domePos.wy,
@@ -3915,18 +3952,22 @@ export class FactoryMeshes {
 
         // Rotating 3D micro-radar dish + pulsing beacon locked to command tower crown
         if (vis.radarPivot && vis.spriteSpec) {
-          const topPos = this.sampleSpriteFeatureWorldPos(
-            0,
-            0,
-            0,
-            vis.spriteSpec,
-            hingeY,
-            hingeZ,
-            tiltX,
-            0.01,
-            0.95
-          );
-          vis.radarPivot.position.set(topPos.wx, topPos.wy + 0.08, topPos.wz + 0.06);
+          if (useTopDown3D) {
+            vis.radarPivot.position.set(0, 3.44, 0);
+          } else {
+            const topPos = this.sampleSpriteFeatureWorldPos(
+              0,
+              0,
+              0,
+              vis.spriteSpec,
+              hingeY,
+              hingeZ,
+              tiltX,
+              0.01,
+              0.95
+            );
+            vis.radarPivot.position.set(topPos.wx, topPos.wy + 0.08, topPos.wz + 0.06);
+          }
           vis.radarPivot.rotation.y = elapsedSec * 1.35;
         }
         if (vis.beaconMat) {
@@ -3938,17 +3979,19 @@ export class FactoryMeshes {
         if (vis.plumeTimer >= 0.46 && vis.spriteSpec) {
           vis.plumeTimer = 0;
           const sideSign = Math.random() > 0.5 ? 1 : -1;
-          const ventPos = this.sampleSpriteFeatureWorldPos(
-            rootX,
-            rootY,
-            rootZ,
-            vis.spriteSpec,
-            hingeY,
-            hingeZ,
-            tiltX,
-            sideSign * 0.22,
-            0.72
-          );
+          const ventPos = useTopDown3D
+            ? { wx: rootX + sideSign * 0.96, wy: rootY + 2.74, wz: rootZ - 0.52 }
+            : this.sampleSpriteFeatureWorldPos(
+                rootX,
+                rootY,
+                rootZ,
+                vis.spriteSpec,
+                hingeY,
+                hingeZ,
+                tiltX,
+                sideSign * 0.22,
+                0.72
+              );
           this.spawnSmoke(
             ventPos.wx,
             ventPos.wy,
@@ -3983,18 +4026,22 @@ export class FactoryMeshes {
           }
         }
         if (vis.beaconMesh && vis.beaconMat && vis.spriteSpec) {
-          const mastTop = this.sampleSpriteFeatureWorldPos(
-            0,
-            0,
-            0,
-            vis.spriteSpec,
-            hingeY,
-            hingeZ,
-            tiltX,
-            0.33,
-            0.96
-          );
-          vis.beaconMesh.position.set(mastTop.wx, mastTop.wy, mastTop.wz + 0.05);
+          if (useTopDown3D) {
+            vis.beaconMesh.position.set(0.95, 3.48, 0.12);
+          } else {
+            const mastTop = this.sampleSpriteFeatureWorldPos(
+              0,
+              0,
+              0,
+              vis.spriteSpec,
+              hingeY,
+              hingeZ,
+              tiltX,
+              0.33,
+              0.96
+            );
+            vis.beaconMesh.position.set(mastTop.wx, mastTop.wy, mastTop.wz + 0.05);
+          }
           const blink = 0.5 + 0.5 * Math.sin(elapsedSec * 5.0 + phase);
           vis.beaconMat.color.setHex(state.outpostReclaimed ? 0x34d399 : 0xf59e0b);
           vis.beaconMat.emissive.setHex(state.outpostReclaimed ? 0x10b981 : 0xd97706);
@@ -4004,17 +4051,19 @@ export class FactoryMeshes {
           vis.plumeTimer += dt;
           if (vis.plumeTimer >= 0.52) {
             vis.plumeTimer = 0;
-            const ventPos = this.sampleSpriteFeatureWorldPos(
-              rootX,
-              rootY,
-              rootZ,
-              vis.spriteSpec,
-              hingeY,
-              hingeZ,
-              tiltX,
-              -0.25,
-              0.76
-            );
+            const ventPos = useTopDown3D
+              ? { wx: rootX - 0.82, wy: rootY + 2.02, wz: rootZ - 0.45 }
+              : this.sampleSpriteFeatureWorldPos(
+                  rootX,
+                  rootY,
+                  rootZ,
+                  vis.spriteSpec,
+                  hingeY,
+                  hingeZ,
+                  tiltX,
+                  -0.25,
+                  0.76
+                );
             this.spawnSmoke(
               ventPos.wx,
               ventPos.wy,
@@ -4071,18 +4120,24 @@ export class FactoryMeshes {
 
       case 'pulse_turret': {
         if (vis.turretHead && vis.spriteSpec) {
-          const mountPos = this.sampleSpriteFeatureWorldPos(
-            0,
-            0,
-            0,
-            vis.spriteSpec,
-            hingeY,
-            hingeZ,
-            tiltX,
-            0,
-            0.74
-          );
-          vis.turretHead.position.set(mountPos.wx, mountPos.wy + 0.08, mountPos.wz + 0.08);
+          if (useTopDown3D) {
+            vis.turretHead.position.set(0, 0.88, 0);
+            vis.turretHead.scale.setScalar(1.38);
+          } else {
+            const mountPos = this.sampleSpriteFeatureWorldPos(
+              0,
+              0,
+              0,
+              vis.spriteSpec,
+              hingeY,
+              hingeZ,
+              tiltX,
+              0,
+              0.74
+            );
+            vis.turretHead.position.set(mountPos.wx, mountPos.wy + 0.08, mountPos.wz + 0.08);
+            vis.turretHead.scale.setScalar(1.0);
+          }
 
           let desiredWorldYaw = Math.sin(elapsedSec * 1.25 + phase) * 0.65;
           let hasTarget = false;
@@ -4127,9 +4182,9 @@ export class FactoryMeshes {
                 const fwdX = -Math.sin(vis.turretYaw);
                 const fwdZ = -Math.cos(vis.turretYaw);
                 this.spawnSpark(
-                  rootX + mountPos.wx + fwdX * 0.42,
-                  rootY + mountPos.wy + 0.08,
-                  rootZ + mountPos.wz + 0.08 + fwdZ * 0.42,
+                  rootX + vis.turretHead.position.x + fwdX * 0.42,
+                  rootY + vis.turretHead.position.y,
+                  rootZ + vis.turretHead.position.z + fwdZ * 0.42,
                   fwdX * 2.2 + (Math.random() - 0.5) * 0.4,
                   0.35 + Math.random() * 0.35,
                   fwdZ * 2.2 + (Math.random() - 0.5) * 0.4,
@@ -4384,6 +4439,9 @@ transformed.z += spriteDepthSample * 0.06 * smoothstep( 0.0, 0.16, uvLocalY );`
 
       root.add(spritePivot);
       vis.spritePivot = spritePivot;
+
+      // Layer 4-3D: Full-Height Sculpted True 3D PBR Building Volume for Steep/Top-Down Views
+      this.buildTrue3DTopDownArchitecture(vis, b);
     }
 
     // Layer 5: Bottleneck Status Lamp + Unpowered Alert Pip + Per-Machine Active 3D Accents
@@ -6020,6 +6078,648 @@ transformed.z += spriteDepthSample * 0.06 * smoothstep( 0.0, 0.16, uvLocalY );`
   }
 
   // ---------------------------------------------------------------------------
+  // Layer 4-3D: Full-Height Sculpted True 3D PBR Architecture (Top-Down View)
+  // Prevents flat 2D sprite card thinning & perspective squash at steep angles!
+  // ---------------------------------------------------------------------------
+
+  private buildTrue3DTopDownArchitecture(vis: BuildingVisual, b: BuildingEntity): void {
+    const g = new THREE.Group();
+    g.name = `Solid3D_${b.type}`;
+    g.visible = false;
+    vis.root.add(g);
+    vis.solid3DGroup = g;
+
+    const darkMat = this.assets.facilityDarkWeatheredMat;
+    const atlasMat = this.assets.facilityAtlasMat;
+
+    const addBox = (
+      parent: THREE.Object3D,
+      sx: number,
+      sy: number,
+      sz: number,
+      px: number,
+      py: number,
+      pz: number,
+      faces: FacilityAtlasCellId | BoxFaceCells,
+      mat: THREE.Material = darkMat,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ): THREE.Mesh => {
+      const m = this.addAtlasBox(parent, sx, sy, sz, px, py, pz, faces, true, 0, mat);
+      if (rx !== 0 || ry !== 0 || rz !== 0) m.rotation.set(rx, ry, rz);
+      return m;
+    };
+
+    const addCyl = (
+      parent: THREE.Object3D,
+      rTop: number,
+      rBot: number,
+      h: number,
+      segs: number,
+      px: number,
+      py: number,
+      pz: number,
+      sideCell: FacilityAtlasCellId,
+      capCell: FacilityAtlasCellId,
+      mat: THREE.Material = darkMat,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ): THREE.Mesh => {
+      const geo = this.getCachedAtlasCylGeo(rTop, rBot, h, segs, sideCell, capCell);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(px, py, pz);
+      if (rx !== 0 || ry !== 0 || rz !== 0) m.rotation.set(rx, ry, rz);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      parent.add(m);
+      return m;
+    };
+
+    const addStrut = (
+      parent: THREE.Object3D,
+      ax: number,
+      ay: number,
+      az: number,
+      bx: number,
+      by: number,
+      bz: number,
+      thick: number,
+      faces: FacilityAtlasCellId | BoxFaceCells,
+      mat: THREE.Material = darkMat
+    ): void => {
+      this.addAtlasStrut(parent, ax, ay, az, bx, by, bz, thick, thick, faces, true, mat);
+    };
+
+    switch (b.type) {
+      case 'mining_rig': {
+        // Heavy riveted steel bedplate + ore hopper pit
+        addBox(g, 1.56, 0.3, 1.52, 0, 0.22, 0.02, {
+          py: 'steel_ribbing',
+          all: 'highvolt_carbon',
+        });
+        addBox(g, 0.92, 0.24, 0.86, 0, 0.44, 0.02, {
+          py: 'hazard_bumper',
+          all: 'foundry_corten',
+        });
+        // 4 tapered weathered Corten & brass A-frame derrick legs (`y = 0.2..2.22m`)
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            addStrut(
+              g,
+              sx * 0.66,
+              0.24,
+              sz * 0.6,
+              sx * 0.34,
+              2.18,
+              sz * 0.28,
+              0.13,
+              { py: 'brass_instrument_trim', all: 'foundry_corten' }
+            );
+          }
+          // Side X-braces
+          addStrut(g, sx * 0.56, 0.72, -0.5, sx * 0.44, 1.52, 0.38, 0.065, 'slate_armor');
+          addStrut(g, sx * 0.56, 0.72, 0.5, sx * 0.44, 1.52, -0.38, 0.065, 'slate_armor');
+        }
+        // Mid crossbeam ring
+        addBox(g, 1.06, 0.1, 0.94, 0, 1.24, 0, { py: 'hazard_bumper', all: 'slate_armor' });
+        // Crown motor gearbox & twin coiled hydraulic drums (`y = 2.1..2.52m`)
+        addBox(g, 0.96, 0.38, 0.82, 0, 2.26, -0.02, {
+          py: 'industrial_turbine_roof',
+          pz: 'louver_vent',
+          all: 'slate_armor',
+        });
+        addCyl(
+          g,
+          0.16,
+          0.16,
+          0.98,
+          12,
+          0,
+          2.48,
+          -0.14,
+          'copper_coils',
+          'brass_instrument_trim',
+          atlasMat,
+          0,
+          0,
+          Math.PI * 0.5
+        );
+        // Animated rotating 3D auger bit & plunging shaft
+        const drillGroup = new THREE.Group();
+        drillGroup.position.set(0, 1.16, 0.02);
+        addCyl(drillGroup, 0.12, 0.12, 1.9, 10, 0, 0, 0, 'brass_instrument_trim', 'slate_armor');
+        for (let k = 0; k < 4; k++) {
+          addBox(
+            drillGroup,
+            0.34 - k * 0.04,
+            0.12,
+            0.34 - k * 0.04,
+            0,
+            -0.25 - k * 0.2,
+            0,
+            'foundry_corten',
+            atlasMat,
+            0,
+            k * 0.55,
+            0
+          );
+        }
+        g.add(drillGroup);
+        vis.solid3DDrillShaft = drillGroup;
+        break;
+      }
+
+      case 'refiner': {
+        // Heavy riveted cast-iron blast furnace firebox (`y = 0.08..1.24m`)
+        addBox(g, 1.56, 1.14, 1.48, -0.02, 0.65, 0.04, {
+          py: 'furnace_refractory',
+          pz: 'louver_vent',
+          all: 'highvolt_carbon',
+        });
+        // Corner vertical iron ribs
+        for (const sx of [-0.74, 0.7]) {
+          for (const sz of [-0.66, 0.74]) {
+            addBox(g, 0.14, 1.2, 0.14, sx, 0.68, sz, 'slate_armor');
+          }
+        }
+        // Tapered refractory reduction dome + brass bustle collar (`y = 1.22..1.98m`)
+        addCyl(
+          g,
+          0.54,
+          0.68,
+          0.74,
+          12,
+          -0.02,
+          1.56,
+          0.0,
+          'foundry_corten',
+          'furnace_refractory'
+        );
+        addCyl(g, 0.72, 0.72, 0.12, 12, -0.02, 1.32, 0.0, 'brass_instrument_trim', 'copper_coils', atlasMat);
+        // Twin tall dark-iron smokestacks (`y = 2.82m & 2.66m`) with glowing ember collars
+        addCyl(g, 0.19, 0.22, 1.65, 10, 0.18, 2.02, -0.34, 'highvolt_carbon', 'furnace_refractory');
+        addCyl(g, 0.23, 0.23, 0.11, 10, 0.18, 2.74, -0.34, 'copper_coils', 'brass_instrument_trim', atlasMat);
+        addCyl(g, 0.17, 0.2, 1.52, 10, 0.5, 1.94, -0.08, 'highvolt_carbon', 'furnace_refractory');
+        addCyl(g, 0.21, 0.21, 0.1, 10, 0.5, 2.6, -0.08, 'copper_coils', 'brass_instrument_trim', atlasMat);
+
+        // Glowing recessed blast-furnace hearth & roof vent (flickers warmly when smelting!)
+        const hearthMat = new THREE.MeshStandardMaterial({
+          color: 0xff9b3d,
+          emissive: 0xff5a1f,
+          emissiveIntensity: 1.4,
+          roughness: 0.35,
+          metalness: 0.1,
+        });
+        vis.disposables.push(hearthMat);
+        vis.solid3DGlowMat = hearthMat;
+        this.addBox(g, 0.64, 0.36, 0.1, -0.02, 0.44, 0.76, hearthMat, false, false);
+        const topGlow = new THREE.Mesh(this.assets.cylUnit, hearthMat);
+        topGlow.scale.set(0.32, 0.08, 0.32);
+        topGlow.position.set(-0.02, 1.94, 0.0);
+        g.add(topGlow);
+        break;
+      }
+
+      case 'assembler': {
+        // Heavy industrial olive-slate CNC housing (`y = 0.08..1.48m`) with open top fabrication bay
+        addBox(g, 1.68, 0.88, 1.58, 0, 0.52, 0.02, {
+          py: 'steel_ribbing',
+          pz: 'louver_vent',
+          all: 'slate_armor',
+        });
+        // Raised armored perimeter parapet framing an open top CNC weld pit
+        addBox(g, 1.68, 0.56, 0.28, 0, 1.24, -0.62, {
+          py: 'industrial_turbine_roof',
+          all: 'highvolt_carbon',
+        });
+        addBox(g, 1.68, 0.44, 0.24, 0, 1.18, 0.68, {
+          py: 'hazard_bumper',
+          all: 'highvolt_carbon',
+        });
+        addBox(g, 0.28, 0.56, 1.18, -0.7, 1.24, 0.02, {
+          py: 'brass_instrument_trim',
+          all: 'slate_armor',
+        });
+        addBox(g, 0.28, 0.56, 1.18, 0.7, 1.24, 0.02, {
+          py: 'brass_instrument_trim',
+          all: 'slate_armor',
+        });
+        // Overhead CNC bridge gantry rail + top servo motor turret (`y = 1.6..1.98m`)
+        addBox(g, 1.48, 0.16, 0.28, 0, 1.68, -0.26, {
+          py: 'brass_instrument_trim',
+          all: 'foundry_corten',
+        });
+        addCyl(g, 0.3, 0.34, 0.32, 10, 0, 1.88, -0.26, 'copper_coils', 'industrial_turbine_roof', atlasMat);
+
+        // Glowing CNC weld platen inside the bay
+        const weldMat = new THREE.MeshStandardMaterial({
+          color: 0xfde047,
+          emissive: 0xf59e0b,
+          emissiveIntensity: 0.9,
+          roughness: 0.3,
+          metalness: 0.3,
+        });
+        vis.disposables.push(weldMat);
+        vis.solid3DGlowMat = weldMat;
+        this.addBox(g, 0.52, 0.08, 0.46, 0, 1.0, 0.08, weldMat, false, false);
+
+        // Animated dual yellow-amber 3D robotic welding arms visible straight from top-down!
+        const makeArm = (sx: number): THREE.Group => {
+          const armPivot = new THREE.Group();
+          armPivot.position.set(sx * 0.52, 1.44, -0.14);
+          addBox(armPivot, 0.16, 0.16, 0.16, 0, 0, 0, 'brass_instrument_trim', atlasMat);
+          addBox(armPivot, 0.11, 0.11, 0.48, -sx * 0.12, -0.06, 0.22, 'hazard_bumper', atlasMat, 0.18, -sx * 0.35, 0);
+          addBox(armPivot, 0.08, 0.26, 0.08, -sx * 0.26, -0.22, 0.4, 'copper_coils', atlasMat);
+          g.add(armPivot);
+          return armPivot;
+        };
+        vis.solid3DArmL = makeArm(-1);
+        vis.solid3DArmR = makeArm(1);
+        break;
+      }
+
+      case 'thermal_bank': {
+        // Corten riveted boiler firebox (`-X`)
+        addBox(g, 0.88, 1.54, 1.42, -0.38, 0.85, 0.02, {
+          py: 'louver_vent',
+          pz: 'furnace_refractory',
+          all: 'foundry_corten',
+        });
+        // Horizontal copper-banded steam turbine pressure drum (`+X`)
+        addCyl(
+          g,
+          0.46,
+          0.46,
+          1.26,
+          14,
+          0.4,
+          0.74,
+          0.06,
+          'slate_armor',
+          'brass_instrument_trim',
+          darkMat,
+          Math.PI * 0.5,
+          0,
+          0
+        );
+        for (const rz of [-0.36, 0.06, 0.48]) {
+          addCyl(
+            g,
+            0.5,
+            0.5,
+            0.09,
+            14,
+            0.4,
+            0.74,
+            rz,
+            'copper_coils',
+            'brass_instrument_trim',
+            atlasMat,
+            Math.PI * 0.5,
+            0,
+            0
+          );
+        }
+        // Overhead brass steam crossover pipe arch
+        addStrut(g, -0.32, 1.58, -0.08, 0.04, 1.98, -0.08, 0.18, 'brass_instrument_trim', atlasMat);
+        addStrut(g, 0.04, 1.98, -0.08, 0.4, 1.2, 0.04, 0.18, 'brass_instrument_trim', atlasMat);
+        // Twin exhaust stacks (`y = 2.48m`)
+        addCyl(g, 0.16, 0.19, 1.15, 10, -0.34, 1.98, -0.28, 'highvolt_carbon', 'brass_instrument_trim');
+        addCyl(g, 0.15, 0.18, 1.05, 10, 0.22, 1.88, -0.24, 'highvolt_carbon', 'brass_instrument_trim');
+        // Spinning 3D turbine rotor wheel mounted proudly on the turbine roof/front
+        const rotor = new THREE.Group();
+        rotor.position.set(0.4, 1.24, 0.06);
+        addCyl(rotor, 0.22, 0.22, 0.14, 10, 0, 0, 0, 'brass_instrument_trim', 'copper_coils', atlasMat);
+        addBox(rotor, 0.54, 0.06, 0.12, 0, 0.02, 0, 'hazard_bumper', atlasMat);
+        addBox(rotor, 0.12, 0.06, 0.54, 0, 0.02, 0, 'hazard_bumper', atlasMat);
+        g.add(rotor);
+        vis.solid3DRotor = rotor;
+        // Glowing boiler grate
+        const boilerGlow = new THREE.MeshStandardMaterial({
+          color: 0xffa94d,
+          emissive: 0xea580c,
+          emissiveIntensity: 1.25,
+          roughness: 0.35,
+        });
+        vis.disposables.push(boilerGlow);
+        vis.solid3DGlowMat = boilerGlow;
+        this.addBox(g, 0.44, 0.34, 0.08, -0.38, 0.42, 0.74, boilerGlow, false, false);
+        break;
+      }
+
+      case 'planter': {
+        // Heavy octagonal Celadon-Teal & brass greenhouse ring base (`y = 0.08..0.72m`)
+        addCyl(
+          g,
+          0.9,
+          0.95,
+          0.62,
+          8,
+          0,
+          0.39,
+          0,
+          'botanical_teal',
+          'teal_enamel_plate',
+          atlasMat,
+          0,
+          Math.PI * 0.125,
+          0
+        );
+        addCyl(
+          g,
+          0.93,
+          0.93,
+          0.1,
+          8,
+          0,
+          0.72,
+          0,
+          'brass_instrument_trim',
+          'brass_instrument_trim',
+          atlasMat,
+          0,
+          Math.PI * 0.125,
+          0
+        );
+        // Lush glowing emerald Vita bio-foliage core inside the dome
+        const bioMat = new THREE.MeshStandardMaterial({
+          color: 0x4ade80,
+          emissive: 0x16a34a,
+          emissiveIntensity: 1.15,
+          roughness: 0.45,
+          metalness: 0.05,
+        });
+        vis.disposables.push(bioMat);
+        vis.solid3DGlowMat = bioMat;
+        const bioCore = new THREE.Mesh(this.assets.sphereUnit, bioMat);
+        bioCore.scale.set(0.68, 0.72, 0.68);
+        bioCore.position.set(0, 0.92, 0);
+        g.add(bioCore);
+        // Translucent 3D geodesic glass dome shell + brass meridian ribs!
+        const glassMat = new THREE.MeshStandardMaterial({
+          color: 0x86efac,
+          emissive: 0x14532d,
+          emissiveIntensity: 0.32,
+          transparent: true,
+          opacity: 0.46,
+          roughness: 0.18,
+          metalness: 0.15,
+          depthWrite: false,
+        });
+        vis.disposables.push(glassMat);
+        const dome = new THREE.Mesh(this.assets.sphereUnit, glassMat);
+        dome.scale.set(0.84, 1.16, 0.84);
+        dome.position.set(0, 0.74, 0);
+        g.add(dome);
+        // 4 brass geodesic arch ribs + top ventilator cap
+        for (let r = 0; r < 4; r++) {
+          const ang = (r * Math.PI) / 4;
+          addBox(
+            g,
+            1.66,
+            0.06,
+            0.07,
+            0,
+            1.44,
+            0,
+            'brass_instrument_trim',
+            atlasMat,
+            0,
+            ang,
+            0
+          );
+          addStrut(
+            g,
+            Math.cos(ang) * 0.84,
+            0.74,
+            Math.sin(ang) * 0.84,
+            Math.cos(ang) * 0.24,
+            1.86,
+            Math.sin(ang) * 0.24,
+            0.065,
+            'brass_instrument_trim',
+            atlasMat
+          );
+          addStrut(
+            g,
+            -Math.cos(ang) * 0.84,
+            0.74,
+            -Math.sin(ang) * 0.84,
+            -Math.cos(ang) * 0.24,
+            1.86,
+            -Math.sin(ang) * 0.24,
+            0.065,
+            'brass_instrument_trim',
+            atlasMat
+          );
+        }
+        addCyl(g, 0.24, 0.28, 0.16, 8, 0, 1.9, 0, 'brass_instrument_trim', 'botanical_teal', atlasMat);
+        break;
+      }
+
+      case 'pulse_turret': {
+        // Armored octagonal gun emplacement pedestal (`y = 0.08..0.72m`)
+        addCyl(
+          g,
+          0.42,
+          0.48,
+          0.44,
+          8,
+          0,
+          0.3,
+          0,
+          'highvolt_carbon',
+          'slate_armor',
+          darkMat,
+          0,
+          Math.PI * 0.125,
+          0
+        );
+        addCyl(
+          g,
+          0.36,
+          0.4,
+          0.22,
+          8,
+          0,
+          0.62,
+          0,
+          'foundry_corten',
+          'brass_instrument_trim',
+          atlasMat,
+          0,
+          Math.PI * 0.125,
+          0
+        );
+        // Armor collar ring under the tracking vis.turretHead (mounted at y = 0.82 in top-down mode!)
+        addCyl(g, 0.28, 0.3, 0.12, 10, 0, 0.76, 0, 'brass_instrument_trim', 'highvolt_carbon', atlasMat);
+        break;
+      }
+
+      case 'anchor_core': {
+        // Massive 3-tier octagonal Factorio fortress Command Hub (`y = 0.08..3.32m`)
+        addCyl(
+          g,
+          1.76,
+          1.86,
+          0.86,
+          8,
+          0,
+          0.5,
+          0,
+          'highvolt_carbon',
+          'industrial_turbine_roof',
+          darkMat,
+          0,
+          Math.PI * 0.125,
+          0
+        );
+        addCyl(
+          g,
+          1.32,
+          1.44,
+          0.88,
+          8,
+          0,
+          1.34,
+          0,
+          'slate_armor',
+          'roof_hatch',
+          darkMat,
+          0,
+          Math.PI * 0.125,
+          0
+        );
+        addCyl(
+          g,
+          0.74,
+          0.84,
+          1.12,
+          8,
+          0,
+          2.32,
+          0,
+          'foundry_corten',
+          'industrial_turbine_roof',
+          atlasMat,
+          0,
+          Math.PI * 0.125,
+          0
+        );
+        // 4 heavy armor ramparts bridging lower & upper tiers
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            addStrut(
+              g,
+              sx * 1.56,
+              0.42,
+              sz * 1.56,
+              sx * 0.92,
+              1.74,
+              sz * 0.92,
+              0.24,
+              { py: 'brass_instrument_trim', all: 'foundry_corten' }
+            );
+          }
+        }
+        // Twin exhaust stacks flanking command citadel
+        for (const sx of [-0.96, 0.96]) {
+          addCyl(g, 0.18, 0.22, 1.35, 10, sx, 2.02, -0.52, 'highvolt_carbon', 'brass_instrument_trim');
+        }
+        // Warm golden reactor ring around central turret deck
+        const coreGlow = new THREE.MeshStandardMaterial({
+          color: 0xfde047,
+          emissive: 0xf59e0b,
+          emissiveIntensity: 1.2,
+          roughness: 0.25,
+          metalness: 0.2,
+        });
+        vis.disposables.push(coreGlow);
+        vis.solid3DGlowMat = coreGlow;
+        const glowRing = new THREE.Mesh(this.assets.octUnit, coreGlow);
+        glowRing.scale.set(0.86, 0.16, 0.86);
+        glowRing.position.set(0, 1.82, 0);
+        g.add(glowRing);
+        // Upper radar pedestal collar (`y = 2.9..3.32m`; vis.radarPivot docks cleanly at y = 3.44!)
+        addCyl(g, 0.32, 0.42, 0.44, 8, 0, 3.08, 0, 'brass_instrument_trim', 'copper_coils', atlasMat);
+        break;
+      }
+
+      case 'outpost_alpha': {
+        // Armored frontier logistics bunker (`3x3`, `y = 0.08..1.72m`)
+        addBox(g, 2.22, 1.56, 1.94, -0.14, 0.86, 0.04, {
+          py: 'industrial_turbine_roof',
+          pz: 'louver_vent',
+          all: 'slate_armor',
+        });
+        addBox(g, 1.42, 0.34, 1.24, -0.14, 1.78, -0.02, {
+          py: 'roof_hatch',
+          all: 'highvolt_carbon',
+        });
+        // Twin vertical fuel silos
+        addCyl(g, 0.38, 0.4, 1.88, 12, -0.82, 1.02, -0.45, 'foundry_corten', 'brass_instrument_trim', atlasMat);
+        addCyl(g, 0.36, 0.38, 1.82, 12, 0.46, 0.99, -0.56, 'foundry_corten', 'brass_instrument_trim', atlasMat);
+        // Angled steel loading crane boom
+        addStrut(g, -0.1, 1.72, 0.08, -0.84, 2.92, -0.34, 0.16, 'hazard_bumper', atlasMat);
+        // Tall comms tower mast (`x = 0.95, y = 3.45m`; vis.beaconMesh docks at top!)
+        addCyl(g, 0.09, 0.14, 3.32, 8, 0.95, 1.74, 0.12, 'highvolt_carbon', 'brass_instrument_trim');
+        addBox(g, 0.56, 0.08, 0.1, 0.95, 2.98, 0.12, 'brass_instrument_trim', atlasMat);
+        break;
+      }
+
+      case 'orbital_spire': {
+        // Heavy octagonal blast-deflector pad (`r = 1.88m`)
+        addCyl(
+          g,
+          1.82,
+          1.92,
+          0.86,
+          8,
+          0,
+          0.5,
+          0,
+          'highvolt_carbon',
+          'industrial_turbine_roof',
+          darkMat,
+          0,
+          Math.PI * 0.125,
+          0
+        );
+        // 4 tall steel launch gantry towers (`y = 4.35m`) with umbilical clamp arms
+        for (const [tx, tz, th] of [
+          [-0.98, -0.76, 4.35],
+          [0.98, -0.76, 4.35],
+          [-0.98, 0.62, 3.88],
+          [0.98, 0.62, 3.88],
+        ]) {
+          addBox(g, 0.24, th, 0.24, tx, th * 0.5 + 0.08, tz, {
+            py: 'brass_instrument_trim',
+            all: 'foundry_corten',
+          });
+          addStrut(g, tx, th * 0.78, tz, tx * 0.34, th * 0.78, tz * 0.34, 0.12, 'hazard_bumper', atlasMat);
+          addStrut(g, tx, th * 0.44, tz, tx * 0.42, th * 0.44, tz * 0.42, 0.1, 'slate_armor');
+        }
+        // Central multi-stage orbital rocket fuselage + brass collars + nose cone (`y = 0.5..4.95m`)
+        addCyl(g, 0.36, 0.54, 3.42, 14, 0, 2.2, -0.05, 'slate_armor', 'brass_instrument_trim', atlasMat);
+        addCyl(g, 0.48, 0.48, 0.18, 14, 0, 1.45, -0.05, 'hazard_bumper', 'brass_instrument_trim', atlasMat);
+        addCyl(g, 0.42, 0.42, 0.16, 14, 0, 2.75, -0.05, 'copper_coils', 'brass_instrument_trim', atlasMat);
+        const nose = new THREE.Mesh(this.assets.coneUnit, atlasMat);
+        nose.scale.set(0.36, 1.25, 0.36);
+        nose.position.set(0, 4.48, -0.05);
+        nose.castShadow = true;
+        nose.receiveShadow = true;
+        g.add(nose);
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Layer 5: Compact 3px Bottleneck Status Diode & Dynamic 3D Machine Accents
   // ---------------------------------------------------------------------------
 
@@ -6964,10 +7664,14 @@ transformed.z += spriteDepthSample * 0.06 * smoothstep( 0.0, 0.16, uvLocalY );`
         gVis.bandGroup.position.y = 0.008 + shimmer * 0.65;
       } else {
         if (gVis.spriteSpec && gVis.spritePivot && gVis.spriteMat) {
-          const pose = computeFactorioSpritePose(gVis.spriteSpec, g.h, cameraPitchRad);
-          gVis.spritePivot.position.set(0, pose.hingeY, pose.hingeZ);
-          gVis.spritePivot.rotation.x = pose.tiltX;
-          gVis.spriteMat.opacity = 0.46 + prog * 0.36 + shimmer * 1.2;
+          const hideFlatGhost = cameraPitchRad >= TOP_DOWN_3D_PITCH_RAD;
+          gVis.spritePivot.visible = !hideFlatGhost;
+          if (!hideFlatGhost) {
+            const pose = computeFactorioSpritePose(gVis.spriteSpec, g.h, cameraPitchRad);
+            gVis.spritePivot.position.set(0, pose.hingeY, pose.hingeZ);
+            gVis.spritePivot.rotation.x = pose.tiltX;
+            gVis.spriteMat.opacity = 0.46 + prog * 0.36 + shimmer * 1.2;
+          }
         }
         const fillRatio = Math.max(0.08, prog);
         gVis.fillMesh.scale.y = gVis.maxHeight * fillRatio;

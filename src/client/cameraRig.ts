@@ -9,19 +9,20 @@ import type { WorldState } from '../shared/types.ts';
 import { terrainHeightAt } from './clientTypes.ts';
 
 const PIONEER_PITCH = (48 * Math.PI) / 180;
-const ARCHITECT_PITCH = (84 * Math.PI) / 180;
+const ARCHITECT_PITCH = (80 * Math.PI) / 180;
 
-// Telephoto near-orthographic focal distances (FOV 24°) keep 2.5D isometric sprites parallel across the screen!
-const PIONEER_DEFAULT_DIST = 48;
-const PIONEER_MIN_DIST = 25;
-const PIONEER_MAX_DIST = 88;
+// Ultra-telephoto near-orthographic focal distances (FOV 12° Pioneer / 16° Architect) eliminate
+// close-up perspective pitch/yaw shear across the viewport while keeping identical zoom magnification!
+const PIONEER_DEFAULT_DIST = 96;
+const PIONEER_MIN_DIST = 52;
+const PIONEER_MAX_DIST = 176;
 
-const ARCHITECT_DEFAULT_DIST = 82;
-const ARCHITECT_MIN_DIST = 34;
-const ARCHITECT_MAX_DIST = 158;
+const ARCHITECT_DEFAULT_DIST = 134;
+const ARCHITECT_MIN_DIST = 58;
+const ARCHITECT_MAX_DIST = 258;
 
-const PIONEER_FOV = 24;
-const ARCHITECT_FOV = 26;
+const PIONEER_FOV = 12;
+const ARCHITECT_FOV = 16;
 
 export class CameraRig {
   camera: THREE.PerspectiveCamera;
@@ -45,7 +46,7 @@ export class CameraRig {
 
   constructor(aspect: number) {
     const safeAspect = Number.isFinite(aspect) && aspect > 0.05 ? aspect : 16 / 9;
-    this.camera = new THREE.PerspectiveCamera(PIONEER_FOV, safeAspect, 0.8, 460);
+    this.camera = new THREE.PerspectiveCamera(PIONEER_FOV, safeAspect, 4, 900);
     this.mode = 'pioneer';
 
     // Default focus near starter landing clearing in 160x160 world
@@ -89,10 +90,10 @@ export class CameraRig {
   zoomBy(delta: number): void {
     if (!Number.isFinite(delta) || delta === 0) return;
 
-    // Normalize both raw WheelEvent.deltaY (~100) and pre-scaled step deltas (~1..4) for telephoto distances
+    // Normalize both raw WheelEvent.deltaY (~100) and pre-scaled step deltas (~1..4) for ultra-telephoto distances
     const abs = Math.abs(delta);
-    const scaled = abs > 15 ? delta * 0.062 : abs <= 1.2 ? delta * 4.2 : delta * 1.75;
-    const step = THREE.MathUtils.clamp(scaled, -18, 18);
+    const scaled = abs > 15 ? delta * 0.12 : abs <= 1.2 ? delta * 8.2 : delta * 3.4;
+    const step = THREE.MathUtils.clamp(scaled, -34, 34);
 
     if (this.mode === 'pioneer') {
       this.pioneerDist = THREE.MathUtils.clamp(
@@ -114,7 +115,7 @@ export class CameraRig {
     if (dx === 0 && dz === 0) return;
 
     const clampedDt = THREE.MathUtils.clamp(dt, 0, 0.1);
-    const panSpeed = 28 + (this.currentDist - ARCHITECT_MIN_DIST) * 0.42;
+    const panSpeed = 28 + (this.currentDist - ARCHITECT_MIN_DIST) * 0.25;
 
     this.targetX = THREE.MathUtils.clamp(this.targetX + dx * panSpeed * clampedDt, 0, MAP_SIZE);
     this.targetZ = THREE.MathUtils.clamp(this.targetZ + dz * panSpeed * clampedDt, 0, MAP_SIZE);

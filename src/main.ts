@@ -92,8 +92,8 @@ function bootstrap(): void {
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x11151b);
-  // Push horizon fog beyond max telephoto Architect zoom (158m) so playable tiles never dim
-  scene.fog = new THREE.Fog(0x11151b, 225, 450);
+  // Push horizon fog beyond max ultra-telephoto Architect zoom (258m) so playable tiles never dim
+  scene.fog = new THREE.Fog(0x11151b, 480, 900);
 
   // Studio IBL Environment — subtle metallic sheen without washing out 3D cast shadows!
   try {
